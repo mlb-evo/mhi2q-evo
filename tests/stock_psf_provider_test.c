@@ -10,9 +10,9 @@ static unsigned opens, queries;
 static pthread_mutex_t query_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t query_ready = PTHREAD_COND_INITIALIZER;
 static int pause_query, query_entered;
-static cr_stock_psf_t *fixture_open(void) {
+static cr_stock_psf_catalog_t *fixture_open(void) {
     __sync_fetch_and_add(&opens, 1);
-    return cr_stock_psf_open(fixture);
+    return cr_stock_psf_catalog_scan(&fixture, 1);
 }
 static int fixture_query(cr_stock_psf_t *reader, const struct cp_nav_fix *fix, double distance,
                          cr_stock_psf_area_t *out) {
@@ -26,9 +26,9 @@ static int fixture_query(cr_stock_psf_t *reader, const struct cp_nav_fix *fix, d
     return cr_stock_psf_query(reader, fix, distance, out);
 }
 #define cr_stock_psf_query fixture_query
-#define cr_stock_psf_open_stock fixture_open
+#define cr_stock_psf_catalog_scan_stock fixture_open
 #include "../src/carplay_manager/navigation/stock_psf_provider.c"
-#undef cr_stock_psf_open_stock
+#undef cr_stock_psf_catalog_scan_stock
 #undef cr_stock_psf_query
 static char refusal_log[1024];
 static char road_log[1024];
@@ -108,9 +108,47 @@ static void submit_latest(cr_stock_psf_provider_t *p, const cr_nav_snapshot_t *s
         assert(now_ms() - start < 5000);
     }
 }
+static void verify_regions(int overlap) {
+    cr_stock_psf_catalog_t *catalog = cr_stock_psf_catalog_scan(&fixture, 1);
+    assert(cr_stock_psf_catalog_count(catalog) == (overlap ? 3u : 2u));
+    cr_stock_psf_catalog_free(catalog);
+    cr_stock_psf_provider_t *provider = cr_stock_psf_provider_create();
+    assert(provider);
+    for (unsigned step = 0; step < 4; ++step) {
+        cr_nav_snapshot_t input = snapshot();
+        input.maneuver_generation += step;
+        if (step == 1) {
+            input.fix.latitude_e7 = 552213669;
+            input.fix.longitude_e7 = 254391642;
+            input.fix.course_mdeg = 198435;
+            input.distance_m = 10;
+            input.maneuver.exit_angle = 45;
+            input.maneuver.junction_angles[0] = 0;
+        } else if (step == 2) {
+            input.fix.latitude_e7 = input.fix.longitude_e7 = 0;
+        }
+        submit_latest(provider, &input);
+        wait_completed(provider);
+        cr_stock_psf_scene_t scene;
+        cr_stock_road_style_t road;
+        int matched = cr_stock_psf_provider_get(provider, &input, now_ms(), &scene);
+        int styled = cr_stock_psf_provider_road(provider, &input, now_ms(), &road);
+        int expected = step == 1 || (step != 2 && !overlap);
+        assert(matched == expected && styled == expected);
+        if (step == 1) {
+            assert(scene.node_id == 0x90b96e && scene.lane_fallback.count == 2);
+        }
+    }
+    cr_stock_psf_provider_destroy(provider);
+}
 int main(int argc, char **argv) {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 3);
     fixture = argv[1];
+    if (argc == 3) {
+        verify_regions(!strcmp(argv[2], "overlap"));
+        puts("PSF regions: discovery, selection, cache switch, or overlap refusal passed");
+        return 0;
+    }
     cr_stock_psf_provider_t *p = cr_stock_psf_provider_create();
     assert(p);
     cr_nav_snapshot_t s = snapshot();

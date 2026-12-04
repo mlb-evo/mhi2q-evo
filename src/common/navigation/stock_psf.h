@@ -10,6 +10,7 @@ extern "C" {
  * or file hashes. Query decoding validates blocks and canonical endpoints. All
  * buffers are bounded; unsupported files/areas never produce synthetic roads. */
 typedef struct cr_stock_psf cr_stock_psf_t;
+typedef struct cr_stock_psf_catalog cr_stock_psf_catalog_t;
 /* Native count vectors, sampled at the geometric first and last subedges.
  * 255 represents missing evidence and zero is a decoded value. */
 typedef struct {
@@ -37,7 +38,15 @@ typedef struct {
     unsigned valid, road_class;
 } cr_stock_road_style_t;
 cr_stock_psf_t *cr_stock_psf_open(const char *path);
-cr_stock_psf_t *cr_stock_psf_open_stock(void);
+/* Catalogs retain index coverage only. Geometry readers are opened on demand. */
+cr_stock_psf_catalog_t *cr_stock_psf_catalog_scan(const char *const *, size_t);
+cr_stock_psf_catalog_t *cr_stock_psf_catalog_scan_stock(void);
+void cr_stock_psf_catalog_free(cr_stock_psf_catalog_t *);
+size_t cr_stock_psf_catalog_count(const cr_stock_psf_catalog_t *);
+int cr_stock_psf_catalog_covers(const cr_stock_psf_catalog_t *, size_t, const struct cp_nav_fix *,
+                                double distance_m);
+int cr_stock_psf_catalog_current(const cr_stock_psf_catalog_t *, size_t);
+cr_stock_psf_t *cr_stock_psf_catalog_open(const cr_stock_psf_catalog_t *, size_t);
 /* Immutable opening measurements. Calls/bytes are stdio operations, not claims
  * about physical storage transfers. Query reads do not change this snapshot. */
 typedef struct {

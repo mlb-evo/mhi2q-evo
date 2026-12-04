@@ -2,6 +2,7 @@
 #include "../../common/navigation/stock_psf_format.h"
 #include "../../../third_party/lzma/LzmaDec.h"
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -933,6 +934,13 @@ void cr_stock_psf_area_free(cr_stock_psf_area_t *a) {
     free(a->lane_numbers);
     memset(a, 0, sizeof(*a));
 }
+static double psf_ground_scale(const struct cp_nav_fix *fix) {
+    return cos((double)fix->latitude_e7 / CP_NAV_COORD_SCALE * .01745329252);
+}
+static double psf_query_radius(const struct cp_nav_fix *fix, double distance_m) {
+    return ceil(fmax(PSF_QUERY_MIN_RADIUS_M, distance_m + PSF_QUERY_EXTRA_RADIUS_M) /
+                psf_ground_scale(fix));
+}
 int cr_stock_psf_query(cr_stock_psf_t *p, const struct cp_nav_fix *fix, double distance_m,
                        cr_stock_psf_area_t *out) {
     if (!out) {
@@ -945,9 +953,8 @@ int cr_stock_psf_query(cr_stock_psf_t *p, const struct cp_nav_fix *fix, double d
                               &out->origin_y)) {
         return 0;
     }
-    out->ground_scale = cos((double)fix->latitude_e7 / CP_NAV_COORD_SCALE * .01745329252);
-    double radius = ceil(fmax(PSF_QUERY_MIN_RADIUS_M, distance_m + PSF_QUERY_EXTRA_RADIUS_M) /
-                         out->ground_scale);
+    out->ground_scale = psf_ground_scale(fix);
+    double radius = psf_query_radius(fix, distance_m);
     double bounds[] = {out->origin_x - radius, out->origin_y - radius, out->origin_x + radius,
                        out->origin_y + radius};
     out->edges = calloc(CR_MAP_MAX_EDGES, sizeof(*out->edges));
@@ -1292,61 +1299,179 @@ int cr_stock_psf_lane_split(cr_stock_psf_t *p, const cr_stock_psf_area_t *area,
     return 1;
 }
 
-static cr_stock_psf_t *search_stock(const char *path, unsigned depth, unsigned *entries) {
-    if (depth > PSF_SEARCH_DEPTH || *entries >= PSF_SEARCH_ENTRIES) {
-        return NULL;
+enum { PSF_CATALOG_MAPS = 128, PSF_CATALOG_BOXES = 128 };
+typedef struct {
+    char path[PSF_PATH_BYTES];
+    struct stat identity;
+    int32_t bounds[PSF_CATALOG_BOXES][4];
+    size_t count;
+} psf_catalog_map_t;
+struct cr_stock_psf_catalog {
+    size_t count;
+    psf_catalog_map_t maps[PSF_CATALOG_MAPS];
+};
+
+static int same_map_file(const struct stat *a, const struct stat *b) {
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size &&
+           a->st_mtime == b->st_mtime;
+}
+static int ends_with(const char *name, const char *suffix) {
+    size_t n = strlen(name), length = strlen(suffix);
+    return n >= length && !strcmp(name + n - length, suffix);
+}
+static int catalog_add(cr_stock_psf_catalog_t *catalog, const char *path, const struct stat *st) {
+    if (!ends_with(path, "_Basic.psf") || ends_with(path, "WorldCartographicLayer_Basic.psf")) {
+        return 1;
     }
-    DIR *directory = opendir(path);
-    if (!directory) {
-        return NULL;
+    for (size_t i = 0; i < catalog->count; ++i) {
+        if (!strcmp(catalog->maps[i].path, path) ||
+            (st->st_ino && same_map_file(&catalog->maps[i].identity, st))) {
+            return 1;
+        }
     }
-    cr_stock_psf_t *found = NULL;
+    cr_stock_psf_t *p = cr_stock_psf_open(path);
+    if (!p) {
+        return 1; /* Unsupported format or index. */
+    }
+    struct stat opened;
+    if (fstat(fileno(p->file), &opened) || !same_map_file(st, &opened) ||
+        catalog->count == PSF_CATALOG_MAPS) {
+        cr_stock_psf_close(p);
+        return 0;
+    }
+    psf_catalog_map_t *map = catalog->maps + catalog->count++;
+    memcpy(map->path, path, strlen(path) + 1);
+    map->identity = opened;
+    /* Envelopes of consecutive validated master rectangles are a bounded
+     * prefilter. They cannot exclude a block that the full query would use. */
+    size_t stride = (p->count + PSF_CATALOG_BOXES - 1) / PSF_CATALOG_BOXES;
+    for (size_t i = 0; i < p->count; ++i) {
+        int32_t *box = map->bounds[i / stride];
+        const int32_t *bounds = p->rows[i].bounds;
+        if (i % stride == 0) {
+            memcpy(box, bounds, sizeof(map->bounds[0]));
+            ++map->count;
+        } else {
+            for (unsigned axis = 0; axis < 2; ++axis) {
+                if (bounds[axis] < box[axis]) {
+                    box[axis] = bounds[axis];
+                }
+                if (bounds[axis + 2] > box[axis + 2]) {
+                    box[axis + 2] = bounds[axis + 2];
+                }
+            }
+        }
+    }
+    cr_stock_psf_close(p);
+    return 1;
+}
+static int scan_catalog(cr_stock_psf_catalog_t *catalog, const char *path, unsigned depth,
+                        unsigned *entries) {
+    struct stat st;
+    if (depth > PSF_SEARCH_DEPTH) {
+        return 1;
+    }
+    if (lstat(path, &st)) {
+        return errno == ENOENT || errno == ENOTDIR;
+    }
+    if (S_ISREG(st.st_mode)) {
+        return catalog_add(catalog, path, &st);
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        return 1;
+    }
+    DIR *dir = opendir(path);
+    if (!dir) {
+        return 0;
+    }
+    int complete = 1;
     struct dirent *entry;
-    while (!found && *entries < PSF_SEARCH_ENTRIES && (entry = readdir(directory)) != NULL) {
+    for (;;) {
+        errno = 0;
+        entry = readdir(dir);
+        if (!entry) {
+            complete = errno == 0;
+            break;
+        }
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) {
             continue;
         }
-        ++*entries;
         char name[PSF_PATH_BYTES];
         int n = snprintf(name, sizeof(name), "%s/%s", path, entry->d_name);
-        if (n < 0 || (size_t)n >= sizeof(name)) {
-            continue;
-        }
-        struct stat st;
-        if (lstat(name, &st)) {
-            continue;
-        }
-        if (S_ISDIR(st.st_mode)) {
-            found = search_stock(name, depth + 1, entries);
-        } else if (S_ISREG(st.st_mode) && !strcmp(entry->d_name, "BalticStates_Basic.psf")) {
-            found = cr_stock_psf_open(name);
+        if (++*entries > PSF_SEARCH_ENTRIES || n < 0 || (size_t)n >= sizeof(name) ||
+            !scan_catalog(catalog, name, depth + 1, entries)) {
+            complete = 0;
+            break;
         }
     }
-    closedir(directory);
-    return found;
+    closedir(dir);
+    return complete;
 }
-cr_stock_psf_t *cr_stock_psf_open_stock(void) {
-    static const char known[] =
-        "/mnt/navdb/database/eu/map/regions/BalticStates/BalticStates_Basic.psf";
-    static const char *roots[] = {"/fs/sda0/navDatabase", "/mnt/navdb"};
-    uint64_t start = clock_ms();
-    struct stat status;
-    if (lstat(known, &status) == 0 && S_ISREG(status.st_mode)) {
-        cr_stock_psf_t *p = cr_stock_psf_open(known);
-        if (p) {
-            uint64_t total = elapsed_ms(start);
-            p->opening.discovery_ms = total >= p->opening.read_ms ? total - p->opening.read_ms : 0;
-            return p;
-        }
+cr_stock_psf_catalog_t *cr_stock_psf_catalog_scan(const char *const *roots, size_t count) {
+    cr_stock_psf_catalog_t *catalog = calloc(1, sizeof(*catalog));
+    if (!catalog) {
+        return NULL;
     }
     unsigned entries = 0;
-    for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
-        cr_stock_psf_t *p = search_stock(roots[i], 0, &entries);
-        if (p) {
-            uint64_t total = elapsed_ms(start);
-            p->opening.discovery_ms = total >= p->opening.read_ms ? total - p->opening.read_ms : 0;
-            return p;
+    for (size_t i = 0; i < count; ++i) {
+        if (strlen(roots[i]) >= PSF_PATH_BYTES || !scan_catalog(catalog, roots[i], 0, &entries)) {
+            free(catalog);
+            return NULL;
         }
     }
-    return NULL;
+    if (!catalog->count) {
+        free(catalog);
+        return NULL;
+    }
+    return catalog;
+}
+cr_stock_psf_catalog_t *cr_stock_psf_catalog_scan_stock(void) {
+    static const char *const roots[] = {"/mnt/navdb", "/fs/sda0/navDatabase"};
+    return cr_stock_psf_catalog_scan(roots, sizeof(roots) / sizeof(roots[0]));
+}
+void cr_stock_psf_catalog_free(cr_stock_psf_catalog_t *catalog) {
+    free(catalog);
+}
+size_t cr_stock_psf_catalog_count(const cr_stock_psf_catalog_t *catalog) {
+    return catalog ? catalog->count : 0;
+}
+int cr_stock_psf_catalog_current(const cr_stock_psf_catalog_t *catalog, size_t index) {
+    if (index >= cr_stock_psf_catalog_count(catalog)) {
+        return 0;
+    }
+    const psf_catalog_map_t *map = catalog->maps + index;
+    struct stat current;
+    return lstat(map->path, &current) == 0 && S_ISREG(current.st_mode) &&
+           same_map_file(&map->identity, &current);
+}
+cr_stock_psf_t *cr_stock_psf_catalog_open(const cr_stock_psf_catalog_t *catalog, size_t index) {
+    if (!cr_stock_psf_catalog_current(catalog, index)) {
+        return NULL;
+    }
+    cr_stock_psf_t *p = cr_stock_psf_open(catalog->maps[index].path);
+    struct stat opened;
+    if (p && (fstat(fileno(p->file), &opened) ||
+              !same_map_file(&catalog->maps[index].identity, &opened))) {
+        cr_stock_psf_close(p);
+        return NULL;
+    }
+    return p;
+}
+int cr_stock_psf_catalog_covers(const cr_stock_psf_catalog_t *catalog, size_t index,
+                                const struct cp_nav_fix *fix, double distance_m) {
+    int32_t x, y;
+    if (index >= cr_stock_psf_catalog_count(catalog) || !fix || !fix->valid ||
+        !isfinite(distance_m) || distance_m < 0 || distance_m > CR_MAP_MAX_LOOKAHEAD_M ||
+        !cr_stock_psf_project(fix->latitude_e7, fix->longitude_e7, &x, &y)) {
+        return 0;
+    }
+    double radius = psf_query_radius(fix, distance_m);
+    const psf_catalog_map_t *map = catalog->maps + index;
+    for (size_t i = 0; i < map->count; ++i) {
+        const int32_t *b = map->bounds[i];
+        if (b[0] <= x + radius && b[2] >= x - radius && b[1] <= y + radius && b[3] >= y - radius) {
+            return 1;
+        }
+    }
+    return 0;
 }

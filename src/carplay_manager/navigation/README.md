@@ -27,7 +27,7 @@ matching implementation and acquisition worker belong only to this component.
 ## ExitView on P5092
 
 The manager uses a complete phone lane panel when available. It can also use
-validated lane connections from Baltic Basic PSF for a matched junction with
+validated lane connections from compatible Basic PSF for a matched junction with
 two dedicated lanes or a two-lane continuation with one shared outer lane and
 a single-lane exit. For a shared lane, it checks the destination masks and
 ordered lane positions on both branches. The phone's route determines which
@@ -37,3 +37,23 @@ Other layouts use the existing phone or KDK presentation.
 Host checks include `scripts/test_guidance_scene.sh` and
 `scripts/test_stock_psf_lane_split.sh /path/to/BalticStates_Basic.psf`. The latter
 uses a separately supplied P470 map. On-unit validation is pending.
+
+## Automatic PSF map selection
+
+The worker catalogs compatible regional Basic files under the stock navigation
+roots. It reads schema and road indexes, keeping bounded envelopes of master
+record coverage in memory. Road geometry is decoded on demand. A small cache
+retains recent readers and query areas. World cartographic layers are excluded.
+
+Each covering map is matched independently against the position, course and
+CarPlay maneuver. A unique matching region provides the scene. When maps tie,
+the manager declines map assistance for that lookup. A current-road style also
+requires an independent unique road match. The manager preserves each already
+confirmed scene for its owning maneuver. Map graphs and IDs stay file-local, so
+a maneuver that requires combining two files uses the existing fallback.
+
+Run `python3 tests/stock_psf_regions_test.py /path/to/BalticStates_Basic.psf`
+for the regional selection regression. It partitions a saved P470 index into
+two synthetic regions and checks switching, no coverage, incompatible files,
+and overlap. Cold-catalog timing and switching on independently released
+regional files still require validation on saved data or a manual P5092 run.

@@ -105,11 +105,11 @@ def verify_guidance_ownership(package):
     renderer = defined_symbols(package / 'maneuver_render')
     manager = defined_symbols(package / 'carplay_manager')
     forbidden = ('cr_stock_psf_open', 'cr_stock_psf_query', 'cr_stock_psf_provider_', 'cr_map_match',
-                 'cr_stock_psf_lane_split', 'cr_stock_psf_scene_lane_split')
+                 'cr_stock_psf_lane_split', 'cr_stock_psf_scene_lane_split', 'cr_stock_psf_catalog_')
     if any(name.startswith(forbidden) for name in renderer):
         raise ValueError('Map acquisition/matching must not be linked into maneuver_render')
     required = {'cp_guidance_update', 'cp_guidance_resolve_fan', 'cp_guidance_resolve_diagram',
-                'cr_stock_psf_open_stock', 'cr_map_match_traced', 'cr_stock_psf_lane_split',
+                'cr_stock_psf_catalog_scan_stock', 'cr_stock_psf_catalog_open', 'cr_map_match_traced', 'cr_stock_psf_lane_split',
                 'cr_stock_psf_scene_lane_split'}
     renderer_required = {'cp_scene_receive',
                          'cr_stock_exit_fan_compile',
