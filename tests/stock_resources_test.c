@@ -23,6 +23,8 @@ int main(int argc, char **argv) {
         "<?xml version='1.0'?>\n<ExitViewConfig>"
         "<!-- <size name='ArrowLineWidth' value='999'/> -->"
         "<size name='ArrowLineWidth' value='12'/>"
+        "<texture name='RoadTexture' value=''/><texture name='MarkTexture' value='dash.png'/>"
+        "<visibility name='GuardRails' value='0'/>"
         "<sizeArray name='LaneWidth' value='18 16 14 12 11 5 4.5'/>"
         "<colorArray name='RoadColorFaded' value='0x222d31 0x123456'/>"
         "<position z='300' name='CameraPosition' y='-430' x='0'/>"
@@ -45,6 +47,8 @@ int main(int argc, char **argv) {
         "<ExitViewConfig><size name='A' value='1e100'/></ExitViewConfig>",
         "<ExitViewConfig><size name='A' value='1junk'/></ExitViewConfig>",
         "<ExitViewConfig><bool name='A' value='2'/></ExitViewConfig>",
+        "<ExitViewConfig><visibility name='A' value='2'/></ExitViewConfig>",
+        "<ExitViewConfig><visibility name='A' value='0 1'/></ExitViewConfig>",
         "<ExitViewConfig><number name='A' value='1.5'/></ExitViewConfig>",
         "<ExitViewConfig><color name='A' value='0x12345'/></ExitViewConfig>",
         "<ExitViewConfig><position name='A' x='0' y='0'/></ExitViewConfig>",
@@ -62,9 +66,15 @@ int main(int argc, char **argv) {
     cr_stock_image_t image;
     const cr_stock_kdk_entry_t *entry;
     size_t i;
-    assert(argc == 2);
+    assert(argc == 3);
     assert(cr_stock_kdk_parse(xml, sizeof(xml) - 1, &doc));
-    assert(doc->count == 11);
+    assert(doc->count == 14);
+    entry = cr_stock_kdk_find(doc, "MarkTexture");
+    assert(entry && entry->type == CR_STOCK_TEXTURE && !strcmp(entry->texture, "dash.png"));
+    entry = cr_stock_kdk_find(doc, "RoadTexture");
+    assert(entry && !entry->texture[0]);
+    entry = cr_stock_kdk_find(doc, "GuardRails");
+    assert(entry && entry->type == CR_STOCK_VISIBILITY && !entry->numbers[0]);
     entry = cr_stock_kdk_find(doc, "ArrowLineWidth");
     assert(entry && entry->type == CR_STOCK_SIZE && entry->numbers[0] == 12);
     entry = cr_stock_kdk_find(doc, "LaneWidth");
@@ -112,5 +122,15 @@ int main(int argc, char **argv) {
             assert(!cr_stock_resource_read(argv[1], names[i], &blob) && !blob.data && !blob.size);
         }
     }
+    assert(cr_stock_resource_read(argv[2], "exitviewconfig_210x153.evx", &blob));
+    assert(cr_stock_kdk_parse(blob.data, blob.size, &doc));
+    entry = cr_stock_kdk_find(doc, "BetweenMarkingTexture");
+    assert(entry && entry->type == CR_STOCK_TEXTURE && !strcmp(entry->texture, "dash_210x153.png"));
+    entry = cr_stock_kdk_find(doc, "CameraPosition");
+    assert(entry && entry->count == 3 && entry->numbers[1] == -120 && entry->numbers[2] == 70);
+    entry = cr_stock_kdk_find(doc, "GuardRails");
+    assert(entry && entry->type == CR_STOCK_VISIBILITY && entry->count == 1 && !entry->numbers[0]);
+    cr_stock_kdk_free(doc);
+    cr_stock_blob_free(&blob);
     return 0;
 }

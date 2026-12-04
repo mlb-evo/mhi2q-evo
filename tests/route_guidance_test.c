@@ -235,6 +235,9 @@ static void owner_vectors(void) {
     assert(!carplay_rgd_start(NULL, NULL));
     struct carplay_rgd *r = carplay_rgd_start(capture, NULL);
     assert(r && has("route_state:n:0"));
+    unsigned idle_publishes = publishes;
+    carplay_rgd_tick(r, 1000000, NULL);
+    assert(publishes == idle_publishes); /* Idle heartbeat must not replay teardown. */
     carplay_rgd_begin(r);
     assert(has("disconnect_reason:s:session_start"));
     unsigned char message[256];
@@ -243,6 +246,9 @@ static void owner_vectors(void) {
     carplay_rgd_tick(r, 101, NULL);
     carplay_rgd_reset(r, "owner_end");
     assert(has("disconnect_reason:s:owner_end") && has("route_state:n:0"));
+    idle_publishes = publishes;
+    carplay_rgd_tick(r, 2000000, NULL);
+    assert(publishes == idle_publishes);
     carplay_rgd_stop(r);
 }
 

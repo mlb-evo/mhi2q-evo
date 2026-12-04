@@ -1,0 +1,204 @@
+{
+  "pathfinder_sha256": "357663e8a44787aa73ae917e4b48d399265a01601b7700efe55dacf62008d0e8",
+  "basic_sha256": "524a6f52e0ce7b036614a440c4629a004c7f2c6c414f15b05b5965882e876c1b",
+  "cases": [
+    {
+      "connection_case": 0,
+      "node_ids": [
+        9485751,
+        9485753
+      ],
+      "native": {
+        "word_00": 3,
+        "halfwords_04_06": [
+          0,
+          3
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255659,
+              9485631
+            ]
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255659,
+              1620255321
+            ]
+          },
+          {
+            "field_20": 1,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              9485634
+            ]
+          }
+        ],
+        "missing_implicit_cache": 0
+      }
+    },
+    {
+      "connection_case": 1,
+      "node_ids": [
+        9485750,
+        9485752
+      ],
+      "native": {
+        "word_00": 3,
+        "halfwords_04_06": [
+          1,
+          0
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              1,
+              0,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255321
+            ]
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255659,
+              9485634
+            ]
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              9485631
+            ]
+          }
+        ],
+        "missing_implicit_cache": 0
+      }
+    },
+    {
+      "connection_case": 6,
+      "node_ids": [
+        9485928,
+        9485929
+      ],
+      "native": {
+        "word_00": 1,
+        "halfwords_04_06": [
+          1,
+          2
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              9485860
+            ]
+          }
+        ],
+        "missing_implicit_cache": 0
+      }
+    },
+    {
+      "connection_case": 7,
+      "node_ids": [
+        9485928,
+        9485929
+      ],
+      "native": {
+        "word_00": 2,
+        "halfwords_04_06": [
+          1,
+          2
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              9485860
+            ]
+          },
+          {
+            "field_20": 1,
+            "field_24": 0,
+            "bytes_28_2c": [
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              9485860
+            ]
+          }
+        ],
+        "missing_implicit_cache": 0
+      }
+    }
+  ],
+  "scope": "Original type-3 branch with actual expanded node blocks; diagnostics skipped; no physical lane roles inferred."
+}

@@ -1,0 +1,442 @@
+{
+  "pathfinder_sha256": "357663e8a44787aa73ae917e4b48d399265a01601b7700efe55dacf62008d0e8",
+  "basic_sha256": "524a6f52e0ce7b036614a440c4629a004c7f2c6c414f15b05b5965882e876c1b",
+  "schema_hex": "1800050902000900020302020204040403020305010202040600",
+  "cases": [
+    {
+      "cluster_id": 37053,
+      "edge_index": 64,
+      "subedge_index": 0,
+      "raw_hex": "8321000000030003020204ab2393603fbd9000ab23936059229360020012101001",
+      "native": {
+        "word_00": 3,
+        "halfwords_04_06": [
+          0,
+          3
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255659,
+              9485631
+            ]
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255659,
+              1620255321
+            ]
+          },
+          {
+            "field_20": 1,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              1,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          }
+        ],
+        "missing_implicit_cache": 1
+      }
+    },
+    {
+      "cluster_id": 37053,
+      "edge_index": 65,
+      "subedge_index": 0,
+      "raw_hex": "83180001000000030102ab23936042bd9000311003000100",
+      "native": {
+        "word_00": 3,
+        "halfwords_04_06": [
+          1,
+          0
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              1,
+              0,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255659,
+              9485634
+            ]
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          }
+        ],
+        "missing_implicit_cache": 2
+      }
+    },
+    {
+      "cluster_id": 37053,
+      "edge_index": 76,
+      "subedge_index": 0,
+      "raw_hex": "83180000000100030102b9b212864bbd9000200000000200",
+      "native": {
+        "word_00": 3,
+        "halfwords_04_06": [
+          0,
+          1
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              1,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              1,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              2249372345,
+              9485643
+            ]
+          }
+        ],
+        "missing_implicit_cache": 2
+      }
+    },
+    {
+      "cluster_id": 37053,
+      "edge_index": 77,
+      "subedge_index": 3,
+      "raw_hex": "8321000300000003020204b9b21286b7b21286b9b212864ebd9000110003011301",
+      "native": {
+        "word_00": 3,
+        "halfwords_04_06": [
+          3,
+          0
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          },
+          {
+            "field_20": 1,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              2249372345,
+              2249372343
+            ]
+          },
+          {
+            "field_20": 1,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              2249372345,
+              9485646
+            ]
+          }
+        ],
+        "missing_implicit_cache": 1
+      }
+    },
+    {
+      "cluster_id": 37053,
+      "edge_index": 83,
+      "subedge_index": 0,
+      "raw_hex": "8323000000010004020204ef22936052bd9000ef229360f02293600200000012103000",
+      "native": {
+        "word_00": 4,
+        "halfwords_04_06": [
+          0,
+          1
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              1,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255471,
+              9485650
+            ]
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              1,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255471,
+              1620255472
+            ]
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              1,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          }
+        ],
+        "missing_implicit_cache": 2
+      }
+    },
+    {
+      "cluster_id": 37053,
+      "edge_index": 96,
+      "subedge_index": 4,
+      "raw_hex": "8323000300000004020204ef22936030bd9000ef229360dd2293601100311003011301",
+      "native": {
+        "word_00": 4,
+        "halfwords_04_06": [
+          3,
+          0
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          },
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              1,
+              0,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          },
+          {
+            "field_20": 1,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255471,
+              9485616
+            ]
+          },
+          {
+            "field_20": 1,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              1,
+              1,
+              0
+            ],
+            "reference_words": [
+              1620255471,
+              1620255453
+            ]
+          }
+        ],
+        "missing_implicit_cache": 2
+      }
+    },
+    {
+      "cluster_id": 37054,
+      "edge_index": 36,
+      "subedge_index": 1,
+      "raw_hex": "830b000100020001000100",
+      "native": {
+        "word_00": 1,
+        "halfwords_04_06": [
+          1,
+          2
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          }
+        ],
+        "missing_implicit_cache": 1
+      }
+    },
+    {
+      "cluster_id": 37054,
+      "edge_index": 36,
+      "subedge_index": 2,
+      "raw_hex": "830d0001000200020001000011",
+      "native": {
+        "word_00": 2,
+        "halfwords_04_06": [
+          1,
+          2
+        ],
+        "rows": [
+          {
+            "field_20": 0,
+            "field_24": 0,
+            "bytes_28_2c": [
+              0,
+              0,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          },
+          {
+            "field_20": 1,
+            "field_24": 0,
+            "bytes_28_2c": [
+              1,
+              1,
+              0,
+              1,
+              0
+            ],
+            "reference_words": []
+          }
+        ],
+        "missing_implicit_cache": 2
+      }
+    }
+  ],
+  "scope": "Small literal native type-3 outputs from the saved 2027.1 Basic; missing implicit cache; numeric roles unbound."
+}

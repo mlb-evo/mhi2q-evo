@@ -39,7 +39,7 @@ arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -Wall -Wextra -Werror -O2 -DMSS_SESSIO
     src/common/local_process.c src/common/local_peer.c \
     src/common/carplay_bootstrap_paths.c src/common/carplay_bt_bootstrap.c src/common/carplay_session_channel.c \
     $(cat src/carplay_manager/airplay/sources.list src/carplay_manager/dsicarplay/sources.list src/carplay_manager/shared_sources.list src/carplay_manager/wlan/sources.list) \
-    -lz -lsocket -o /out/carplay_manager
+    -lz -lsocket -lm -o /out/carplay_manager
 arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -Wall -Wextra -Werror -O2 \
     src/mfi_auth_helper/mfi_auth_helper.c src/common/mfi/mfi_backend.c -o /out/mfi_auth_helper
 arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -Wall -Wextra -Werror -O2 \
@@ -63,7 +63,7 @@ for listing in ('src/carplay_manager/airplay/sources.list', 'src/carplay_manager
                 'src/carplay_manager/shared_sources.list', 'src/carplay_manager/wlan/sources.list'):
     sources.add(Path(listing))
     sources.update(Path(source) for source in Path(listing).read_text().splitlines())
-for directory in ('src/carplay_manager/wlan', 'src/common/airplay', 'src/carplay_manager/dnssd', 'src/common/wireless_audio', 'src/common/carplay_video', 'src/common/net'):
+for directory in ('src/carplay_manager/wlan', 'src/common/airplay', 'src/carplay_manager/dnssd', 'src/common/wireless_audio', 'src/common/carplay_video', 'src/common/net', 'src/common/navigation'):
     sources.update(path for path in Path(directory).rglob('*') if path.suffix in ('.c', '.h'))
 sources.update(Path('third_party/mbedtls/include').rglob('*.h'))
 sources.add(Path('build/wireless-receiver/dsicarplay_config.h'))

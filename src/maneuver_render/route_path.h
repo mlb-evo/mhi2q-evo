@@ -49,6 +49,11 @@ typedef struct {
     /* Tip style */
     float arrow_x, arrow_y;
     float arrow_angle; /* radians */
+    /* Uniform OEM size factor owned by the maneuver containing the head.
+     * Zero-initialized host paths use the base profile (factor one). */
+    float arrow_scale;
+    float appended_arrow_scale, appended_arrow_distance;
+    int appended_arrow_segment;
 } route_path_t;
 
 #define RMESH_MAX_VERTS 7200
@@ -68,6 +73,7 @@ void rpath_add_arc(route_path_t *p, float cx, float cy, float radius, float star
                    float end_rad);
 void rpath_densify(route_path_t *p);
 void rpath_set_arrow(route_path_t *p, float x, float y, float angle_rad);
+float rpath_arrow_scale_at(const route_path_t *path, float distance);
 
 /* Mesh generation + drawing.
  * t0/t1 = animation window: extrude path from fraction t0 to t1.

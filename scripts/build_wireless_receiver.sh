@@ -21,7 +21,7 @@ $cc -std=c99 -Wall -Wextra -Werror -O2 \
     -DMBEDTLS_CONFIG_FILE=\"airplay/pairing/pair_mbedtls_config.h\" \
     -Isrc/carplay_manager -Isrc/common -Ithird_party/mbedtls/include -I/out \
     $(cat src/carplay_manager/airplay/sources.list src/carplay_manager/dsicarplay/sources.list src/carplay_manager/shared_sources.list) $(sed "/^src\/carplay_manager\/wlan\/receiver.c$/d" src/carplay_manager/wlan/sources.list) tools/wireless/receiver_main.c \
-    -lz -lsocket -o /out/wireless_receiver
+    -lz -lsocket -lm -o /out/wireless_receiver
 $cc -std=c99 -Wall -Wextra -Werror -O2 src/wireless_net_observer/wireless_net_observer.c -o /out/wireless_net_observer
 $cc -std=c99 -Wall -Wextra -Werror -O2 src/mfi_sap_helper/mfi_sap_helper.c src/common/mfi/mfi_backend.c -o /out/mfi_sap_helper
 arm-unknown-nto-qnx6.5.0eabi-readelf -d /out/wireless_receiver

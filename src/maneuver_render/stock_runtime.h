@@ -14,4 +14,12 @@ int cr_stock_runtime_arrow(const float *vertices, const float *coverage, size_t 
                            int active_route, float r, float g, float b, float alpha);
 int cr_stock_runtime_road(GLuint texture, float half_w, float half_h);
 uint32_t cr_stock_runtime_road_color(int border);
+int cr_stock_runtime_native_arrow(const cr_stock_kdk_arrow_t *,
+                                  const cr_stock_specular_uniforms_t *);
+int cr_stock_runtime_native_road(GLuint texture, const float positions[18], const float uv[12],
+                                 const cr_stock_road_properties_t *, const float mvp[16]);
+int cr_stock_runtime_native_road_mesh(GLuint texture, const float *positions, const float *uv,
+                                      unsigned vertices, const unsigned short *indices,
+                                      unsigned index_count, const cr_stock_road_properties_t *,
+                                      const float mvp[16]);
 #endif

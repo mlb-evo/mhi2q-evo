@@ -9,6 +9,8 @@
 #define CR_RENDER_H
 
 #include <stdint.h>
+#include "../common/navigation/exit_topology.h"
+#include "../common/navigation/stock_psf_scene.h"
 #include "visible_area.h"
 #include "stock_kdk_camera.h"
 
@@ -29,6 +31,8 @@ int render_init(int fb_width, int fb_height);
 
 /* Begin frame -- clear screen. */
 void render_begin_frame(void);
+/* Manager-resolved ordinary branch memberships, per visual-slot cache. */
+void render_exitview(const cp_exit_lane_fan_t *, const cr_stock_psf_scene_t *, unsigned slot);
 
 /* End frame (no-op, swap is done by platform). */
 void render_end_frame(void);

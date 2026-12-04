@@ -16,6 +16,11 @@ typedef struct {
     float normal[16];
 } cr_stock_kdk_camera_t;
 
+/* Common native camera math with mode-resolved frustum values. No XML edits
+ * or inferred defaults; the owning mode supplies its recovered defaults. */
+int cr_stock_camera_build(const cr_stock_camera_pose_t *, const float up[3], unsigned width,
+                          unsigned height, float angle, float near_d, float far_d,
+                          cr_stock_kdk_camera_t *);
 /* XML camera with absolute positive projection scale. The caller supplies world up,
  * e.g. (0,0,1) for planar KDK geometry. No automatic maneuver fitting,
  * AlternativeCameraPositions, viewport offsets or street-width scaling.

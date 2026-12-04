@@ -37,15 +37,47 @@ void cr_stock_texture_destroy(cr_stock_texture_t *pass) {
 int cr_stock_texture_draw(cr_stock_texture_t *pass, GLuint texture, const float positions[18],
                           const cr_stock_road_properties_t *p, const float mvp[16]) {
     static const float uv[] = {0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1};
+    if (!positions) {
+        return 0;
+    }
+    for (unsigned i = 2; i < 18; i += 3) {
+        if (positions[i] != 0) {
+            return 0;
+        }
+    }
+    return cr_stock_texture_draw_quad(pass, texture, positions, uv, p, mvp);
+}
+int cr_stock_texture_draw_quad(cr_stock_texture_t *pass, GLuint texture, const float positions[18],
+                               const float uv[12], const cr_stock_road_properties_t *p,
+                               const float mvp[16]) {
+    return cr_stock_texture_draw_mesh(pass, texture, positions, uv, 6, NULL, 0, p, mvp);
+}
+int cr_stock_texture_draw_mesh(cr_stock_texture_t *pass, GLuint texture, const float *positions,
+                               const float *uv, unsigned vertices, const unsigned short *indices,
+                               unsigned index_count, const cr_stock_road_properties_t *p,
+                               const float mvp[16]) {
     const unsigned char bgr[3] = {0, 0, 0};
     cr_stock_road_uniforms_t u;
     size_t i;
     int valid;
-    if (!pass || !texture || !positions || !cr_stock_road_prepare(p, mvp, bgr, &u)) {
+    if (!pass || !texture || !positions || !uv || vertices < 3 || vertices > UINT16_MAX ||
+        (indices ? (!index_count || index_count % 3 || index_count > CR_STOCK_TEXTURE_MAX_INDICES)
+                 : (index_count || vertices % 3)) ||
+        !cr_stock_road_prepare(p, mvp, bgr, &u)) {
         return 0;
     }
-    for (i = 0; i < 18; ++i) {
-        if (!isfinite(positions[i]) || (i % 3 == 2 && positions[i] != 0)) {
+    for (i = 0; i < 3 * vertices; ++i) {
+        if (!isfinite(positions[i])) {
+            return 0;
+        }
+    }
+    for (i = 0; i < 2 * vertices; ++i) {
+        if (!isfinite(uv[i])) {
+            return 0;
+        }
+    }
+    for (i = 0; i < index_count; ++i) {
+        if (indices[i] >= vertices) {
             return 0;
         }
     }
@@ -75,7 +107,11 @@ int cr_stock_texture_draw(cr_stock_texture_t *pass, GLuint texture, const float 
     glVertexAttribPointer((GLuint)pass->uv, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), uv);
     valid = glGetError() == GL_NO_ERROR;
     if (valid) {
-        glDrawArrays(GL_TRIANGLES, 0, 6);
+        if (indices) {
+            glDrawElements(GL_TRIANGLES, (GLsizei)index_count, GL_UNSIGNED_SHORT, indices);
+        } else {
+            glDrawArrays(GL_TRIANGLES, 0, (GLsizei)vertices);
+        }
     }
     glDisableVertexAttribArray((GLuint)pass->gpu.position);
     glDisableVertexAttribArray((GLuint)pass->gpu.normal);

@@ -1,6 +1,6 @@
-#include "map_match.h"
-#include "../common/carplay_nav.h"
-#include "stock_kdk_geometry.h"
+#include "../../common/navigation/map_match.h"
+#include "../../common/carplay_nav.h"
+#include "../../common/navigation/road_axis.h"
 #include <math.h>
 #include <string.h>
 
@@ -8,7 +8,8 @@
 static const double pi = 3.14159265358979323846;
 static const double position_tolerance_m = CR_MAP_POSITION_TOLERANCE_M,
                     course_tolerance_deg = CR_MAP_COURSE_TOLERANCE_DEG;
-static const double angle_tolerance_deg = 12, distance_tolerance_m = 8;
+static const double angle_tolerance_deg = CR_MAP_CONTINUATION_TOLERANCE_DEG,
+                    distance_tolerance_m = 8;
 static const double max_distance_m = CR_MAP_MAX_LOOKAHEAD_M, min_course_speed_m_s = 2;
 static const double relative_distance_tolerance = .1, turn_sign_threshold_deg = 15;
 static const double node_tolerance_m = .0001, along_tolerance_m = 1;

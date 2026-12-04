@@ -5,12 +5,15 @@
 #include "../src/maneuver_render/stock_route_geometry.h"
 #include "../src/maneuver_render/stock_road_geometry.h"
 #include "../src/maneuver_render/stock_original.h"
+#include "../src/carplay_manager/navigation/view_selection.h"
+#include "../src/common/navigation/nav_context.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 static route_path_t path, second, combined;
 static route_mesh_t mesh;
 static cr_stock_kdk_arrow_t shaft;
+static float furthest_y;
 int cp_log_printf(const char *format, ...) {
     (void)format;
     return 0;
@@ -26,6 +29,7 @@ static int pavement(void *context, const cr_stock_kdk_triangle_t *t) {
                  (t->p[1].y - t->p[0].y) * (t->p[2].x - t->p[0].x);
     assert(isfinite(area) && area >= -1e-6f);
     for (i = 0; i < 3; ++i) {
+        furthest_y = fmaxf(furthest_y, t->p[i].y);
         assert(isfinite(t->p[i].x) && isfinite(t->p[i].y) && t->p[i].z == 0);
     }
     ++*count;
@@ -46,7 +50,80 @@ static void valid_mesh(void) {
         assert(mesh.coverage[i] >= 0 && mesh.coverage[i] <= 1);
     }
 }
+static float mesh_half_width(void) {
+    float width = 0;
+    for (int i = 0; i < mesh.vert_count; ++i) {
+        width = fmaxf(width, fabsf(mesh.verts[6 * i]));
+    }
+    return width;
+}
+static void scaled_windows(void) {
+    rpath_clear(&path);
+    rpath_add_line(&path, 0, 0, 0, 1);
+    rpath_densify(&path);
+    rpath_clear(&second);
+    second.arrow_scale = 1.5f;
+    rpath_add_line(&second, 0, 1, 0, 2);
+    combined = path;
+    rpath_xform_append(&combined, &second, 0, 0, 1, 0, 0);
+    rpath_densify(&combined);
+    assert(fabsf(combined.appended_arrow_distance - 1) < 1e-6f);
+    assert(rpath_arrow_scale_at(&combined, .9f) == 1);
+    assert(rpath_arrow_scale_at(&combined, 1.1f) == 1.5f);
+    float base = cr_stock_route_base_y(), top = cr_stock_route_top_y();
+    assert(cr_stock_route_mesh(&combined, &mesh, base, top, 0, .4f, 1, 1, 1, 0, 0, -1));
+    float narrow = mesh_half_width();
+    assert(cr_stock_route_mesh(&combined, &mesh, base, top, .6f, 1, 1, 1, 1, 0, 0, -1));
+    assert(fabsf(mesh_half_width() / narrow - 1.5f) < 1e-5f);
+    assert(cr_stock_route_mesh(&combined, &mesh, base, top, 0, .4f, 1, 1, 0, 0, 0, -1));
+    narrow = mesh_half_width();
+    assert(cr_stock_route_mesh(&combined, &mesh, base, top, .6f, 1, 1, 1, 0, 0, 0, -1));
+    assert(fabsf(mesh_half_width() / narrow - 1.5f) < 1e-5f);
+}
+static void manager_turn_continuation(void) {
+    static cp_scene_decision_t source, decoded;
+    static unsigned char wire[CP_SCENE_MAX_BYTES];
+    source.active = 1;
+    source.route = 1;
+    source.maneuver = 2;
+    source.view = CP_VIEW_KDK;
+    source.available_views = CP_VIEW_AVAILABLE(CP_VIEW_KDK);
+    source.lanes.count = 2;
+    source.lanes.showing = source.lanes.complete = 1;
+    for (unsigned i = 0; i < 2; ++i) {
+        source.lanes.lanes[i].position = i;
+        source.lanes.lanes[i].status = i ? CR_LANE_POSSIBLE : CR_LANE_RECOMMENDED;
+        source.lanes.lanes[i].primary = i ? 0 : -90;
+        source.lanes.lanes[i].angle_count = 1;
+        source.lanes.lanes[i].angles[0] = source.lanes.lanes[i].primary;
+    }
+    assert(cp_guidance_resolve_diagram(-90, NULL, 0, &source.lanes, &source.diagram));
+    size_t bytes = cp_scene_encode(&source, wire, sizeof(wire));
+    assert(bytes && cp_scene_decode(wire, bytes, &decoded));
+    cr_nav_context_t context = {0};
+    context.diagram = decoded.diagram;
+    maneuver_state_t raw = {0};
+    raw.icon = ICON_TURN;
+    raw.exit_angle = -90;
+    unsigned triangles = 0;
+    maneuver_build_route(&raw, &path);
+    rpath_densify(&path);
+    furthest_y = -INFINITY;
+    assert(cr_stock_road_geometry(&raw, &path, pavement, &triangles));
+    float previous = furthest_y;
+    maneuver_state_t resolved = cr_nav_context_maneuver(&context, &raw);
+    maneuver_build_route(&resolved, &path);
+    rpath_densify(&path);
+    furthest_y = -INFINITY;
+    triangles = 0;
+    assert(cr_stock_road_geometry(&resolved, &path, pavement, &triangles) && triangles);
+    /* Pavement callbacks are in normalized scene units (native scale removed). */
+    assert(previous < .1f && furthest_y > 1.f);
+    assert(resolved.exit_angle == -90 && raw.junction_angle_count == 0);
+}
 int main(void) {
+    scaled_windows();
+    manager_turn_continuation();
     const float windows[][2] = {{0, 1}, {0, .01f}, {0, .25f}, {.25f, .75f}, {.9f, 1}};
     unsigned cases = 0, networks = 0;
     int icon, side, bin, w;
@@ -147,7 +224,7 @@ int main(void) {
         size_t i;
         line.count = 2;
         line.points[1].y = 100;
-        assert(cr_stock_kdk_shaft_from_body(cr_stock_original_kdk(), &line, &shaft));
+        assert(cr_stock_kdk_shaft_from_body(cr_stock_original_kdk(), 1, &line, &shaft));
         for (i = 0; i < shaft.index_count; i += 3) {
             cr_stock_kdk_point_t a = shaft.vertices[shaft.indices[i]],
                                  b = shaft.vertices[shaft.indices[i + 1]],
