@@ -8,6 +8,8 @@ the head unit and uses the unit's built-in Bluetooth and Wi-Fi. The phone appear
 in the stock MMI device list like any other phone. CarPlay video, maps, route
 guidance, phone and media data also reach the instrument cluster.
 
+Questions, feedback and news: Telegram channel **[mhi2q-evo](https://t.me/+BY-m4PnINLE3ZTY0)**.
+
 > **Experimental.** This project replaces and hooks firmware components of your
 > car's infotainment unit. It currently supports one firmware version (P5092).
 > Many features are verified in host tests and ARM emulation and still need
@@ -24,6 +26,7 @@ guidance, phone and media data also reach the instrument cluster.
 - [Roadmap](#roadmap)
 - [Repository layout](#repository-layout)
 - [Documentation](#documentation)
+- [Contact](#contact)
 - [Sources and credits](#sources-and-credits)
 - [License](#license)
 - [Disclaimer](#disclaimer)
@@ -222,6 +225,12 @@ example, the unit has no `printf`, `mkdir` or `cksum`.
 - [Platform constraints](docs/platform-constraints.md): confirmed QNX and head-unit behaviour.
 
 Each component directory has a README describing its sources, protocols and tests.
+
+## Contact
+
+Join the Telegram channel **[mhi2q-evo](https://t.me/+BY-m4PnINLE3ZTY0)** to ask questions, report
+results from your car and follow development. Bugs and pull requests are welcome
+on GitHub.
 
 ## Sources and credits
 
