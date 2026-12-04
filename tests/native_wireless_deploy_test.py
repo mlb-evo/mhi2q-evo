@@ -227,7 +227,8 @@ class DeployTest(unittest.TestCase):
                 deploy.verify(proof, 'install', expected=old_bundle)
 
     def test_update_adds_only_missing_audio_target_and_preserves_frozen_recovery(self):
-        # The frozen pre-audio contract still listed the enable files and the DIO library.
+        # The frozen pre-audio contract still listed the enable files and the DIO
+        # library, and predates the GEM menu.
         previous_targets = deploy.single.PRE_AUDIO_TARGETS
         (self.source / 'profile-targets.txt').write_bytes(deploy.single.contract_bytes(previous_targets))
         self.refresh_source()

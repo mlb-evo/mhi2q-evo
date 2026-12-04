@@ -130,6 +130,7 @@ def prepare_install(root=ROOT):
     if previous:
         # Accept only the exact payloads of the locally verified previous build.
         # No installed originals/PF policies are captured or fetched from the HU.
+        # Targets the previous build did not install are expected absent.
         for name, _, _ in single.TARGETS:
             crc = single.previous_cksum(old_bundle, name, lambda data: subprocess.check_output(['cksum'], input=data))
             (bundle / (name + '.previous.cksum')).write_bytes(crc)

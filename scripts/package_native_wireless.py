@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a complete LOCAL experimental replacement bundle. No HU transport."""
 import argparse
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -92,6 +93,15 @@ def validate_java(path):
 def validate_runtime_entry_proof(integration):
     key = 'runtime_constructor_and_%d_live_entries' % len(SI_INTERCEPT_RANGES)
     require(integration.get(key) == 'PASS', 'Current SI intercept coverage proof missing: ' + key)
+
+
+def build_id(token):
+    """Human-readable build identity shown by the GEM menu: commit, date and token prefix."""
+    commit = subprocess.run(['git', 'rev-parse', '--short=10', 'HEAD'], cwd=ROOT,
+                            capture_output=True, text=True).stdout.strip() or 'unknown'
+    dirty = subprocess.run(['git', 'diff', '--quiet', 'HEAD'], cwd=ROOT).returncode != 0
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+    return '%s%s %s build %s' % (commit, '-dirty' if dirty else '', stamp, token[:8])
 
 
 def package(baseline, migration_capture=None):
@@ -301,6 +311,7 @@ def package(baseline, migration_capture=None):
             require(sha(stage / name) == source_hashes[name], "Source changed during package copy: " + name)
         token = secrets.token_hex(16)
         (stage / 'transaction-token').write_text(token + '\n')
+        (stage / single.BUILD_ID).write_text(build_id(token) + '\n')
         single.write_contract(stage)
         (stage / 'bundle-manifest.json').write_text(json.dumps({
             'status': 'EXPERIMENTAL_READY_FOR_MANUAL_HU_VALIDATION',

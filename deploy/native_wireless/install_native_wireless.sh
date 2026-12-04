@@ -2,12 +2,16 @@
 # One native wireless SI profile; restore returns the factory state.
 # Unused luka-dev files left by earlier builds are removed by both install and
 # restore (NAME.retired).
+# check only classifies the installed files against this bundle; it changes nothing.
+# The bundle may run from its app-partition staging directory (SSH upload) or
+# from an M.I.B. SD card. Readback links exist only in app-partition staging;
+# FAT cannot hold them, so both write the readback.report checksum list.
 set -eu
 LD_LIBRARY_PATH=/eso/lib:/mnt/app/usr/lib:/mnt/app/armle/lib:/mnt/app/armle/lib/dll:/mnt/app/armle/usr/lib
 export LD_LIBRARY_PATH
 umask 077
 [ "$#" = 1 ] || [ "$#" = 2 ] || exit 2
-case "$1" in install|restore) mode=$1;; *) exit 2;; esac
+case "$1" in install|restore|check) mode=$1;; *) exit 2;; esac
 resume=0
 if [ "$#" = 2 ]; then [ "$1:$2" = restore:--resume ] || exit 2; resume=1; fi
 B=$(CDPATH= cd "${0%/*}" && pwd)
@@ -41,7 +45,9 @@ if [ "$mode" = install ]; then
     verify /eso/bin/apps/pc "$B/pc.stock.cksum" && [ -x /eso/bin/apps/pc ] || fail 'Stock Wi-Fi password reader differs'
     verify /mnt/app/armle/sbin/uaputl "$B/uaputl.stock.cksum" && [ -x /mnt/app/armle/sbin/uaputl ] || fail 'Stock AP reader differs'
 fi
-for path in /dev/eso/dio_manager /tmp/wcp-dsicarplay-provider.lock; do absent "$path" || fail "Active CarPlay owner: $path"; done
+if [ "$mode" != check ]; then
+    for path in /dev/eso/dio_manager /tmp/wcp-dsicarplay-provider.lock; do absent "$path" || fail "Active CarPlay owner: $path"; done
+fi
 # Validate complete payloads/originals before mounting or acquiring any lock.
 while IFS='|' read -r name target permissions; do
     if retired "$name"; then
@@ -66,6 +72,22 @@ if ! absent "$B/previous-profile"; then
     done < "$B/profile-targets.txt"
     previous=1
 fi
+# Earlier builds an SD bundle may update without a host session: one checksum
+# set per build, named by that build's transaction token.
+known_builds=
+if ! absent "$B/known-builds"; then
+    verify "$B/known-builds" "$B/known-builds.cksum" || fail 'Known build list differs'
+    while read -r id; do
+        [ ${#id} = 32 ] || fail 'Invalid known build'
+        case "$id" in *[!0-9a-f]*) fail 'Invalid known build';; esac
+        [ "$id" != "$token" ] || fail 'Known build repeats this build'
+        while IFS='|' read -r name target permissions; do
+            regular "$B/$name.known.$id.cksum" || fail "Known build checksum missing: $name"
+        done < "$B/profile-targets.txt"
+        known_builds="$known_builds $id"
+    done < "$B/known-builds"
+fi
+selected=
 owned=
 replacing=0
 success=0
@@ -75,13 +97,44 @@ original_matches() {
     if regular "$B/$1.original"; then verify "$2" "$B/$1.original.cksum"; else absent "$2"; fi
 }
 # Accepted target states: factory, this payload and, on update, the previous
-# build. An earlier build that lacked or removed a target recorded it as absent.
+# build or one known build. An earlier build that lacked or removed a target
+# recorded it as absent: an expected checksum file holds cksum output or 'absent'.
+expected_matches() {
+    if [ "$(cat "$1")" = absent ]; then absent "$2"; else verify "$2" "$1"; fi
+}
 known() {
     original_matches "$1" "$2" ||
         verify "$2" "$B/$1.cksum" ||
-        { [ "$previous" = 1 ] &&
-            { verify "$2" "$B/$1.previous.cksum" ||
-                { [ "$(cat "$B/$1.previous.cksum")" = absent ] && absent "$2"; }; }; }
+        { [ "$previous" = 1 ] && expected_matches "$B/$1.previous.cksum" "$2"; } ||
+        { [ -n "$selected" ] && expected_matches "$B/$1.known.$selected.cksum" "$2"; }
+}
+all_known() {
+    while IFS='|' read -r name target permissions; do
+        known "$name" "$target" || return 1
+    done < "$B/profile-targets.txt"
+}
+# Accept one earlier build as a whole, never a mix of files from several builds.
+select_known_build() {
+    selected=
+    all_known && return 0
+    for selected in $known_builds; do
+        all_known && return 0
+    done
+    selected=
+    return 1
+}
+all_installed() {
+    while IFS='|' read -r name target permissions; do
+        if retired "$name"; then absent "$target" || return 1;
+        else verify "$target" "$B/$name.cksum" || return 1; fi
+    done < "$B/profile-targets.txt"
+    for path in $LEGACY_ENABLE; do absent "$path" || return 1; done
+}
+all_original() {
+    while IFS='|' read -r name target permissions; do
+        original_matches "$name" "$target" || return 1
+    done < "$B/profile-targets.txt"
+    for path in $LEGACY_ENABLE; do absent "$path" || return 1; done
 }
 active_views_known() {
     known si_loader_launcher /eso/bin/apps/smartphone_integrator &&
@@ -110,6 +163,13 @@ rollback() {
     rm -f $LEGACY_ENABLE || rollback_ok=0
     [ "$rollback_ok" = 1 ]
 }
+if [ "$mode" = check ]; then
+    if all_installed; then echo 'STATE current: this build is installed.'
+    elif all_original; then echo 'STATE factory: not installed; the unit has the factory files.'
+    elif select_known_build; then echo 'STATE update: an earlier known build is installed; install updates it.'
+    else echo 'STATE unknown: installed files are not from a known build; restore with the bundle that installed them.'; fi
+    exit 0
+fi
 finish() {
     result=$?
     trap - 0
@@ -142,6 +202,7 @@ for lock in $LOCKS; do
     owned="$lock $owned"
 done
 # Reject foreign bytes under the common lock, including on restore.
+select_known_build || :
 active_views_known
 : > "$B/target-before.txt"
 while IFS='|' read -r name target permissions; do
@@ -166,15 +227,19 @@ done < "$B/profile-targets.txt"
 # replacing firmware. Legacy SCP dereferences these links on the sender.
 # The host hashes the installed bytes it receives, and the installer verifies
 # the actual target separately while holding the install locks.
-while IFS='|' read -r name target permissions; do
-    proof=$B/readback.$name
-    rm -f "$proof" "$proof.absent"
-    if leaves_absent "$name"; then
-        echo absent > "$proof.absent" || fail "Cannot stage absence proof: $name"
-    else
-        ln -s "$target" "$proof" && [ -L "$proof" ] || fail "Cannot stage readback link: $name"
-    fi
-done < "$B/profile-targets.txt"
+rm -f "$B/readback.report"
+case "$B" in
+    "$H"/*)
+        while IFS='|' read -r name target permissions; do
+            proof=$B/readback.$name
+            rm -f "$proof" "$proof.absent"
+            if leaves_absent "$name"; then
+                echo absent > "$proof.absent" || fail "Cannot stage absence proof: $name"
+            else
+                ln -s "$target" "$proof" && [ -L "$proof" ] || fail "Cannot stage readback link: $name"
+            fi
+        done < "$B/profile-targets.txt";;
+esac
 # Verify the captured target state again after all staging, before any replacement.
 while IFS='|' read -r expected target; do
     if [ "$expected" = absent ]; then absent "$target" || fail "Target appeared: $target";
@@ -209,4 +274,11 @@ verify /eso/bin/apps/smartphone_integrator "$B/si_loader_launcher$suffix.cksum" 
     verify /etc/eso/production/smartphone_integrator.json "$B/smartphone_integrator.json$suffix.cksum" || fail 'Installed active firmware view differs'
 sync
 success=1
+# The verified result is committed; the report is evidence for the host only.
+if ! { echo mhi2q-evo-report-v1; echo "mode|$mode"; echo "token|$token"
+        while IFS='|' read -r name target permissions; do
+            if absent "$target"; then echo "absent|$target"; else echo "$(checksum "$target")|$target"; fi
+        done < "$B/profile-targets.txt"; } > "$B/readback.report"; then
+    echo "WARNING: cannot write $B/readback.report; the installation itself is verified." >&2
+fi
 echo 'Complete native wireless SI profile verified; restart MMI normally with USB disconnected.'

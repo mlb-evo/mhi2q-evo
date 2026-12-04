@@ -10,7 +10,9 @@ Old Java-only, auto-video, manual-video, capture and shadow-receiver deployment
 choices are retired. New-profile restore returns the factory state (stock PF: no
 SSH). Old retained sessions keep their original full-file recovery contract.
 
-`build_native_wireless.py` is the full rebuild entry point.
+`build_native_wireless.py` is the full rebuild entry point. It also runs
+`package_mib.py`, which packages the verified bundle for M.I.B. SD cards
+(`deploy/mib/`); `verify_mib_report.py` checks an installer report from the card.
 
 `build_java.sh`, `build_renderers.sh`, `build_airplay_video.sh`,
 `build_carplay_manager.sh`, `build_si_hook.sh`, and the wireless/audio/helper

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import native_wireless_recovery as recovery
 import single_profile_bundle as single
+import package_mib
 from verify_native_wireless_readback import verify
 from bt_bootstrap_bundle import validate_unified, validate_sources
 
@@ -64,6 +65,15 @@ def main():
     subprocess.run([sys.executable, 'scripts/package_native_wireless.py', '--baseline', str(args.baseline.resolve())],
                    cwd=ROOT, env=environment, check=True)
     verify_package(len(stages))
+    # M.I.B. SD packages carry the same verified payload (deploy/mib).
+    known = package_mib.package()
+    report_path = ROOT / 'build/native-wireless-build-verification.json'
+    report = json.loads(report_path.read_text())
+    report['mib_package'] = {'folder': str(package_mib.OUTPUT), 'zip': str(package_mib.OUTPUT.with_suffix('.zip')),
+                             'zip_sha256': digest(package_mib.OUTPUT.with_suffix('.zip')),
+                             'update_bases': [entry['id'] for entry in known]}
+    report_path.write_text(json.dumps(report, indent=2) + '\n')
+    print('M.I.B. SD package verification: PASS (%d earlier build(s) accepted as update base)' % len(known))
 
 
 def verify_package(stage_count=9):
@@ -108,6 +118,13 @@ def verify_package(stage_count=9):
     for name, path in artifacts.items():
         if digest(package / name) != digest(path):
             raise ValueError('Packaged artifact differs from full rebuild: ' + name)
+    for name in single.MENU_SCRIPTS + ('mhi2q_evo.esd',):
+        if digest(package / name) != digest(ROOT / 'deploy/mib' / name):
+            raise ValueError('Packaged GEM menu differs from deploy/mib: ' + name)
+    if not (package / single.BUILD_ID).read_text().startswith(
+            subprocess.run(['git', 'rev-parse', '--short=10', 'HEAD'], cwd=ROOT,
+                           capture_output=True, text=True, check=True).stdout.strip()):
+        raise ValueError('Packaged build identity is not this commit')
     import zipfile
     with zipfile.ZipFile(package / 'carplay_hook.jar') as jar:
         for name in ('com/luka/carplay/telephony/GatedPhoneService.class',

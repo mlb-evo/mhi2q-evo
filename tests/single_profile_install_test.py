@@ -23,10 +23,11 @@ class SingleProfileTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.bundle = self.root / 'bundle'
-        self.bundle.mkdir()
         self.hooks = self.root / 'mnt/app/root/hooks'
         self.hooks.mkdir(parents=True)
+        # SSH uploads stage the bundle in the hooks directory (readback links).
+        self.bundle = self.hooks / 'p5092-native-wireless'
+        self.bundle.mkdir()
         (self.root / 'tmp').mkdir()
         (self.root / 'mnt/persist').mkdir(parents=True)
         self.targets = []

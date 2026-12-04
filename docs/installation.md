@@ -64,7 +64,9 @@ hooks and launchers, the manager with its embedded helpers, the audio and video
 services, the decoders and the maneuver renderer. It runs the ARM ABI checks
 and assembles `build/p5092-native-wireless`. It then verifies manifest hashes,
 fresh artifacts, the embedded BT helpers and the packaged JAR, and writes
-`build/native-wireless-build-verification.json`. The other `scripts/build_*.sh`
+`build/native-wireless-build-verification.json`. The same verified payload is
+packaged for M.I.B. SD cards as `build/p5092-native-wireless-mib.zip`
+([Install from an SD card](#install-from-an-sd-card-mib)). The other `scripts/build_*.sh`
 are internal stages.
 
 The Java build also inserts the voice-button branch into the stock SDS class
@@ -122,6 +124,45 @@ reboot, so collect before restarting. The main logs are:
 | `/tmp/carplay_video_service.log`, `/tmp/carplay_video_start.log` | Video service |
 | `/tmp/maneuver_render.log` | Maneuver renderer |
 | `/tmp/carplay_java.log` (`.1` = previous) | Java patch |
+
+## Install from an SD card (M.I.B.)
+
+Without SSH, install from an SD card prepared with
+[M.I.B.](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash) and with GEM
+enabled. The package contains the same payload as `deploy.sh install`.
+
+1. Unzip `build/p5092-native-wireless-mib.zip`. Copy the `mod` folder of
+   `install_MoreIncredibleBash` to the top level of the M.I.B. SD card,
+   replacing `custom.sh` and `command.sh`. Copy without macOS `._` files
+   (for example `cp -X` or `COPYFILE_DISABLE=1`).
+2. Disconnect USB and wireless CarPlay and end any calls. Insert the card in SD1.
+3. In GEM, run **m.i.b. → Advanced Settings → Run Custom Script** (M.I.B.
+   V3.7.1 and older: **Run individual script**). Wait until the output ends;
+   do not press Back or remove the card.
+4. Restart the MMI normally. GEM now has a **MHI2Q-EVO** screen.
+
+The **MHI2Q-EVO** screen in GEM has these entries; install, restore and status
+use the bundle in `mod/mhi2q-evo` on the card:
+
+| Entry | Action |
+| --- | --- |
+| Check installed build and SD card for updates | shows the installed build and the card's build, and whether the card's build is installed, can update it, or the unit is in an unknown state; changes nothing |
+| Install or update from SD card | installs the card's build; an update needs no restore |
+| Restore factory state from SD card | the same restore as `deploy.sh restore`; removes the menu |
+| Save CarPlay logs to SD card | copies the `/tmp` logs and a process snapshot to `mod/mhi2q-evo-logs` |
+
+Every run keeps its log and the installer's `readback.report` in
+`mod/mhi2q-evo-logs` on the card. To verify a report on the host:
+
+```sh
+python3 scripts/verify_mib_report.py REPORT build/p5092-native-wireless-mib/install_MoreIncredibleBash/mod/mhi2q-evo --mode install
+```
+
+An SD update accepts only an earlier build the bundle knows. See
+[`deploy/mib/README.md`](../deploy/mib/README.md#updating-without-a-host-session)
+to accept a build installed over SSH. Without a menu, use
+`uninstall_MoreIncredibleBash` to restore and `logs_MoreIncredibleBash` to
+collect logs in the same way as step 1–3.
 
 ## Restore
 
