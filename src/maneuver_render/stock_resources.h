@@ -13,7 +13,8 @@ enum {
     CR_STOCK_MAX_IMAGE_SIDE = 4096,
     CR_STOCK_KDK_MAX_ENTRIES = 128,
     CR_STOCK_KDK_MAX_VALUES = 32,
-    CR_STOCK_KDK_NAME_BYTES = 80
+    CR_STOCK_KDK_NAME_BYTES = 80,
+    CR_STOCK_TEXTURE_NAME_BYTES = 128
 };
 typedef struct {
     unsigned char *data;
@@ -35,12 +36,15 @@ typedef enum {
     CR_STOCK_VAR_FLOAT_ARRAY,
     CR_STOCK_COLOR_ARRAY,
     CR_STOCK_POSITION,
-    CR_STOCK_POINTS_2D
+    CR_STOCK_POINTS_2D,
+    CR_STOCK_TEXTURE,
+    CR_STOCK_VISIBILITY
 } cr_stock_kdk_type_t;
 typedef struct {
     char name[CR_STOCK_KDK_NAME_BYTES];
     cr_stock_kdk_type_t type;
     size_t count;
+    char texture[CR_STOCK_TEXTURE_NAME_BYTES];
     float numbers[CR_STOCK_KDK_MAX_VALUES];
     uint32_t colors[CR_STOCK_KDK_MAX_VALUES]; /* Original 0xRRGGBB, no recoloring. */
 } cr_stock_kdk_entry_t;

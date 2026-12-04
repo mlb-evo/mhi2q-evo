@@ -733,9 +733,11 @@ static void compute_slide_params(void) {
     }
 
     g_t_head = g_route_pre_frac + g_route_slide * slug_frac;
-    g_t_tail = g_route_slide >= 1 ? cr_distance_cut(&g_route_path, g_distance_current, HEAD_SZ) /
-                                        g_route_path.total_length
-                                  : 0;
+    g_t_tail = g_route_slide >= 1
+                   ? cr_distance_cut(&g_route_path, g_distance_current,
+                                     HEAD_SZ * rpath_arrow_scale_at(&g_route_path, 0)) /
+                         g_route_path.total_length
+                   : 0;
 
     /* Clamp to valid range -- push-out moves head forward */
     if (g_t_head > 1.0f) {
@@ -1501,6 +1503,33 @@ static void draw_arrival_transition(const maneuver_state_t *s, const maneuver_st
     render_set_global_alpha(alpha);
 }
 
+void maneuver_tick_animation(void) {
+    if (g_route_animating) {
+        float progress = cr_stock_animation_fraction(
+            cr_stock_animation_elapsed(g_handoff_started_ms, render_clock_ms()),
+            g_handoff_duration_ms);
+        /* Our forward-only handoff holds its start on a backward clock sample. */
+        if (progress < 0) {
+            progress = 0;
+        }
+        g_route_slide = g_anim_start + (g_anim_target - g_anim_start) * progress;
+        if (progress >= 1) {
+            g_route_slide = g_anim_target;
+            g_route_animating = 0;
+        }
+    }
+}
+float maneuver_handoff_fraction(void) {
+    float range = g_anim_target - g_anim_start;
+    return range > 0 ? fmaxf(0, fminf(1, (g_route_slide - g_anim_start) / range)) : 1;
+}
+void maneuver_draw_settled(const maneuver_state_t *s, cr_distance_t distance, float alpha) {
+    float old_alpha = render_get_global_alpha();
+    set_default_camera();
+    draw_arrival_layer(s, alpha, distance);
+    render_set_global_alpha(old_alpha);
+}
+
 void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state) {
     if (s->icon == ICON_NONE && next_state == NULL) {
         g_cached_state_valid = 0;
@@ -1543,20 +1572,7 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
     /* The schematic arrow window and recovered camera share one start and
      * XML duration. No accumulated frame-speed or curvature-dependent clock. */
     float previous_route_slide = g_route_slide;
-    if (g_route_animating) {
-        float progress = cr_stock_animation_fraction(
-            cr_stock_animation_elapsed(g_handoff_started_ms, render_clock_ms()),
-            g_handoff_duration_ms);
-        /* Our forward-only handoff holds its start on a backward clock sample. */
-        if (progress < 0) {
-            progress = 0;
-        }
-        g_route_slide = g_anim_start + (g_anim_target - g_anim_start) * progress;
-        if (progress >= 1) {
-            g_route_slide = g_anim_target;
-            g_route_animating = 0;
-        }
-    }
+    maneuver_tick_animation();
 
     if (s->icon == ICON_ARRIVED || (combined && next_state->icon == ICON_ARRIVED)) {
         draw_arrival_transition(s, next_state, combined);
@@ -1671,10 +1687,12 @@ void maneuver_draw(const maneuver_state_t *s, const maneuver_state_t *next_state
         {
             float current_total = g_current_route_length + 2.0f * ROUTE_EXTEND;
             float start_head = ROUTE_EXTEND + g_anim_start * g_current_route_length;
-            float start_tail = cr_distance_cut(&g_route_path, g_distance_current, HEAD_SZ);
+            float start_tail = cr_distance_cut(&g_route_path, g_distance_current,
+                                               HEAD_SZ * rpath_arrow_scale_at(&g_route_path, 0));
             float end_head = g_route_path.total_length - ROUTE_EXTEND;
             float end_tail = g_route_path.total_length - (next_road_len + 2 * ROUTE_EXTEND) +
-                             cr_distance_cut(&next_path, g_distance_next, HEAD_SZ);
+                             cr_distance_cut(&next_path, g_distance_next,
+                                             HEAD_SZ * rpath_arrow_scale_at(&next_path, 0));
 
             if (start_head < 0.0f) {
                 start_head = 0.0f;

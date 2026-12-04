@@ -27,7 +27,7 @@ static int fixture_query(cr_stock_psf_t *reader, const struct cp_nav_fix *fix, d
 }
 #define cr_stock_psf_query fixture_query
 #define cr_stock_psf_open_stock fixture_open
-#include "../src/maneuver_render/stock_psf_provider.c"
+#include "../src/carplay_manager/navigation/stock_psf_provider.c"
 #undef cr_stock_psf_open_stock
 #undef cr_stock_psf_query
 static char refusal_log[1024];
@@ -165,9 +165,10 @@ int main(int argc, char **argv) {
     other = s;
     other.fix.valid = 0;
     assert(!cr_stock_psf_provider_get(p, &other, now_ms(), &out) && !out.key);
-    /* Latest request wins; a held mutex must decline instead of blocking GL. */
+    /* The acquired result remains available while the worker holds its mutex. */
     pthread_mutex_lock(&p->mutex);
-    assert(!cr_stock_psf_provider_get(p, &s, now_ms(), &out));
+    assert(cr_stock_psf_provider_get(p, &s, now_ms(), &out));
+    assert(!cr_stock_psf_provider_get(p, &s, s.fix.observed_ms + CP_NAV_FRESH_MS + 1, &out));
     cr_stock_psf_provider_submit(p, &s, now_ms());
     pthread_mutex_unlock(&p->mutex);
     other = s;

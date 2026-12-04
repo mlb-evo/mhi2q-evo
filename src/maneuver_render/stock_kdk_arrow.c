@@ -3,14 +3,90 @@
 #include <float.h>
 #include <string.h>
 static const float arrow_epsilon = 1e-5f;
-static int size_value(const cr_stock_kdk_t *doc, const char *name, float *value) {
+enum { ARROW_CORNER_SAMPLES = 8 };
+/* Split an obtuse route-axis corner into tangent-continuous small bends.
+ * Cut distance is the full arrow width including bevel, in XML world units. */
+static int smooth_obtuse(cr_stock_kdk_path_t *body, float cut) {
+    cr_stock_kdk_path_t source = *body;
+    body->count = 0;
+    body->points[body->count++] = source.points[0];
+    for (size_t i = 1; i + 1 < source.count; ++i) {
+        cr_stock_kdk_point_t a = source.points[i - 1], b = source.points[i],
+                             c = source.points[i + 1];
+        float ax = b.x - a.x, ay = b.y - a.y, bx = c.x - b.x, by = c.y - b.y;
+        if (ax * bx + ay * by >= -arrow_epsilon) {
+            if (body->count == CR_STOCK_KDK_MAX_POINTS) {
+                return 0;
+            }
+            body->points[body->count++] = b;
+            continue;
+        }
+        float before = hypotf(ax, ay), after = hypotf(bx, by);
+        if (cut * 2 >= before || cut * 2 >= after ||
+            body->count + ARROW_CORNER_SAMPLES + 2 > CR_STOCK_KDK_MAX_POINTS) {
+            return 0;
+        }
+        cr_stock_kdk_point_t start = {b.x - cut * ax / before, b.y - cut * ay / before, b.z};
+        cr_stock_kdk_point_t end = {b.x + cut * bx / after, b.y + cut * by / after, b.z};
+        for (unsigned step = 0; step <= ARROW_CORNER_SAMPLES; ++step) {
+            float t = (float)step / ARROW_CORNER_SAMPLES, u = 1 - t;
+            body->points[body->count++] =
+                (cr_stock_kdk_point_t){u * u * start.x + 2 * u * t * b.x + t * t * end.x,
+                                       u * u * start.y + 2 * u * t * b.y + t * t * end.y, b.z};
+        }
+    }
+    if (body->count == CR_STOCK_KDK_MAX_POINTS) {
+        return 0;
+    }
+    body->points[body->count++] = source.points[source.count - 1];
+    return 1;
+}
+static int size_number(const cr_stock_kdk_t *doc, const char *name, float *value) {
     const cr_stock_kdk_entry_t *e = cr_stock_kdk_find(doc, name);
-    if (!e || e->type != CR_STOCK_SIZE || e->count != 1 || !isfinite(e->numbers[0]) ||
-        e->numbers[0] <= 0) {
+    if (!e || e->type != CR_STOCK_SIZE || e->count != 1 || !isfinite(e->numbers[0])) {
         return 0;
     }
     *value = e->numbers[0];
     return 1;
+}
+static int scaled_size(const cr_stock_kdk_t *doc, const char *name, float scale, float *value) {
+    if (!isfinite(scale) || scale <= 0 || !size_number(doc, name, value) || *value <= 0) {
+        return 0;
+    }
+    *value *= scale;
+    return isfinite(*value) && *value > 0;
+}
+float cr_stock_kdk_arrow_scale(const cr_stock_kdk_t *doc, float minimum_road_width,
+                               float camera_scale) {
+    const cr_stock_kdk_entry_t *camera = cr_stock_kdk_find(doc, "CameraScale");
+    float raw, minimum, maximum;
+    if (!isfinite(minimum_road_width) || minimum_road_width <= 0 || !isfinite(camera_scale) ||
+        camera_scale <= 0 || !camera || camera->type != CR_STOCK_FLOAT || camera->count != 1 ||
+        !isfinite(camera->numbers[0]) || camera->numbers[0] <= 0 ||
+        !size_number(doc, "ArrowLineWidth", &raw) || raw <= 0 ||
+        !size_number(doc, "MinArrowLineWidth", &minimum) ||
+        !size_number(doc, "MaxArrowLineWidth", &maximum)) {
+        return 0;
+    }
+    /* OEM 0xaaa0fc: road-width cap precedes camera compensation. A nonpositive
+     * minimum disables the complete compensation branch, not just its clamp. */
+    float width = raw;
+    if (maximum > 0) {
+        width = fminf(fmaxf(width, minimum_road_width), maximum);
+    }
+    if (minimum > 0) {
+        float ratio = camera->numbers[0] / camera_scale;
+        if (!isfinite(ratio) || ratio <= 0) {
+            return 0;
+        }
+        width = fmaxf(width, minimum);
+        if (ratio > 1 && width > minimum) {
+            ratio = fmaxf(1, ratio * (minimum / width));
+        }
+        width *= ratio;
+    }
+    float scale = width / raw;
+    return isfinite(scale) && scale > 0 ? scale : 0;
 }
 static float cross(float ax, float ay, float bx, float by) {
     volatile float a = ax * by, b = ay * bx;
@@ -484,8 +560,8 @@ static int build_shape(cr_stock_kdk_arrow_t *out, float width, float head_width,
     }
     return 1;
 }
-static int build(const cr_stock_kdk_t *doc, const cr_stock_kdk_road_t *roads, size_t count,
-                 size_t entrance, size_t exit, cr_stock_kdk_arrow_t *out) {
+static int build(const cr_stock_kdk_t *doc, float scale, const cr_stock_kdk_road_t *roads,
+                 size_t count, size_t entrance, size_t exit, cr_stock_kdk_arrow_t *out) {
     const cr_stock_kdk_entry_t *color = cr_stock_kdk_find(doc, "RecommendedArrowColor");
     const cr_stock_kdk_entry_t *map_color = cr_stock_kdk_find(doc, "UseRouteColorFromMapConfig");
     const cr_stock_kdk_entry_t *use3d = cr_stock_kdk_find(doc, "ArrowUse3DArrow");
@@ -497,11 +573,12 @@ static int build(const cr_stock_kdk_t *doc, const cr_stock_kdk_road_t *roads, si
         map_color->count != 1 || map_color->numbers[0] != 0 || !color ||
         color->type != CR_STOCK_COLOR || color->count != 1 || !use3d ||
         use3d->type != CR_STOCK_BOOL || use3d->count != 1 || use3d->numbers[0] != 1 ||
-        !size_value(doc, "ArrowLineWidth", &width) ||
-        !size_value(doc, "ArrowHeadWidth", &head_width) ||
-        !size_value(doc, "ArrowHeadLength", &head_length) ||
-        !size_value(doc, "ArrowHeight", &height) || !size_value(doc, "ArrowBevelRadius", &bevel) ||
-        width <= 2 * bevel || head_width <= width) {
+        !scaled_size(doc, "ArrowLineWidth", scale, &width) ||
+        !scaled_size(doc, "ArrowHeadWidth", scale, &head_width) ||
+        !scaled_size(doc, "ArrowHeadLength", scale, &head_length) ||
+        !scaled_size(doc, "ArrowHeight", scale, &height) ||
+        !scaled_size(doc, "ArrowBevelRadius", scale, &bevel) || width <= 2 * bevel ||
+        head_width <= width) {
         return 0;
     }
     out->failure = "arrow-axis";
@@ -574,6 +651,10 @@ static int build(const cr_stock_kdk_t *doc, const cr_stock_kdk_road_t *roads, si
     }
     out->body.points[n - 1].x -= head_length * dx / length;
     out->body.points[n - 1].y -= head_length * dy / length;
+    out->failure = "arrow-corner-room";
+    if (!smooth_obtuse(&out->body, width + 2 * bevel)) {
+        return 0;
+    }
     out->failure = "arrow-shape";
     if (!build_shape(out, width, head_width, height, bevel, color->colors[0])) {
         return 0;
@@ -586,14 +667,14 @@ static int build(const cr_stock_kdk_t *doc, const cr_stock_kdk_road_t *roads, si
     return 1;
 }
 
-int cr_stock_kdk_arrow_build(const cr_stock_kdk_t *doc, const cr_stock_kdk_road_t *roads,
-                             size_t count, size_t entrance, size_t exit,
-                             cr_stock_kdk_arrow_t *out) {
+int cr_stock_kdk_arrow_build(const cr_stock_kdk_t *doc, float scale,
+                             const cr_stock_kdk_road_t *roads, size_t count, size_t entrance,
+                             size_t exit, cr_stock_kdk_arrow_t *out) {
     if (!out) {
         return 0;
     }
     memset(out, 0, sizeof(*out));
-    if (!build(doc, roads, count, entrance, exit, out)) {
+    if (!build(doc, scale, roads, count, entrance, exit, out)) {
         const char *failure = out->failure;
         memset(out, 0, sizeof(*out));
         out->failure = failure;
@@ -653,8 +734,8 @@ static int copy_body(const cr_stock_kdk_path_t *body, float outer_width,
     }
     return body_distances(out);
 }
-int cr_stock_kdk_arrow_from_body(const cr_stock_kdk_t *doc, const cr_stock_kdk_path_t *body,
-                                 cr_stock_kdk_arrow_t *out) {
+int cr_stock_kdk_arrow_from_body(const cr_stock_kdk_t *doc, float scale,
+                                 const cr_stock_kdk_path_t *body, cr_stock_kdk_arrow_t *out) {
     const cr_stock_kdk_entry_t *color = cr_stock_kdk_find(doc, "RecommendedArrowColor");
     float width, head_width, head_length, height, bevel, length, dx, dy;
     size_t n;
@@ -663,11 +744,12 @@ int cr_stock_kdk_arrow_from_body(const cr_stock_kdk_t *doc, const cr_stock_kdk_p
     }
     memset(out, 0, sizeof(*out));
     if (!color || color->type != CR_STOCK_COLOR || color->count != 1 ||
-        !size_value(doc, "ArrowLineWidth", &width) ||
-        !size_value(doc, "ArrowHeadWidth", &head_width) ||
-        !size_value(doc, "ArrowHeadLength", &head_length) ||
-        !size_value(doc, "ArrowHeight", &height) || !size_value(doc, "ArrowBevelRadius", &bevel) ||
-        width <= 2 * bevel || head_width <= width || !copy_body(body, width + 2 * bevel, out)) {
+        !scaled_size(doc, "ArrowLineWidth", scale, &width) ||
+        !scaled_size(doc, "ArrowHeadWidth", scale, &head_width) ||
+        !scaled_size(doc, "ArrowHeadLength", scale, &head_length) ||
+        !scaled_size(doc, "ArrowHeight", scale, &height) ||
+        !scaled_size(doc, "ArrowBevelRadius", scale, &bevel) || width <= 2 * bevel ||
+        head_width <= width || !copy_body(body, width + 2 * bevel, out)) {
         goto fail;
     }
     n = out->body.count;
@@ -677,9 +759,29 @@ int cr_stock_kdk_arrow_from_body(const cr_stock_kdk_t *doc, const cr_stock_kdk_p
     if (!isfinite(length) || length <= 0) {
         goto fail;
     }
-    out->tip = (cr_stock_kdk_point_t){out->body.points[n - 1].x + head_length * dx / length,
-                                      out->body.points[n - 1].y + head_length * dy / length, 0};
-    if (!build_shape(out, width, head_width, height, bevel, color->colors[0])) {
+    cr_stock_kdk_point_t tip = {out->body.points[n - 1].x + head_length * dx / length,
+                                out->body.points[n - 1].y + head_length * dy / length, 0};
+    return cr_stock_arrow_from_parameters(body, &tip, width, head_width, height, bevel,
+                                          color->colors[0], out);
+fail:
+    memset(out, 0, sizeof(*out));
+    return 0;
+}
+int cr_stock_arrow_from_parameters(const cr_stock_kdk_path_t *body, const cr_stock_kdk_point_t *tip,
+                                   float width, float head_width, float height, float bevel,
+                                   uint32_t color, cr_stock_kdk_arrow_t *out) {
+    if (!out) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!tip || !isfinite(tip->x) || !isfinite(tip->y) || tip->z != 0 || !isfinite(width) ||
+        !isfinite(head_width) || !isfinite(height) || !isfinite(bevel) || bevel <= 0 ||
+        width <= 2 * bevel || head_width <= width || height <= 0 ||
+        !copy_body(body, width + 2 * bevel, out)) {
+        goto fail;
+    }
+    out->tip = *tip;
+    if (!build_shape(out, width, head_width, height, bevel, color)) {
         goto fail;
     }
     return 1;
@@ -687,8 +789,8 @@ fail:
     memset(out, 0, sizeof(*out));
     return 0;
 }
-int cr_stock_kdk_shaft_from_body(const cr_stock_kdk_t *doc, const cr_stock_kdk_path_t *body,
-                                 cr_stock_kdk_arrow_t *out) {
+int cr_stock_kdk_shaft_from_body(const cr_stock_kdk_t *doc, float scale,
+                                 const cr_stock_kdk_path_t *body, cr_stock_kdk_arrow_t *out) {
     cr_stock_kdk_path_t left, right;
     float width, height, bevel;
     size_t i, j, end;
@@ -696,8 +798,9 @@ int cr_stock_kdk_shaft_from_body(const cr_stock_kdk_t *doc, const cr_stock_kdk_p
         return 0;
     }
     memset(out, 0, sizeof(*out));
-    if (!size_value(doc, "ArrowLineWidth", &width) || !size_value(doc, "ArrowHeight", &height) ||
-        !size_value(doc, "ArrowBevelRadius", &bevel) || width <= 2 * bevel ||
+    if (!scaled_size(doc, "ArrowLineWidth", scale, &width) ||
+        !scaled_size(doc, "ArrowHeight", scale, &height) ||
+        !scaled_size(doc, "ArrowBevelRadius", scale, &bevel) || width <= 2 * bevel ||
         !copy_body(body, width + 2 * bevel, out) || !miter(&out->body, -width * .5f, &left) ||
         !miter(&out->body, width * .5f, &right)) {
         goto fail;

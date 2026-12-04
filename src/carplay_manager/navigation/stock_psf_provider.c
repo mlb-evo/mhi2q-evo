@@ -1,7 +1,7 @@
-#include "stock_psf_provider.h"
-#include "nav_context.h"
-#include "map_diagnostics.h"
-#include "../common/async_log.h"
+#include "../../common/navigation/stock_psf_provider.h"
+#include "../../common/navigation/nav_context.h"
+#include "../../common/navigation/map_diagnostics.h"
+#include "../../common/async_log.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -32,6 +32,10 @@ struct cr_stock_psf_provider {
     uint64_t sequence, started, completed, trace_after_ms;
     cr_nav_snapshot_t request;
     map_result_t results[MAP_RESULT_OWNERS];
+    /* Only the owning transport thread reads/writes this mirror. It survives a worker
+     * mutex handoff, with the original acquisition lease. */
+    map_result_t published[MAP_RESULT_OWNERS];
+    cr_map_diagnostic_t scene_diagnostic;
 };
 enum { MAP_SOURCE_RETRY_MS = 5000, MAP_WORKER_PRIORITY = 5, MAP_AREA_MARGIN_M = 40 };
 static uint64_t now_ms(void) {
@@ -60,10 +64,9 @@ static int same(const cr_nav_snapshot_t *a, const cr_nav_snapshot_t *b) {
 }
 /* Reuse only during an outstanding validation, within the original lease.
  * A completed refusal replaces the old slot and revokes the scene. */
-static int pending_scene(const cr_stock_psf_provider_t *p, const map_result_t *slot,
-                         const cr_nav_snapshot_t *source, uint64_t now) {
-    if (p->completed == p->sequence || !cr_nav_evidence_fresh(&slot->source, now) ||
-        !cr_nav_evidence_fresh(source, now) ||
+static int compatible_scene(const map_result_t *slot, const cr_nav_snapshot_t *source,
+                            uint64_t now) {
+    if (!cr_nav_evidence_fresh(&slot->source, now) || !cr_nav_evidence_fresh(source, now) ||
         slot->source.fix.source_epoch != source->fix.source_epoch) {
         return 0;
     }
@@ -190,6 +193,24 @@ static void *worker(void *context) {
             if (!reader && now >= retry) {
                 log_road_stage("open", &source, sequence, "begin", "", 0);
                 reader = cr_stock_psf_open_stock();
+                if (reader) {
+                    cr_stock_psf_open_timing_t timing;
+                    cr_stock_psf_open_timing(reader, &timing);
+                    cp_log_printf(
+                        "map: database-open discovery_ms=%llu read_ms=%llu open_ms=%llu "
+                        "allocate_ms=%llu schema_read_ms=%llu schema_parse_ms=%llu "
+                        "index_read_ms=%llu index_parse_ms=%llu sort_ms=%llu "
+                        "read_calls=%llu read_bytes=%llu rows=%u pages=%u\n",
+                        (unsigned long long)timing.discovery_ms, (unsigned long long)timing.read_ms,
+                        (unsigned long long)timing.open_ms, (unsigned long long)timing.allocate_ms,
+                        (unsigned long long)timing.schema_read_ms,
+                        (unsigned long long)timing.schema_parse_ms,
+                        (unsigned long long)timing.index_read_ms,
+                        (unsigned long long)timing.index_parse_ms,
+                        (unsigned long long)timing.sort_ms, (unsigned long long)timing.read_calls,
+                        (unsigned long long)timing.read_bytes, (unsigned)timing.index_rows,
+                        (unsigned)timing.index_pages);
+                }
                 retry = now_ms() + MAP_SOURCE_RETRY_MS;
                 log_road_stage("open", &source, sequence, reader ? "ready" : "unavailable", "", 0);
                 int state = reader != NULL;
@@ -234,9 +255,9 @@ static void *worker(void *context) {
                         road = cr_map_match_road(&area.graph, &guidance);
                         road_checked = 1;
                         cr_map_match_t match = {0};
+                        cr_map_match_trace_t trace = {0};
                         match.reason = CR_MAP_UNSUPPORTED_MANEUVER;
                         if (junction_eligible) {
-                            cr_map_match_trace_t trace;
                             match = cr_map_match_traced(&area.graph, &guidance, &trace);
                             if (match.reason == CR_MAP_MATCHED && trace.passed_junctions &&
                                 guidance.now_ms >= target_trace_after) {
@@ -273,6 +294,12 @@ static void *worker(void *context) {
                         outcome = reasons[match.reason];
                         outcome_code = (unsigned)match.reason;
                         valid = cr_stock_psf_scene_build(&area, &match, &source, &result);
+                        if (valid && trace.branch_count == CR_PSF_SPLIT_BRANCHES + 1) {
+                            cr_stock_psf_lane_split_t split;
+                            if (cr_stock_psf_lane_split(reader, &area, &match, &split)) {
+                                cr_stock_psf_scene_lane_split(&result, &split, &trace, &source);
+                            }
+                        }
                         if (match.reason == CR_MAP_MATCHED && !valid) {
                             outcome = "map: lookup scene construction failed";
                             outcome_code = MAP_DIAG_SCENE_FAILED;
@@ -439,20 +466,37 @@ int cr_stock_psf_provider_get(cr_stock_psf_provider_t *p, const cr_nav_snapshot_
         return 0;
     }
     memset(out, 0, sizeof(*out));
-    if (!p || !source || !cr_nav_evidence_fresh(source, now) || pthread_mutex_trylock(&p->mutex)) {
+    if (!p || !source || !cr_nav_evidence_fresh(source, now)) {
         return 0;
+    }
+    int busy = pthread_mutex_trylock(&p->mutex) != 0;
+    int pending = 1;
+    if (!busy) {
+        pending = p->completed != p->sequence;
+        memcpy(p->published, p->results, sizeof(p->published));
+        pthread_mutex_unlock(&p->mutex);
     }
     int valid = 0;
     for (unsigned i = 0; i < MAP_RESULT_OWNERS; ++i) {
-        const map_result_t *slot = p->results + i;
+        const map_result_t *slot = p->published + i;
         if (slot->present && slot->valid &&
-            (same(&slot->source, source) || pending_scene(p, slot, source, now))) {
+            (same(&slot->source, source) || (pending && compatible_scene(slot, source, now)))) {
             *out = slot->scene;
             valid = 1;
             break;
         }
     }
-    pthread_mutex_unlock(&p->mutex);
+    unsigned status = valid ? (busy ? 1u : 0u) : (busy ? 2u : pending ? 3u : 4u);
+    if (cr_map_diagnostic_changed(&p->scene_diagnostic, status, now)) {
+        static const char *const reasons[] = {"matched", "retained-mutex-busy", "mutex-no-lease",
+                                              "pending-no-compatible-lease", "completed-no-match"};
+        cp_log_printf(
+            "map: scene-result reason=%s route=%llu maneuver=%llu epoch=%llu fix_ms=%llu\n",
+            reasons[status], (unsigned long long)source->route_generation,
+            (unsigned long long)source->maneuver_generation,
+            (unsigned long long)source->fix.source_epoch,
+            (unsigned long long)source->fix.observed_ms);
+    }
     return valid;
 }
 

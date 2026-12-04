@@ -42,7 +42,7 @@ int cr_stock_runtime_init_programs(cr_stock_program_binary_fn loader) {
     if (arrow || road) {
         return 0;
     }
-    if (!loader || !doc) {
+    if (!loader || !doc || !cr_stock_original_exitview()) {
         goto fail;
     }
     width = cr_stock_kdk_find(doc, "ArrowLineWidth");
@@ -150,4 +150,22 @@ int cr_stock_runtime_road(GLuint texture, float hw, float hh) {
 }
 uint32_t cr_stock_runtime_road_color(int border) {
     return border ? border_color : road_color;
+}
+
+int cr_stock_runtime_native_arrow(const cr_stock_kdk_arrow_t *mesh,
+                                  const cr_stock_specular_uniforms_t *u) {
+    return cr_stock_specular_draw_arrow(arrow, mesh, u);
+}
+int cr_stock_runtime_native_road(GLuint texture, const float positions[18], const float uv[12],
+                                 const cr_stock_road_properties_t *properties,
+                                 const float mvp[16]) {
+    return cr_stock_texture_draw_quad(road, texture, positions, uv, properties, mvp);
+}
+
+int cr_stock_runtime_native_road_mesh(GLuint texture, const float *positions, const float *uv,
+                                      unsigned vertices, const unsigned short *indices,
+                                      unsigned index_count, const cr_stock_road_properties_t *p,
+                                      const float mvp[16]) {
+    return cr_stock_texture_draw_mesh(road, texture, positions, uv, vertices, indices, index_count,
+                                      p, mvp);
 }

@@ -15,7 +15,6 @@
 #define RGD_LANE_DESC_TEXT_BYTES 600u
 #define RGD_LANE_ANGLE_TEXT_BYTES 1200u
 /* Java receives slot versions in 1..65535; zero means "never assigned". */
-#define RGD_VERSION_MODULUS 65535u
 #define RGD_REJECTION_LOG_LIMIT 8u
 
 struct text {

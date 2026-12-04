@@ -70,6 +70,17 @@ void rpath_clear(route_path_t *p) {
     p->arrow_x = 0.0f;
     p->arrow_y = 0.0f;
     p->arrow_angle = 0.0f;
+    p->arrow_scale = 1;
+    p->appended_arrow_scale = 0;
+    p->appended_arrow_distance = 0;
+    p->appended_arrow_segment = -1;
+}
+
+float rpath_arrow_scale_at(const route_path_t *p, float distance) {
+    float scale = p->appended_arrow_scale > 0 && distance >= p->appended_arrow_distance
+                      ? p->appended_arrow_scale
+                      : p->arrow_scale;
+    return scale == 0 ? 1 : scale;
 }
 
 void rpath_add_line(route_path_t *p, float x0, float y0, float x1, float y1) {
@@ -128,12 +139,15 @@ static void add_pt(route_path_t *p, float x, float y, int smooth) {
 void rpath_densify(route_path_t *p) {
     p->pt_count = 0;
     p->total_length = 0.0f;
-    int i;
+    int i, appended_point = -1;
 
     for (i = 0; i < p->seg_count; i++) {
         route_seg_t *s = &p->segs[i];
         if (s->type == RSEG_LINE) {
             add_pt(p, s->x0, s->y0, 0);
+            if (p->appended_arrow_scale > 0 && i == p->appended_arrow_segment) {
+                appended_point = p->pt_count - 1;
+            }
             add_pt(p, s->x1, s->y1, 0);
         } else {
             /* Arc -- emit points at ARC_STEP_DEG intervals */
@@ -151,6 +165,9 @@ void rpath_densify(route_path_t *p) {
                 float x = s->cx + s->radius * cosf(angle);
                 float y = s->cy + s->radius * sinf(angle);
                 add_pt(p, x, y, (j > 0 && j < steps));
+                if (j == 0 && p->appended_arrow_scale > 0 && i == p->appended_arrow_segment) {
+                    appended_point = p->pt_count - 1;
+                }
             }
         }
     }
@@ -165,6 +182,7 @@ void rpath_densify(route_path_t *p) {
     if (p->pt_count > 0) {
         p->total_length = p->dist[p->pt_count - 1];
     }
+    p->appended_arrow_distance = appended_point >= 0 ? p->dist[appended_point] : p->total_length;
 }
 
 /* Native KDK profile is the sole mesh builder. The route centerline and
@@ -187,6 +205,10 @@ void rpath_extrude(const route_path_t *p, route_mesh_t *m, float width, float ba
 void rpath_xform_append(route_path_t *dst, const route_path_t *src, float tx, float ty, float cos_r,
                         float sin_r, float rot_rad) {
     int i;
+    if (src->seg_count && dst->seg_count < RPATH_MAX_SEGS) {
+        dst->appended_arrow_segment = dst->seg_count;
+        dst->appended_arrow_scale = rpath_arrow_scale_at(src, 0);
+    }
     for (i = 0; i < src->seg_count; i++) {
         if (dst->seg_count >= RPATH_MAX_SEGS) {
             break;

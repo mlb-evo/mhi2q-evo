@@ -4,6 +4,7 @@
 #include "../src/maneuver_render/stock_original.h"
 #include "../src/maneuver_render/stock_runtime_math.h"
 #include "../src/maneuver_render/stock_route_geometry.h"
+#include "../src/maneuver_render/visual_style.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -119,7 +120,7 @@ int main() {
             }
         }
     }
-    // A verified class changes actual pavement width, preserving the phone path.
+    // A verified class changes pavement and OEM arrow width, preserving the tip.
     cr_scene_input_t straight = {};
     straight.maneuver.icon = ICON_APPROACH;
     straight.route_generation = 7;
@@ -135,7 +136,12 @@ int main() {
     pavement_extent_x = 0;
     cr_scene_paint(current, 0, 0, 1, 0);
     assert(pavement_extent_x > default_width);
-    assert(!std::memcmp(&default_path, cr_scene_route(current), sizeof(default_path)));
+    const route_path_t *wide_path = cr_scene_route(current);
+    assert(cr_scene_info(current)->arrow_scale == 1.5f && wide_path->arrow_scale == 1.5f);
+    float base_head = cr_stock_route_head_length(CR_STYLE_ARROW_WIDTH);
+    assert(std::fabs(wide_path->arrow_x - default_path.arrow_x) < 1e-6f);
+    assert(std::fabs(wide_path->arrow_y + base_head * wide_path->arrow_scale -
+                     (default_path.arrow_y + base_head)) < 1e-6f);
     unsigned style_builds = cr_scene_info(current)->builds;
     straight.road_style.fix_ms++;
     assert(cr_scene_prepare(current, &straight, &view));

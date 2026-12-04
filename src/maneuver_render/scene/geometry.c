@@ -4,6 +4,20 @@
 #include "../stock_kdk_arrow.h"
 #include "../stock_original.h"
 
+/* Presentation currently uses the configured camera scale; framing only pans.
+ * Route records are our explicit selected entry/exit, never unrelated branches. */
+static float arrow_scale_for_width(const cr_stock_kdk_t *doc, float width) {
+    const cr_stock_kdk_entry_t *camera = cr_stock_kdk_find(doc, "CameraScale");
+    return camera && camera->type == CR_STOCK_FLOAT && camera->count == 1
+               ? cr_stock_kdk_arrow_scale(doc, width, camera->numbers[0])
+               : 0;
+}
+static float arrow_scale_for_class(unsigned road_class, unsigned lanes) {
+    const cr_stock_kdk_t *doc = cr_stock_original_kdk();
+    float surface, outer;
+    return cr_stock_kdk_width(doc, road_class, lanes, &surface, &outer) ? arrow_scale_for_width(doc, surface)
+                                                                        : 0;
+}
 static int road_triangle(void *context, const cr_stock_kdk_triangle_t *t) {
     cr_scene_builder_t *b = context;
     float color[] = {((t->color >> 16) & 255) / 255.0f, ((t->color >> 8) & 255) / 255.0f,
@@ -31,6 +45,27 @@ void cr_scene_compile_road(cr_scene_builder_t *b, const maneuver_state_t *m, uns
     b->entry_road_reach = CR_SCENE_ENTRY_ROAD_REACH;
     b->exit_road_reach = CR_SCENE_EXIT_ROAD_REACH;
     maneuver_build_route(m, &b->path);
+    b->path.arrow_scale = arrow_scale_for_class(road_class, 1);
+    if (b->path.arrow_scale <= 0) {
+        b->failed = true;
+        return;
+    }
+    /* The straight phone diagram reserved a raw-profile head. Preserve its tip
+     * when the verified current-road class changes the effective head length. */
+    if (cr_stock_road_is_straight(m) && b->path.seg_count) {
+        route_seg_t *last = &b->path.segs[b->path.seg_count - 1];
+        float dx = last->x1 - last->x0, dy = last->y1 - last->y0;
+        float length = hypotf(dx, dy);
+        float extra = cr_stock_route_head_length(CR_SCENE_ARROW_WIDTH) * (b->path.arrow_scale - 1);
+        if (last->type != RSEG_LINE || length <= fmaxf(extra, 0)) {
+            b->failed = true;
+            return;
+        }
+        last->x1 -= extra * dx / length;
+        last->y1 -= extra * dy / length;
+        b->path.arrow_x = last->x1;
+        b->path.arrow_y = last->y1;
+    }
     rpath_densify(&b->path);
     b->framing_ok = 1;
     if (m->icon == ICON_NONE) {
@@ -71,10 +106,19 @@ const char *cr_scene_compile_psf(cr_scene_builder_t *b, const cr_stock_psf_scene
         return "road-preparation";
     if (!cr_stock_kdk_build(doc, &psf_prepared, &psf_mesh))
         return "road-mesh";
-    if (!cr_stock_kdk_arrow_build(doc, map->roads, map->count, map->entrance, map->exit, &psf_arrow) ||
+    float entry_width, entry_outer, exit_width, exit_outer;
+    if (map->entrance >= map->count || map->exit >= map->count ||
+        !cr_stock_kdk_width(doc, map->roads[map->entrance].road_class, map->roads[map->entrance].lane_count,
+                            &entry_width, &entry_outer) ||
+        !cr_stock_kdk_width(doc, map->roads[map->exit].road_class, map->roads[map->exit].lane_count,
+                            &exit_width, &exit_outer))
+        return "arrow-width";
+    float scale = arrow_scale_for_width(doc, fminf(entry_width, exit_width));
+    if (!cr_stock_kdk_arrow_build(doc, scale, map->roads, map->count, map->entrance, map->exit, &psf_arrow) ||
         psf_arrow.body.count < 2 || psf_arrow.body.count > RPATH_MAX_SEGS - 1)
         return psf_arrow.failure ? psf_arrow.failure : "arrow-path";
     rpath_clear(&b->path);
+    b->path.arrow_scale = scale;
     for (size_t i = 1; i < psf_arrow.body.count; ++i) {
         const cr_stock_kdk_point_t *a = psf_arrow.body.points + i - 1, *z = a + 1;
         rpath_add_line(&b->path, a->x / units, a->y / units, z->x / units, z->y / units);

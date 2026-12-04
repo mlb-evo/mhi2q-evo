@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
             }
         }
     }
-    if (!cr_stock_kdk_arrow_build(doc, roads, count, entrance, exit, &arrow)) {
+    if (!cr_stock_kdk_arrow_build(doc, 1, roads, count, entrance, exit, &arrow)) {
         goto fail;
     }
     printf("{\"body\":[");

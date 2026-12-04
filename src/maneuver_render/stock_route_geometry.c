@@ -132,7 +132,7 @@ int cr_stock_route_mesh(const route_path_t *p, route_mesh_t *out, float base, fl
                         float t1, int cap_start, int cap_end, int tip, float first, float second,
                         float restart) {
     const cr_stock_kdk_t *doc = cr_stock_original_kdk();
-    float units = cr_stock_original_units(), start, end;
+    float units = cr_stock_original_units(), start, end, scale;
     size_t i, j, k, cursor = 0, window_points, stride, ordinal = 0;
     int raised = top > base;
     if (!out) {
@@ -159,6 +159,10 @@ int cr_stock_route_mesh(const route_path_t *p, route_mesh_t *out, float base, fl
     source_route = p;
     start = t0 * p->total_length;
     end = t1 * p->total_length;
+    scale = rpath_arrow_scale_at(p, end);
+    if (!isfinite(scale) || scale <= 0) {
+        return 0;
+    }
     /* Recover the visible axis with the stock prefix/suffix removal kernel.
      * Z carries source distance through clipping; native distance uses XY only.
      * It is reset before the geometric sweep supplies the original profile Z. */
@@ -186,10 +190,10 @@ int cr_stock_route_mesh(const route_path_t *p, route_mesh_t *out, float base, fl
         }
     }
     if (tip) {
-        if (!cr_stock_kdk_arrow_from_body(doc, &axis, &arrow)) {
+        if (!cr_stock_kdk_arrow_from_body(doc, scale, &axis, &arrow)) {
             return 0;
         }
-    } else if (!cr_stock_kdk_shaft_from_body(doc, &axis, &arrow)) {
+    } else if (!cr_stock_kdk_shaft_from_body(doc, scale, &axis, &arrow)) {
         return 0;
     }
     for (i = 0; i < arrow.body.count; ++i) {

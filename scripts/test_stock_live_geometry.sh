@@ -6,7 +6,8 @@ python3 tools/firmware/embed_stock_renderer_resources.py
 mkdir -p build/stock-runtime
 cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     -ffunction-sections -fdata-sections -Wl,-dead_strip \
-    tests/stock_live_geometry_test.c src/maneuver_render/maneuver.c \
+    tests/stock_live_geometry_test.c src/carplay_manager/navigation/view_selection.c \
+    src/common/navigation/scene_decision.c src/maneuver_render/maneuver.c \
     src/maneuver_render/route_path.c src/maneuver_render/stock_road_geometry.c \
     src/maneuver_render/stock_route_geometry.c src/maneuver_render/stock_original.c \
     src/maneuver_render/stock_camera_animation.c src/maneuver_render/stock_path_trim.c src/maneuver_render/stock_kdk_arrow.c src/maneuver_render/stock_kdk_geometry.c \

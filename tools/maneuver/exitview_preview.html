@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ExitView · локальная галерея</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:24px 28px;background:#0d1015;color:#edf2f8;font:15px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}header{margin-bottom:20px}h1{font-size:27px;font-weight:650;margin:0 0 8px}header p{color:#a7b3c4;line-height:1.55;margin:0}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}article{border:1px solid #2a3442;border-radius:12px;background:#171c25;overflow:hidden}.caption{display:flex;align-items:center;justify-content:space-between;padding:15px 18px 12px;gap:12px}h2{font-size:18px;font-weight:600;margin:0}.tag{font-size:11px;letter-spacing:.04em;color:#a6e2ce;background:#193d35;border-radius:5px;padding:5px 8px;white-space:nowrap}.composition .tag{background:#393124;color:#dfc798}.frame{background:#15171c;border-top:1px solid #27303b;border-bottom:1px solid #27303b}canvas{display:block;width:100%;height:auto;aspect-ratio:328/153}.note{min-height:44px;padding:11px 18px;color:#a7b3c4;font-size:12px;line-height:1.5}footer{margin-top:19px;color:#94a3b8;font-size:12px;line-height:1.6}#error{white-space:pre-wrap;color:#ffadad}@media(max-width:850px){.grid{grid-template-columns:1fr}}
+</style>
+<header><h1>ExitView · геометрия и пропорции</h1><p>Штатная камера 328 × 153 · исходные PNG-текстуры · кадры 2× для рассмотрения<br>Прямая и одиночные съезды — из полного компилятора сцены. Развилка и связка — проверочные композиции.</p></header>
+<div class="grid" id="gallery"></div><pre id="error"></pre>
+<footer>Геометрия стрелок, ширины и камера взяты из C-кода проекта. Освещение и затухание здесь приближённые; штатные бинарные GPU-шейдеры MMI не исполняются. Тени не добавлены.<br>Для связанных манёвров показана тестовая стрелка до второго манёвра; полная OEM-логика соединений и разметки ещё не воспроизведена.</footer>
+<script>
+'use strict';
+const data=__SCENES__;
+const textureSources=__TEXTURES__;
+const vertex=`attribute vec3 a_position; attribute vec3 a_normal; attribute vec2 a_uv;
+uniform mat4 u_mvp; varying vec3 v_world; varying vec3 v_normal; varying vec2 v_uv;
+void main(){v_world=a_position;v_normal=a_normal;v_uv=a_uv;gl_Position=u_mvp*vec4(a_position,1.0);}`;
+const fragment=`precision highp float; varying vec3 v_world; varying vec3 v_normal; varying vec2 v_uv;
+uniform sampler2D u_texture; uniform bool u_textured; uniform vec3 u_color; uniform vec3 u_light; uniform float u_ambient; uniform vec2 u_fog;
+void main(){vec3 c;if(u_textured){c=texture2D(u_texture,v_uv).rgb;}else{
+vec3 n=normalize(v_normal);vec3 l=normalize(-u_light);
+float intensity=u_ambient+(1.0-u_ambient)*max(0.0,dot(n,l));c=u_color*intensity;}
+float alpha=1.0-clamp((v_world.y-u_fog.x)/(u_fog.y-u_fog.x),0.0,1.0);
+gl_FragColor=vec4(c,alpha);}`;
+function shader(gl,type,source){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s;}
+function texture(gl,source){return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);resolve(t);};img.onerror=()=>reject(Error('PNG decode failed'));img.src=source;});}
+async function render(scene){
+ const article=document.createElement('article');article.className=scene.status;
+ const heading=document.createElement('div');heading.className='caption';
+ const title=document.createElement('h2');title.textContent=scene.title;heading.append(title);
+ const tag=document.createElement('span');tag.className='tag';tag.textContent=scene.status==='production'?'РАБОЧАЯ ГЕОМЕТРИЯ':scene.status==='single'?'ПОЛНАЯ ОДИНОЧНАЯ СЦЕНА':scene.status==='transition'?'ПЕРЕХОД ГРУППЫ ПОЛОС':scene.status==='side'?'ПРЯМО И БОКОВОЙ СЪЕЗД':scene.status==='shared'?'ОБЩАЯ ПОЛОСА':scene.status==='lane-layout'?'ИЗМЕНЕНИЕ ЧИСЛА ПОЛОС':'ПРОВЕРОЧНАЯ СЦЕНА';heading.append(tag);article.append(heading);
+ const frame=document.createElement('div');frame.className='frame';const canvas=document.createElement('canvas');canvas.width=data.width*2;canvas.height=data.height*2;frame.append(canvas);article.append(frame);
+ const note=document.createElement('div');note.className='note';note.textContent=scene.status==='production'?'Геометрия, используемая текущим прямым ExitView.':scene.status==='single'?'Полная геометрия для постоянного числа полос, сравнена с OEM.':scene.status==='transition'?'Сдвиг той же группы полос между входом и выходом, сравнен с OEM. Начальная камера смотрит на вход.':scene.status==='side'?'Общий въезд и отдельные ветви для прямых полос и съезда. Принадлежность полос задана явно; геометрия сравнена с OEM.':scene.status==='shared'?'Менеджер разрешает обе связи общей полосы; сцена проходит через контракт передачи в компилятор геометрии.':scene.status==='lane-layout'?'Явные позиции и правила ширины из OEM-модели. Автоматическое определение перехода по данным CarPlay/PSF ещё не подключено.':'Сборка из проверенных C-примитивов; соединения и разметка демонстрационные.';article.append(note);document.getElementById('gallery').append(article);
+ const gl=canvas.getContext('webgl',{alpha:true,antialias:true,preserveDrawingBuffer:true,premultipliedAlpha:false});if(!gl)throw Error('WebGL недоступен');
+ const p=gl.createProgram();gl.attachShader(p,shader(gl,gl.VERTEX_SHADER,vertex));gl.attachShader(p,shader(gl,gl.FRAGMENT_SHADER,fragment));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));gl.useProgram(p);
+ const textures=await Promise.all(textureSources.map(s=>texture(gl,s)));
+ gl.viewport(0,0,canvas.width,canvas.height);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.disable(gl.CULL_FACE);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.uniformMatrix4fv(gl.getUniformLocation(p,'u_mvp'),false,new Float32Array(scene.mvp));gl.uniform1f(gl.getUniformLocation(p,'u_ambient'),data.ambient);gl.uniform3fv(gl.getUniformLocation(p,'u_light'),new Float32Array(data.light));gl.uniform2fv(gl.getUniformLocation(p,'u_fog'),new Float32Array(data.fog));gl.uniform1i(gl.getUniformLocation(p,'u_texture'),0);
+ function attribute(name,values,size){const at=gl.getAttribLocation(p,name);const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(values),gl.STATIC_DRAW);gl.enableVertexAttribArray(at);gl.vertexAttribPointer(at,size,gl.FLOAT,false,0,0);return b;}
+ const meshes=[...scene.meshes].sort((a,b)=>(a.texture<0?3:a.texture)-(b.texture<0?3:b.texture));
+ for(const mesh of meshes){const n=mesh.positions.length/3;const normal=mesh.normals||Array.from({length:n},()=>[0,0,1]).flat();const buffers=[attribute('a_position',mesh.positions,3),attribute('a_normal',normal,3),attribute('a_uv',mesh.uv||new Array(n*2).fill(0),2)];const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(mesh.indices),gl.STATIC_DRAW);
+ gl.uniform1i(gl.getUniformLocation(p,'u_textured'),mesh.texture>=0);gl.uniform3f(gl.getUniformLocation(p,'u_color'),((mesh.color>>16)&255)/255,((mesh.color>>8)&255)/255,(mesh.color&255)/255);
+ if(mesh.texture>=0)gl.bindTexture(gl.TEXTURE_2D,textures[mesh.texture]);gl.drawElements(gl.TRIANGLES,mesh.indices.length,gl.UNSIGNED_SHORT,0);for(const b of buffers)gl.deleteBuffer(b);gl.deleteBuffer(ib);}
+ gl.finish();if(gl.getError()!==gl.NO_ERROR)throw Error('WebGL draw failed');
+ const pixels=new Uint8Array(canvas.width*canvas.height*4);gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);let visible=0,blue=0;for(let i=0;i<pixels.length;i+=4){if(pixels[i+3]>16)visible++;if(pixels[i+2]>pixels[i]+20&&pixels[i+1]>pixels[i]+15&&pixels[i+3]>16)blue++;}if(visible<1000||blue<100)throw Error(scene.id+': пустой кадр или стрелка');
+ function snapshot(width,height){const out=document.createElement('canvas');out.width=width;out.height=height;const c=out.getContext('2d');c.fillStyle='#15171c';c.fillRect(0,0,width,height);c.drawImage(canvas,0,0,width,height);return out.toDataURL('image/png');}
+ return {id:scene.id,width:canvas.width,height:canvas.height,visible,blue,png:snapshot(canvas.width,canvas.height),native:snapshot(data.width,data.height)};
+}
+(async()=>{try{const results=[];for(const scene of data.scenes)results.push(await render(scene));const report=document.createElement('script');report.type='application/json';report.id='render-results';report.textContent=JSON.stringify(results);document.body.append(report);document.body.dataset.renderState='ok';}catch(e){document.getElementById('error').textContent=String(e.stack||e);document.body.dataset.renderState='error';}})();
+</script></html>

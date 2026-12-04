@@ -142,6 +142,7 @@ public class RouteGuidance implements CarplayBus.Listener {
         public int routeState = -1;
         public long routeGeneration = -1L;
         public final NavigationSnapshot navigation = new NavigationSnapshot();
+        public final GuidanceScene managerScene = new GuidanceScene();
         public int maneuverState = -1;
         public int maneuverCount = 0;
         public int[] maneuverOrder = null;
@@ -213,6 +214,7 @@ public class RouteGuidance implements CarplayBus.Listener {
             routeState = -1;
             routeGeneration = -1L;
             navigation.reset();
+            managerScene.reset();
             maneuverState = -1;
             maneuverCount = 0;
             maneuverOrder = null;
@@ -848,6 +850,7 @@ public class RouteGuidance implements CarplayBus.Listener {
                 // retaining route authority until the source updates it below.
                 state.routeGeneration = generation;
                 state.navigation.reset();
+                state.managerScene.reset();
                 state.clearAllManeuverSlots();
                 state.maneuverState = -1;
                 state.maneuverOrder = null;
@@ -863,6 +866,9 @@ public class RouteGuidance implements CarplayBus.Listener {
                 state.laneGuidanceIndex = -1;
                 state.markAllDirtyForReplay();
             }
+        }
+        if(d.has(GuidanceScene.KEY) && state.managerScene.accept(d.str(GuidanceScene.KEY,null),System.currentTimeMillis())) {
+            state.markDirty(State.DIRTY_HUD_GEOMETRY | State.DIRTY_NAVIGATION);
         }
         int navigationFields=0;
         for(int field=0;field<NavigationSnapshot.EVIDENCE_KEYS.length;++field) {

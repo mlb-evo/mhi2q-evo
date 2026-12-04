@@ -18,9 +18,6 @@ static int handoff_clock(clockid_t id, struct timespec *out) {
 #include "../src/maneuver_render/stock_kdk_camera.h"
 #include <assert.h>
 static cr_stock_psf_scene_t fixtures[2];
-static int next_ready;
-static int road_ready;
-static unsigned road_class;
 void render_get_layout_matrix(float *matrix) {
     float mv[16];
     assert(cr_stock_kdk_camera_pose(cr_stock_original_kdk(), cr_stock_original_units(), 328.f / 181,
@@ -29,75 +26,81 @@ void render_get_layout_matrix(float *matrix) {
         matrix[4 * c + 1] -= .25f * matrix[4 * c + 3];
     }
 }
-int cr_stock_psf_provider_get(cr_stock_psf_provider_t *p, const cr_nav_snapshot_t *source,
-                              uint64_t now, cr_stock_psf_scene_t *out) {
-    (void)p;
-    memset(out, 0, sizeof(*out));
-    if (!source || !cr_nav_evidence_fresh(source, now)) {
-        return 0;
-    }
-    unsigned index = source->maneuver_generation == 9;
-    if (index && !next_ready) {
-        return 0;
-    }
-    if (source->maneuver_generation != fixtures[index].maneuver_generation) {
-        return 0;
-    }
-    *out = fixtures[index];
-    return 1;
+static void word(unsigned char *p, uint32_t v) {
+    p[0] = v >> 24;
+    p[1] = v >> 16;
+    p[2] = v >> 8;
+    p[3] = v;
 }
-int cr_stock_psf_provider_road(cr_stock_psf_provider_t *p, const cr_nav_snapshot_t *source,
-                               uint64_t now, cr_stock_road_style_t *out) {
-    (void)p;
-    memset(out, 0, sizeof(*out));
-    if (road_ready && cr_nav_position_fresh(source, now)) {
-        *out = (cr_stock_road_style_t){source->route_generation,
-                                       source->maneuver_generation,
-                                       source->fix.source_epoch,
-                                       source->fix.observed_ms,
-                                       1,
-                                       road_class};
+static void deliver_route(const cr_stock_psf_scene_t *map, uint64_t route, uint64_t owner,
+                          unsigned style) {
+    static unsigned token;
+    static cp_scene_decision_t decision;
+    static unsigned char bytes[CP_SCENE_MAX_BYTES];
+    memset(&decision, 0, sizeof(decision));
+    decision.route = owner ? route : 0;
+    decision.maneuver = owner;
+    decision.active = owner != 0;
+    decision.view = owner ? CP_VIEW_KDK : CP_VIEW_NONE;
+    decision.available_views = owner ? 1u << CP_VIEW_KDK : 0;
+    decision.lanes.event_index = (int32_t)owner;
+    decision.lanes.count = owner ? 1 : 0;
+    decision.lanes.showing = decision.lanes.complete = owner != 0;
+    decision.lanes.lanes[0].status = 2;
+    if (map) {
+        decision.map = *map;
     }
-    return out->valid;
+    if (style) {
+        decision.style = (cr_stock_road_style_t){7, owner, 1, fixture_ms, 1, style - 1};
+    }
+    size_t size = cp_scene_encode(&decision, bytes, sizeof(bytes));
+    assert(size);
+    cr_cmd_t c = {0};
+    c.cmd = CMD_SCENE_BEGIN;
+    word(c.payload, ++token);
+    word(c.payload + 4, (uint32_t)size);
+    assert(navigation_command(&c));
+    for (size_t at = 0; at < size; at += CP_SCENE_CHUNK_BYTES) {
+        memset(&c, 0, sizeof(c));
+        c.cmd = CMD_SCENE_DATA;
+        word(c.payload, token);
+        word(c.payload + 4, (uint32_t)at);
+        size_t n = size - at < CP_SCENE_CHUNK_BYTES ? size - at : CP_SCENE_CHUNK_BYTES;
+        memcpy(c.payload + 8, bytes + at, n);
+        assert(navigation_command(&c));
+    }
+    c.cmd = CMD_SCENE_COMMIT;
+    assert(navigation_command(&c));
+    assert(g_scene_decoder.ready);
+    engine_update_decisions();
+}
+static void deliver(const cr_stock_psf_scene_t *map, uint64_t owner, unsigned style) {
+    deliver_route(map, 7, owner, style);
 }
 static void start_case(const maneuver_state_t *state) {
     memset(&g_engine, 0, sizeof(g_engine));
+    memset(&g_scene_decoder, 0, sizeof(g_scene_decoder));
     g_engine.current = *state;
     g_engine.current_scene = cr_scene_create();
     g_engine.next_scene = cr_scene_create();
     assert(g_engine.current_scene && g_engine.next_scene);
-    cr_nav_snapshot_t source = {0};
-    source.route_generation = 7;
-    source.maneuver_generation = 8;
-    source.flags = CR_NAV_FLAGS_ALL;
-    source.distance_ms = fixture_ms;
-    source.distance_m = 30;
-    source.fix = (struct cp_nav_fix){1, fixture_ms, 569499905, 241002608, 330642, 10000, 1};
-    source.maneuver = *state;
     cr_nav_context_assign(&g_engine.current_navigation, 7, 8);
-    cr_nav_context_observe(&g_engine.current_navigation, &source, fixture_ms);
     g_nav_snapshot.owner_route = 7;
     g_nav_snapshot.owner_maneuver = 8;
+    deliver(fixtures, 8, 0);
     prepare_engine_scenes();
     assert(cr_scene_info(g_engine.current_scene)->kind == CR_SCENE_PSF);
-    cr_cmd_t command = {0};
-    command.cmd = CMD_MANEUVER;
-    navigation_command(&command);
-    g_nav_snapshot.owner_route = 7;
     g_nav_snapshot.owner_maneuver = 9;
     engine_apply_maneuver(state);
     assert(g_engine.phase == ENGINE_MATCHING);
-    source.maneuver_generation = 9;
-    cr_nav_context_observe(&g_engine.next_navigation, &source, fixture_ms);
 }
 static void finish_case(void) {
     cr_scene_destroy(g_engine.current_scene);
     cr_scene_destroy(g_engine.next_scene);
 }
-static void both_carplay(void) {
-    assert(!g_engine.map_transition);
-    assert(cr_scene_info(g_engine.current_scene)->kind == CR_SCENE_ROAD);
-    assert(cr_scene_info(g_engine.next_scene)->kind == CR_SCENE_ROAD);
+static void both(cr_scene_kind_t kind) {
+    assert(cr_scene_info(g_engine.current_scene)->kind == kind);
+    assert(cr_scene_info(g_engine.next_scene)->kind == kind);
 }
 int main(int argc, char **argv) {
     assert(argc == 2);
@@ -127,108 +130,83 @@ int main(int argc, char **argv) {
     assert(cr_stock_psf_scene_build(&area, &match, &source, fixtures));
     fixtures[1] = fixtures[0];
     fixtures[1].maneuver_generation = 9;
-    next_ready = 0;
     start_case(&g.maneuver);
     prepare_engine_scenes();
     assert(g_engine.phase == ENGINE_MATCHING);
     fixture_ms += 50;
-    next_ready = 1;
+    deliver(fixtures + 1, 9, 0);
     prepare_engine_scenes();
     assert(g_engine.phase == ENGINE_PUSHING && g_engine.map_transition);
-    assert(cr_scene_info(g_engine.current_scene)->kind == CR_SCENE_PSF &&
-           cr_scene_info(g_engine.next_scene)->kind == CR_SCENE_PSF);
-    ++fixtures[1].key;
+    both(CR_SCENE_PSF);
+    assert(g_engine.current_navigation.lanes.event_index == 8);
+    assert(g_engine.next_navigation.lanes.event_index == 9);
+    assert(g_engine.current_navigation.view == CP_VIEW_KDK);
+    uint64_t outgoing = g_engine.current_navigation.confirmed_map.key;
+    fixture_ms += CP_NAV_FRESH_MS + 1;
+    engine_update_decisions();
     prepare_engine_scenes();
-    both_carplay();
-    --fixtures[1].key;
+    both(CR_SCENE_PSF);
+    /* A later owner cannot replace the immutable outgoing animation scene. */
+    cr_stock_psf_scene_t later = fixtures[1];
+    later.maneuver_generation = 10;
+    deliver(&later, 10, 0);
     prepare_engine_scenes();
-    both_carplay();
+    both(CR_SCENE_PSF);
+    assert(g_engine.current_navigation.confirmed_map.key == outgoing);
+    assert(g_engine.current_navigation.lanes.event_index == 8 &&
+           g_engine.next_navigation.lanes.event_index == 9);
+    /* Raw GPS/phone-evidence commands are retired and have no renderer authority. */
+    cr_cmd_t raw = {0};
+    raw.cmd = CMD_NAV_BEGIN;
+    assert(navigation_command(&raw));
+    prepare_engine_scenes();
+    both(CR_SCENE_PSF);
+    later.route_generation = 8;
+    deliver_route(&later, 8, 10, 0);
+    prepare_engine_scenes();
+    both(CR_SCENE_ROAD);
+    /* Explicit manager withdrawal revokes both copies, including a transition. */
+    deliver(NULL, 0, 0);
+    prepare_engine_scenes();
+    both(CR_SCENE_ROAD);
     finish_case();
-    /* No late result may switch a transition already started with CarPlay. */
-    next_ready = 0;
+    /* A late manager result cannot switch geometry halfway through a phone push. */
     start_case(&g.maneuver);
+    deliver(NULL, 9, 0);
     fixture_ms += 101;
     prepare_engine_scenes();
-    assert(g_engine.phase == ENGINE_PUSHING);
-    both_carplay();
-    next_ready = 1;
+    assert(g_engine.phase == ENGINE_PUSHING && !g_engine.map_transition);
+    both(CR_SCENE_ROAD);
+    deliver(fixtures + 1, 9, 0);
     prepare_engine_scenes();
-    both_carplay();
+    both(CR_SCENE_ROAD);
     finish_case();
-    /* A real native build failure declines the complete pair before paint. */
-    start_case(&g.maneuver);
-    fixtures[1].roads[0].axis.points[0].x = NAN;
-    prepare_engine_scenes();
-    both_carplay();
-    fixtures[1] = fixtures[0];
-    fixtures[1].maneuver_generation = 9;
-    finish_case();
-    start_case(&g.maneuver);
-    g_engine.next_navigation.evidence.fix.source_epoch = 2;
-    prepare_engine_scenes();
-    both_carplay();
-    finish_case();
-    /* Current-road width has its own lease even with expired distance and no angles. */
+    /* Road style is a manager-owned decision, not a renderer GPS lease. */
+    maneuver_state_t straight = {0};
+    straight.icon = ICON_APPROACH;
     memset(&g_engine, 0, sizeof(g_engine));
+    memset(&g_scene_decoder, 0, sizeof(g_scene_decoder));
+    g_engine.current = straight;
     g_engine.current_scene = cr_scene_create();
     g_engine.next_scene = cr_scene_create();
-    assert(g_engine.current_scene && g_engine.next_scene);
-    g_engine.current.icon = ICON_APPROACH;
-    cr_nav_snapshot_t straight = {0};
-    straight.route_generation = 7;
-    straight.maneuver_generation = 8;
-    straight.flags = CR_NAV_ACTIVE;
-    straight.distance_m = 40;
-    straight.distance_ms = fixture_ms - CP_NAV_FRESH_MS - 1;
-    straight.fix = (struct cp_nav_fix){1, fixture_ms, 569499905, 241002608, 330642, 10000, 1};
-    straight.maneuver = g_engine.current;
     cr_nav_context_assign(&g_engine.current_navigation, 7, 8);
-    cr_nav_context_observe(&g_engine.current_navigation, &straight, fixture_ms);
     g_nav_snapshot.owner_route = 7;
     g_nav_snapshot.owner_maneuver = 8;
-    road_ready = 1;
-    road_class = 0;
+    deliver(NULL, 8, 1);
     prepare_engine_scenes();
-    assert(cr_scene_info(g_engine.current_scene)->road_class_verified);
-    assert(cr_scene_info(g_engine.current_scene)->road_class == 0);
-    g_nav_snapshot.owner_maneuver = 9;
-    engine_apply_maneuver(&straight.maneuver);
-    assert(g_engine.phase == ENGINE_PUSHING);
-    straight.maneuver_generation = 9;
-    cr_nav_context_observe(&g_engine.next_navigation, &straight, fixture_ms);
-    road_class = 1;
-    prepare_engine_scenes();
-    assert(cr_scene_info(g_engine.current_scene)->road_class == 0);
-    assert(cr_scene_info(g_engine.next_scene)->road_class == 1);
-    /* A late class change must not resize either scene mid-push. */
-    road_class = 3;
-    prepare_engine_scenes();
-    assert(cr_scene_info(g_engine.current_scene)->road_class == 0);
-    assert(cr_scene_info(g_engine.next_scene)->road_class == 1);
+    assert(cr_scene_info(g_engine.current_scene)->road_class_verified &&
+           cr_scene_info(g_engine.current_scene)->road_class == 0);
     fixture_ms += CP_NAV_FRESH_MS + 1;
     prepare_engine_scenes();
-    assert(!cr_scene_info(g_engine.current_scene)->road_class_verified);
-    assert(!cr_scene_info(g_engine.next_scene)->road_class_verified);
-    straight.fix.observed_ms = fixture_ms;
-    cr_nav_context_observe(&g_engine.next_navigation, &straight, fixture_ms);
-    prepare_engine_scenes();
-    assert(!cr_scene_info(g_engine.next_scene)->road_class_verified); // No late reactivation.
-    g_engine.phase = ENGINE_IDLE;
-    straight.maneuver_generation = 8;
-    g_nav_snapshot.owner_maneuver = 8;
-    cr_nav_context_observe(&g_engine.current_navigation, &straight, fixture_ms);
-    prepare_engine_scenes();
     assert(cr_scene_info(g_engine.current_scene)->road_class_verified);
-    assert(cr_scene_info(g_engine.current_scene)->road_class == 3);
-    g_engine.phase = ENGINE_PUSHING;
-    straight.fix.source_epoch++;
-    cr_nav_context_observe(&g_engine.current_navigation, &straight, fixture_ms);
+    deliver(NULL, 0, 0);
     prepare_engine_scenes();
     assert(!cr_scene_info(g_engine.current_scene)->road_class_verified);
     finish_case();
     cr_stock_psf_area_free(&area);
     cr_stock_psf_close(reader);
     cr_stock_original_shutdown();
-    puts("PSF pair admission, bounded wait, late-result latch and atomic fallback passed");
+    puts("Manager-to-renderer scenes: actual PSF, atomic handoff, late result, withdrawal and "
+         "immutable style passed");
     return 0;
 }

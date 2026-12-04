@@ -1,6 +1,6 @@
-#include "stock_psf.h"
-#include "stock_psf_format.h"
-#include "../../third_party/lzma/LzmaDec.h"
+#include "../../common/navigation/stock_psf.h"
+#include "../../common/navigation/stock_psf_format.h"
+#include "../../../third_party/lzma/LzmaDec.h"
 #include <dirent.h>
 #include <limits.h>
 #include <math.h>
@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 typedef struct {
     uint32_t id, attributes, geometry;
@@ -25,11 +26,28 @@ struct cr_stock_psf {
     size_t count;
     uint8_t schema[PSF_SCHEMA_BYTES];
     uint16_t stride;
+    uint8_t node_schema[2 * PSF_HALF_BYTES];
+    int lane_schema;
     uint8_t *attributes, *geometry;
     size_t attribute_bytes, geometry_bytes;
     uint32_t loaded;
     int loaded_valid;
+    cr_stock_psf_open_timing_t opening;
+    uint64_t io_ms, io_calls, io_bytes;
+    int measuring_open;
 };
+static uint64_t clock_ms(void) {
+    struct timespec time;
+    return clock_gettime(CLOCK_MONOTONIC, &time) == 0
+               ? (uint64_t)time.tv_sec * 1000u + (unsigned)time.tv_nsec / 1000000u
+               : 0;
+}
+static uint64_t elapsed_ms(uint64_t start) {
+    uint64_t now = clock_ms();
+    return now >= start ? now - start : 0;
+}
+/* One bounded scratch block is reused for opening only; no whole-map loading. */
+enum { PSF_OPEN_BUFFER_BYTES = PSF_PAGE_BYTES + PSF_PAGE_MAX_ROWS * PSF_MASTER_BYTES };
 static uint16_t le16(const uint8_t *p) {
     return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
 }
@@ -43,8 +61,44 @@ static int range(size_t length, size_t at, size_t bytes) {
     return at <= length && bytes <= length - at;
 }
 static int read_at(cr_stock_psf_t *p, uint32_t at, void *out, size_t bytes) {
-    return range(p->file_bytes, at, bytes) && !fseek(p->file, (long)at, SEEK_SET) &&
-           fread(out, 1, bytes, p->file) == bytes;
+    if (!range(p->file_bytes, at, bytes)) {
+        return 0;
+    }
+    if (!p->measuring_open) {
+        return !fseek(p->file, (long)at, SEEK_SET) && fread(out, 1, bytes, p->file) == bytes;
+    }
+    uint64_t start = clock_ms();
+    size_t received = 0;
+    int seek_ok = fseek(p->file, (long)at, SEEK_SET) == 0;
+    if (seek_ok) {
+        ++p->io_calls;
+        received = fread(out, 1, bytes, p->file);
+        p->io_bytes += received;
+    }
+    p->io_ms += elapsed_ms(start);
+    return seek_ok && received == bytes;
+}
+typedef struct {
+    uint8_t *bytes;
+    uint32_t start, end;
+    size_t count;
+} psf_read_window_t;
+static int read_window(cr_stock_psf_t *p, psf_read_window_t *window, uint32_t at, void *out,
+                       size_t bytes) {
+    if (!range(window->end, at, bytes) || bytes > PSF_OPEN_BUFFER_BYTES) {
+        return 0;
+    }
+    if (at < window->start || !range(window->count, at - window->start, bytes)) {
+        size_t available = window->end - at;
+        window->count = available < PSF_OPEN_BUFFER_BYTES ? available : PSF_OPEN_BUFFER_BYTES;
+        window->start = at;
+        if (!read_at(p, at, window->bytes, window->count)) {
+            window->count = 0;
+            return 0;
+        }
+    }
+    memcpy(out, window->bytes + at - window->start, bytes);
+    return 1;
 }
 static int row_compare(const void *a, const void *b) {
     uint32_t x = ((const psf_row_t *)a)->id, y = ((const psf_row_t *)b)->id;
@@ -59,7 +113,7 @@ static const psf_row_t *find_row(cr_stock_psf_t *p, uint32_t id) {
     key.id = id;
     return bsearch(&key, p->rows, p->count, sizeof(*p->rows), row_compare);
 }
-static int read_index(cr_stock_psf_t *p) {
+static int read_index(cr_stock_psf_t *p, uint8_t *buffer) {
     uint32_t cursor = PSF_HEADER_BYTES;
     int previous_group = -1;
     while (previous_group < PSF_LAST_GROUP) {
@@ -84,12 +138,14 @@ static int read_index(cr_stock_psf_t *p) {
             page_at[pages] = cursor;
             page_start[pages] = p->count;
             page_count[pages++] = count;
+            ++p->opening.index_pages;
+            size_t payload_bytes = (size_t)count * PSF_MASTER_BYTES;
+            if (payload_bytes > PSF_OPEN_BUFFER_BYTES ||
+                !read_at(p, cursor + PSF_PAGE_BYTES, buffer, payload_bytes)) {
+                return 0;
+            }
             for (uint32_t i = 0; i < count; ++i) {
-                uint8_t bytes[PSF_MASTER_BYTES];
-                if (!read_at(p, cursor + PSF_PAGE_BYTES + i * PSF_MASTER_BYTES, bytes,
-                             sizeof(bytes))) {
-                    return 0;
-                }
+                const uint8_t *bytes = buffer + (size_t)i * PSF_MASTER_BYTES;
                 psf_row_t *r = p->rows + p->count++;
                 r->id = bytes[PSF_MASTER_ID_OFFSET] |
                         ((uint32_t)bytes[PSF_MASTER_ID_OFFSET + 1] << 8) |
@@ -137,17 +193,20 @@ static int read_index(cr_stock_psf_t *p) {
             break;
         }
         if (pages > 1) {
-            uint8_t count[4];
+            uint8_t count[PSF_WORD_BYTES];
             if (!read_at(p, cursor, count, sizeof(count)) || le32(count) != pages) {
                 return 0;
             }
             cursor += PSF_WORD_BYTES;
+            size_t directory_bytes = pages * PSF_PAGE_DIRECTORY_BYTES;
+            if (directory_bytes > PSF_OPEN_BUFFER_BYTES ||
+                !range(p->data_end, cursor, directory_bytes) ||
+                !read_at(p, cursor, buffer, directory_bytes)) {
+                return 0;
+            }
             for (size_t page = 0; page < pages; ++page) {
-                uint8_t bytes[PSF_PAGE_DIRECTORY_BYTES];
-                if (!read_at(p, cursor, bytes, sizeof(bytes))) {
-                    return 0;
-                }
-                cursor += sizeof(bytes);
+                const uint8_t *bytes = buffer + page * PSF_PAGE_DIRECTORY_BYTES;
+                cursor += PSF_PAGE_DIRECTORY_BYTES;
                 if (le32(bytes + PSF_PAGE_TARGET_OFFSET) != page_at[page]) {
                     return 0;
                 }
@@ -170,6 +229,9 @@ static int read_index(cr_stock_psf_t *p) {
             return 0;
         }
     }
+    return 1;
+}
+static int sort_index(cr_stock_psf_t *p) {
     qsort(p->rows, p->count, sizeof(*p->rows), row_compare);
     for (size_t i = 1; i < p->count; ++i) {
         if (p->rows[i - 1].id == p->rows[i].id) {
@@ -178,18 +240,34 @@ static int read_index(cr_stock_psf_t *p) {
     }
     return 1;
 }
-static int read_schema(cr_stock_psf_t *p) {
+static int read_schema(cr_stock_psf_t *p, uint8_t *buffer) {
+    enum { LANE_EXTENSION_PROPERTIES = 5, NODE_DIRECTORY_PROPERTIES = 2 };
     static const struct {
         uint16_t key;
         uint8_t at, width;
-    } fields[] = {{PSF_ATTR_STRIDE_PROPERTY, 0, 2}, {PSF_PROP_TABLE, 0, 2},
-                  {PSF_PROP_ENTRY_HEADER, 4, 1},    {PSF_PROP_NODE_NARROW, 2, 1},
-                  {PSF_PROP_NODE_WIDE, 3, 1},       {PSF_PROP_GEOMETRY_RECORD, 6, 2},
-                  {PSF_PROP_GEOMETRY_EXTRA, 8, 1},  {PSF_PROP_SUB_HEADER, 9, 1},
-                  {PSF_PROP_POINT_DELTA, 10, 1},    {PSF_PROP_EXTRA_141, 11, 1},
-                  {PSF_PROP_EXTRA_142, 12, 1},      {PSF_PROP_EXTRA_143, 13, 1},
-                  {PSF_PROP_EXTRA_144, 14, 1},      {PSF_PROP_EXTRA_154, 15, 1},
-                  {PSF_PROP_EXTRA_155, 16, 1},      {PSF_PROP_EXTRA_156, 17, 1}};
+    } fields[] = {{PSF_ATTR_STRIDE_PROPERTY, 0, PSF_HALF_BYTES},
+                  {PSF_PROP_TABLE, 0, PSF_HALF_BYTES},
+                  {PSF_PROP_ENTRY_HEADER, 4, PSF_BYTE_BYTES},
+                  {PSF_PROP_NODE_NARROW, 2, PSF_BYTE_BYTES},
+                  {PSF_PROP_NODE_WIDE, 3, PSF_BYTE_BYTES},
+                  {PSF_PROP_GEOMETRY_RECORD, PSF_SCHEMA_GEOMETRY_RECORD, PSF_HALF_BYTES},
+                  {PSF_PROP_GEOMETRY_EXTRA, PSF_SCHEMA_GEOMETRY_EXTRA, PSF_BYTE_BYTES},
+                  {PSF_PROP_SUB_HEADER, 9, PSF_BYTE_BYTES},
+                  {PSF_PROP_POINT_DELTA, 10, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXTRA_141, 11, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXTRA_142, 12, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXTRA_143, 13, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXTRA_144, 14, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXTRA_154, 15, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXTRA_155, 16, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXTRA_156, 17, PSF_BYTE_BYTES},
+                  {PSF_PROP_LANE_OVERRIDE_SIZE, PSF_SCHEMA_EXT_13, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXT_14_SIZE, PSF_SCHEMA_EXT_14, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXT_15_SIZE, PSF_SCHEMA_EXT_15, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXT_16_SIZE, PSF_SCHEMA_EXT_16, PSF_BYTE_BYTES},
+                  {PSF_PROP_EXT_16_STRIDE, PSF_SCHEMA_EXT_16_STRIDE, PSF_BYTE_BYTES},
+                  {PSF_PROP_NODE_DIRECTORY, 0, PSF_HALF_BYTES},
+                  {PSF_PROP_NODE_INCIDENT_OFFSET, PSF_HALF_BYTES, PSF_HALF_BYTES}};
     uint8_t header[PSF_HEADER_BYTES];
     if (!read_at(p, 0, header, sizeof(header))) {
         return 0;
@@ -209,34 +287,44 @@ static int read_schema(cr_stock_psf_t *p) {
             at) {
         return 0;
     }
-    uint32_t end = at + size, seen = 0, all = (1u << (sizeof(fields) / sizeof(fields[0]))) - 1;
-    while (seen != all) {
-        uint8_t bytes[4];
-        if (!range(end, at, 4) || !read_at(p, at, bytes, 4)) {
-            return 0;
+    const unsigned node_first = sizeof(fields) / sizeof(fields[0]) - NODE_DIRECTORY_PROPERTIES;
+    const uint32_t required = (1u << (node_first - LANE_EXTENSION_PROPERTIES)) - 1;
+    const uint32_t lane_fields = (1u << node_first) - 1;
+    const uint32_t all = (1u << (sizeof(fields) / sizeof(fields[0]))) - 1;
+    uint32_t end = at + size, seen = 0;
+    const uint32_t optional_end =
+        at + (size < PSF_OPEN_BUFFER_BYTES ? size : PSF_OPEN_BUFFER_BYTES);
+    psf_read_window_t window = {buffer, at, end, 0};
+    while (seen != all && ((seen & required) != required || at < optional_end)) {
+        uint8_t bytes[PSF_WORD_BYTES];
+        if (!range(end, at, PSF_META_HEADER_BYTES) ||
+            !read_window(p, &window, at, bytes, PSF_META_HEADER_BYTES)) {
+            break;
         }
-        at += 4;
-        unsigned key = le16(bytes), kind = le16(bytes + 2), width = 0;
+        at += PSF_META_HEADER_BYTES;
+        unsigned key = le16(bytes + PSF_META_KEY_OFFSET), kind = le16(bytes + PSF_META_KIND_OFFSET),
+                 width = 0;
         if (kind == PSF_META_BYTE) {
-            width = 1;
+            width = PSF_BYTE_BYTES;
         } else if (kind == PSF_META_HALF) {
-            width = 2;
+            width = PSF_HALF_BYTES;
         } else if (kind == PSF_META_WORD) {
-            width = 4;
+            width = PSF_WORD_BYTES;
         }
         if (width) {
-            if (!range(end, at, width) || !read_at(p, at, bytes, width)) {
-                return 0;
+            if (!range(end, at, width) || !read_window(p, &window, at, bytes, width)) {
+                break;
             }
             for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
                 if (key == fields[i].key) {
                     if ((seen & (1u << i)) || width != fields[i].width) {
-                        return 0;
+                        goto parsed;
                     }
                     if (!i) {
                         p->stride = le16(bytes);
                     } else {
-                        memcpy(p->schema + fields[i].at, bytes, width);
+                        uint8_t *schema = i < node_first ? p->schema : p->node_schema;
+                        memcpy(schema + fields[i].at, bytes, width);
                     }
                     seen |= 1u << i;
                 }
@@ -244,25 +332,46 @@ static int read_schema(cr_stock_psf_t *p) {
             at += width;
         } else {
             if (kind == PSF_META_BYTES) {
-                width = 1;
+                width = PSF_BYTE_BYTES;
             } else if (kind == PSF_META_HALVES) {
-                width = 2;
+                width = PSF_HALF_BYTES;
             } else if (kind == PSF_META_WORDS) {
-                width = 4;
-            } else {
-                return 0;
+                width = PSF_WORD_BYTES;
+            } else if (kind != PSF_META_STRINGS) {
+                break;
             }
-            if (!range(end, at, 2) || !read_at(p, at, bytes, 2)) {
-                return 0;
+            if (!range(end, at, PSF_META_COUNT_BYTES) ||
+                !read_window(p, &window, at, bytes, PSF_META_COUNT_BYTES)) {
+                break;
             }
-            size_t bytes_to_skip = (size_t)le16(bytes) * width + 2;
+            unsigned count = le16(bytes);
+            if (kind == PSF_META_STRINGS) {
+                at += PSF_META_COUNT_BYTES;
+                for (unsigned i = 0; i < count; ++i) {
+                    do {
+                        if (at >= optional_end ||
+                            !read_window(p, &window, at, bytes, PSF_BYTE_BYTES)) {
+                            goto parsed;
+                        }
+                        ++at;
+                    } while (bytes[0]);
+                }
+                continue;
+            }
+            size_t bytes_to_skip = (size_t)count * width + PSF_META_COUNT_BYTES;
             if (!range(end, at, bytes_to_skip)) {
-                return 0;
+                break;
             }
             at += (uint32_t)bytes_to_skip;
         }
     }
-    return p->stride >= PSF_ATTR_END_NODE + 1 &&
+parsed:
+    p->lane_schema = (seen & lane_fields) == lane_fields &&
+                     p->schema[PSF_SCHEMA_EXT_13] == PSF_EXT_LANE_NUMBERS_BYTES;
+    if (seen != all) {
+        memset(p->node_schema, 0, sizeof(p->node_schema));
+    }
+    return (seen & required) == required && p->stride >= PSF_ATTR_END_NODE + 1 &&
            le16(p->schema + PSF_GEOMETRY_TABLE) >= PSF_CLUSTER_HEADER_BYTES &&
            p->schema[PSF_SCHEMA_NARROW_NODE] >= PSF_NARROW_NODE_BYTES &&
            p->schema[PSF_SCHEMA_WIDE_NODE] >= PSF_WIDE_NODE_BYTES &&
@@ -436,11 +545,139 @@ static int append(cr_map_point_t *points, size_t *count, cr_map_point_t value, s
     points[(*count)++] = value;
     return 1;
 }
+/* Size prefixes match the saved ARM extension dispatcher at 0x14e3104.
+ * Read only the fields needed to advance past unrelated extensions. */
+static size_t counted_extension(const uint8_t *raw, size_t bytes, int named) {
+    size_t at = named ? PSF_EXT_SHORT_RECORD_BYTES : PSF_EXT_SECOND_VALUE_OFFSET;
+    unsigned count = raw[PSF_EXT_VALUE_OFFSET];
+    for (unsigned i = 0; i < count; ++i) {
+        if (at >= bytes) {
+            return 0;
+        }
+        at += raw[at] & PSF_EXT_LONG_RECORD_FLAG ? PSF_EXT_LONG_RECORD_BYTES
+                                                 : PSF_EXT_SHORT_RECORD_BYTES;
+        if (named) {
+            for (unsigned j = 0; j < PSF_EXT_NAMES_PER_RECORD; ++j) {
+                if (at >= bytes) {
+                    return 0;
+                }
+                const uint8_t *end = memchr(raw + at, 0, bytes - at);
+                if (!end) {
+                    return 0;
+                }
+                at = (size_t)(end - raw) + PSF_BYTE_BYTES;
+            }
+        }
+        if (i + 1 < count) {
+            at += PSF_BYTE_BYTES;
+        }
+    }
+    return at;
+}
+static size_t extension_size(const uint8_t *raw, size_t bytes, const uint8_t *schema) {
+    unsigned kind = raw[0] & PSF_EXT_KIND_MASK;
+    switch (kind) {
+    case PSF_EXT_SCHEMA_1:
+        return schema[PSF_SCHEMA_EXT_1];
+    case PSF_EXT_SCHEMA_7:
+        return schema[PSF_SCHEMA_EXT_7];
+    case PSF_EXT_SCHEMA_9:
+        return schema[PSF_SCHEMA_EXT_9];
+    case PSF_EXT_LANE_NUMBERS:
+        return schema[PSF_SCHEMA_EXT_13];
+    case PSF_EXT_SCHEMA_14:
+        return schema[PSF_SCHEMA_EXT_14];
+    default:
+        break;
+    }
+    if (bytes <= PSF_EXT_VALUE_OFFSET) {
+        return 0;
+    }
+    unsigned value = raw[PSF_EXT_VALUE_OFFSET], high = value >> PSF_EXT_NIBBLE_SHIFT;
+    switch (kind) {
+    case PSF_EXT_LENGTH_5_BITS:
+        return value & PSF_EXT_LENGTH_MASK;
+    case PSF_EXT_CONNECTIONS:
+        return bytes > PSF_EXT_SECOND_VALUE_OFFSET ? le16(raw + PSF_EXT_VALUE_OFFSET) : 0;
+    case PSF_EXT_LENGTH_BYTE_4:
+    case PSF_EXT_LENGTH_BYTE_10:
+        return value;
+    case PSF_EXT_WORD_COUNTS_5:
+    case PSF_EXT_WORD_COUNTS_8:
+        return PSF_EXT_SECOND_VALUE_OFFSET + PSF_WORD_BYTES * ((value & PSF_EXT_LOW_NIBBLE) + high);
+    case PSF_EXT_NAMED_RECORDS:
+    case PSF_EXT_RECORDS:
+        return counted_extension(raw, bytes, kind == PSF_EXT_NAMED_RECORDS);
+    case PSF_EXT_BIT_RECORDS:
+        if (bytes > PSF_EXT_SECOND_VALUE_OFFSET) {
+            unsigned bits = raw[PSF_EXT_SECOND_VALUE_OFFSET];
+            return PSF_EXT_BIT_HEADER_BYTES +
+                   value *
+                       (PSF_EXT_BITS_PER_BYTE + (bits & PSF_EXT_LOW_NIBBLE) +
+                        (bits >> PSF_EXT_NIBBLE_SHIFT)) /
+                       PSF_EXT_BITS_PER_BYTE;
+        }
+        return 0;
+    case PSF_EXT_OPTIONAL_LENGTH: {
+        unsigned offset = schema[PSF_SCHEMA_EXT_15];
+        if (!(value & PSF_EXT_OPTIONAL_LENGTH_FLAG)) {
+            return offset;
+        }
+        return offset < bytes && raw[offset] > offset ? raw[offset] : 0;
+    }
+    case PSF_EXT_COUNTED_16:
+        return schema[PSF_SCHEMA_EXT_16] + high * schema[PSF_SCHEMA_EXT_16_STRIDE];
+    case PSF_EXT_SIX_BYTE_RECORDS:
+        return PSF_EXT_SECOND_VALUE_OFFSET + value * PSF_EXT_FIXED_RECORD_BYTES;
+    default:
+        return 0;
+    }
+}
+static int subedge_numbers(const cr_stock_psf_t *p, unsigned encoded, size_t at, size_t end,
+                           uint8_t number[2], uint32_t *connection) {
+    unsigned base = encoded & PSF_LANE_NUMBER_MASK;
+    number[0] = number[1] = base == PSF_LANE_NUMBER_DEFERRED ? PSF_LANE_NUMBER_UNKNOWN : base;
+    if (!(encoded & PSF_SUB_EXTENSION)) {
+        return 1;
+    }
+    int found = 0;
+    for (unsigned i = 0; i < PSF_MAX_SUBEDGE_EXTENSIONS && at < end; ++i) {
+        const uint8_t *raw = p->geometry + at;
+        unsigned kind = raw[0] & PSF_EXT_KIND_MASK;
+        size_t bytes = extension_size(raw, end - at, p->schema);
+        if (!bytes || bytes > end - at) {
+            return 0;
+        }
+        if (kind == PSF_EXT_LANE_NUMBERS) {
+            if (found || bytes != PSF_EXT_LANE_NUMBERS_BYTES) {
+                return 0;
+            }
+            found = 1;
+            number[0] = raw[PSF_EXT_VALUE_OFFSET];
+            number[1] = raw[PSF_EXT_SECOND_VALUE_OFFSET];
+        } else if (kind == PSF_EXT_CONNECTIONS) {
+            if (*connection) {
+                return 0;
+            }
+            *connection = (uint32_t)at;
+        }
+        if (!(raw[0] & PSF_EXT_MORE)) {
+            return 1;
+        }
+        at += bytes;
+    }
+    return 0;
+}
 static int decode_edge(cr_stock_psf_t *p, unsigned index, cr_map_edge_t *e, cr_map_point_t *points,
-                       size_t *point_count) {
+                       size_t *point_count, cr_stock_psf_lane_numbers_t *lanes) {
     size_t start;
     if (!edge_offset(p, index, &start)) {
         return 0;
+    }
+    size_t edge_end = p->geometry_bytes;
+    int lane_bounds = lanes && p->lane_schema;
+    if (lane_bounds && index + 1 < p->geometry[PSF_CLUSTER_EDGES]) {
+        lane_bounds = edge_offset(p, index + 1, &edge_end) && edge_end > start;
     }
     const uint8_t *g = p->geometry,
                   *a = p->attributes +
@@ -525,17 +762,36 @@ static int decode_edge(cr_stock_psf_t *p, unsigned index, cr_map_edge_t *e, cr_m
             return 0;
         }
         previous = xy;
-        if (part + 1 < parts) {
+        int last = part + 1 == parts;
+        size_t ext_at = extra, end = edge_end;
+        if (!last) {
             if (extension & PSF_SUB_EXTENSION) {
-                if (!range(p->geometry_bytes, extra, 2)) {
+                if (!range(p->geometry_bytes, extra, PSF_HALF_BYTES)) {
                     return 0;
                 }
-                extra += PSF_HALF_BYTES + le16(g + extra);
+                ext_at += PSF_HALF_BYTES;
+                extra = ext_at + le16(g + extra);
+                end = extra;
             }
             if (!range(p->geometry_bytes, cursor, extra - cursor)) {
                 return 0;
             }
             cursor = extra;
+        }
+        if (lane_bounds && (!part || last) && !!(sub & PSF_SUB_FINAL) == last && ext_at <= end &&
+            end <= edge_end) {
+            uint8_t number[2];
+            uint32_t connection = 0;
+            if (subedge_numbers(p, extension, ext_at, end, number, &connection)) {
+                if (!part) {
+                    memcpy(lanes->endpoint[0], number, sizeof(number));
+                    lanes->connection[0] = connection;
+                }
+                if (last) {
+                    memcpy(lanes->endpoint[1], number, sizeof(number));
+                    lanes->connection[1] = connection;
+                }
+            }
         }
     }
     e->points = points + first;
@@ -586,7 +842,14 @@ int cr_stock_psf_project(int32_t latitude_e7, int32_t longitude_e7, int32_t *x, 
     *y = (int32_t)py;
     return 1;
 }
+static void record_open_phase(cr_stock_psf_t *p, uint64_t start, uint64_t io_start,
+                              uint64_t *read_ms, uint64_t *parse_ms) {
+    uint64_t duration = elapsed_ms(start);
+    *read_ms = p->io_ms - io_start;
+    *parse_ms = duration >= *read_ms ? duration - *read_ms : 0;
+}
 cr_stock_psf_t *cr_stock_psf_open(const char *path) {
+    uint64_t start = clock_ms();
     if (!path) {
         return NULL;
     }
@@ -600,19 +863,54 @@ cr_stock_psf_t *cr_stock_psf_open(const char *path) {
         fclose(file);
         return NULL;
     }
+    uint64_t allocation_start = clock_ms();
     cr_stock_psf_t *p = calloc(1, sizeof(*p));
     if (!p) {
         fclose(file);
         return NULL;
     }
     p->file = file;
+    p->measuring_open = 1;
     p->file_bytes = (uint32_t)st.st_size;
+    p->opening.open_ms = allocation_start >= start ? allocation_start - start : 0;
     p->rows = calloc(PSF_MAX_INDEX, sizeof(*p->rows));
-    if (!p->rows || !read_schema(p) || !read_index(p)) {
+    uint8_t *buffer = malloc(PSF_OPEN_BUFFER_BYTES);
+    p->opening.allocate_ms = elapsed_ms(allocation_start);
+    if (!p->rows || !buffer) {
+        free(buffer);
         cr_stock_psf_close(p);
         return NULL;
     }
+    uint64_t phase_start = clock_ms(), io_start = p->io_ms;
+    int valid = read_schema(p, buffer);
+    record_open_phase(p, phase_start, io_start, &p->opening.schema_read_ms,
+                      &p->opening.schema_parse_ms);
+    if (valid) {
+        phase_start = clock_ms();
+        io_start = p->io_ms;
+        valid = read_index(p, buffer);
+        record_open_phase(p, phase_start, io_start, &p->opening.index_read_ms,
+                          &p->opening.index_parse_ms);
+    }
+    free(buffer);
+    if (valid) {
+        phase_start = clock_ms();
+        valid = sort_index(p);
+        p->opening.sort_ms = elapsed_ms(phase_start);
+    }
+    if (!valid) {
+        cr_stock_psf_close(p);
+        return NULL;
+    }
+    p->opening.read_ms = elapsed_ms(start);
+    p->opening.read_calls = p->io_calls;
+    p->opening.read_bytes = p->io_bytes;
+    p->opening.index_rows = p->count;
+    p->measuring_open = 0;
     return p;
+}
+void cr_stock_psf_open_timing(const cr_stock_psf_t *p, cr_stock_psf_open_timing_t *timing) {
+    *timing = p->opening;
 }
 void cr_stock_psf_close(cr_stock_psf_t *p) {
     if (!p) {
@@ -632,6 +930,7 @@ void cr_stock_psf_area_free(cr_stock_psf_area_t *a) {
     }
     free(a->edges);
     free(a->points);
+    free(a->lane_numbers);
     memset(a, 0, sizeof(*a));
 }
 int cr_stock_psf_query(cr_stock_psf_t *p, const struct cp_nav_fix *fix, double distance_m,
@@ -653,6 +952,9 @@ int cr_stock_psf_query(cr_stock_psf_t *p, const struct cp_nav_fix *fix, double d
                        out->origin_y + radius};
     out->edges = calloc(CR_MAP_MAX_EDGES, sizeof(*out->edges));
     out->points = calloc(PSF_MAX_POINTS, sizeof(*out->points));
+    if (p->lane_schema) {
+        out->lane_numbers = calloc(CR_MAP_MAX_EDGES, sizeof(*out->lane_numbers));
+    }
     psf_node_t *nodes = calloc(PSF_MAX_NODES, sizeof(*nodes));
     if (!out->edges || !out->points || !nodes) {
         goto failed;
@@ -670,7 +972,10 @@ int cr_stock_psf_query(cr_stock_psf_t *p, const struct cp_nav_fix *fix, double d
         for (unsigned index = 0; index < p->geometry[PSF_CLUSTER_EDGES]; ++index) {
             size_t first = points;
             cr_map_edge_t edge = {0};
-            if (!decode_edge(p, index, &edge, out->points, &points)) {
+            cr_stock_psf_lane_numbers_t lanes = {0};
+            memset(lanes.endpoint, PSF_LANE_NUMBER_UNKNOWN, sizeof(lanes.endpoint));
+            if (!decode_edge(p, index, &edge, out->points, &points,
+                             out->lane_numbers ? &lanes : NULL)) {
                 goto failed;
             }
             int hit = edge.count == 1 ? intersects(edge.points[0], edge.points[0], bounds) : 0;
@@ -683,6 +988,9 @@ int cr_stock_psf_query(cr_stock_psf_t *p, const struct cp_nav_fix *fix, double d
             }
             if (count == CR_MAP_MAX_EDGES) {
                 goto failed;
+            }
+            if (out->lane_numbers) {
+                out->lane_numbers[count] = lanes;
             }
             out->edges[count++] = edge;
         }
@@ -730,6 +1038,260 @@ failed:
     cr_stock_psf_area_free(out);
     return 0;
 }
+static int node_reference(const cr_stock_psf_t *p, const uint8_t *block, size_t bytes,
+                          uint32_t node, unsigned selector, uint32_t *target) {
+    unsigned index = node & PSF_NODE_INDEX_MASK;
+    size_t table = le16(p->node_schema), incident = le16(p->node_schema + PSF_HALF_BYTES);
+    if (!table || !incident || bytes <= PSF_ATTRIBUTE_NODES_OFFSET ||
+        index >= block[PSF_ATTRIBUTE_NODES_OFFSET]) {
+        return 0;
+    }
+    int packed = !!(le16(block + PSF_ATTRIBUTE_TABLE_OFFSET) & PSF_ATTRIBUTE_PACKED_NODES);
+    unsigned group = packed ? index / PSF_NODE_PACKED_GROUP : index;
+    size_t address = table + group * PSF_HALF_BYTES;
+    if (!range(bytes, address, PSF_HALF_BYTES)) {
+        return 0;
+    }
+    size_t at = le16(block + address);
+    if (packed && index % PSF_NODE_PACKED_GROUP) {
+        address = table + index + PSF_NODE_PACKED_BANK - group;
+        if (!range(bytes, address, PSF_BYTE_BYTES)) {
+            return 0;
+        }
+        at += block[address];
+    }
+    if (!range(bytes, at, PSF_BYTE_BYTES)) {
+        return 0;
+    }
+    unsigned local = block[at] >> PSF_NODE_INCIDENT_LOCAL_SHIFT;
+    unsigned foreign = block[at] & PSF_NODE_INCIDENT_FOREIGN_MASK;
+    at += incident;
+    if (selector >= local + foreign || !range(bytes, at, local + foreign * PSF_WORD_BYTES)) {
+        return 0;
+    }
+    *target = selector < local ? (node & ~(uint32_t)PSF_NODE_INDEX_MASK) | block[at + selector]
+                               : le32(block + at + local + (selector - local) * PSF_WORD_BYTES);
+    return 1;
+}
+typedef struct {
+    const uint8_t *rows;
+    unsigned count, mask;
+} psf_connection_table_t;
+
+static int connection_table(const cr_stock_psf_t *p, const uint8_t *raw, size_t available,
+                            int toward_end, psf_connection_table_t *out) {
+    if (available < PSF_CONNECTION_HEADER_BYTES ||
+        (raw[0] & PSF_EXT_KIND_MASK) != PSF_EXT_CONNECTIONS ||
+        le16(p->schema + PSF_SCHEMA_GEOMETRY_RECORD) != PSF_CONNECTION_HEADER_BYTES ||
+        p->schema[PSF_SCHEMA_GEOMETRY_EXTRA] != PSF_CONNECTION_ROW_BYTES) {
+        return 0;
+    }
+    size_t size = le16(raw + PSF_EXT_VALUE_OFFSET);
+    unsigned rows = raw[PSF_CONNECTION_ROW_COUNT_OFFSET];
+    unsigned groups = raw[PSF_CONNECTION_GROUP_COUNT_OFFSET];
+    if (size > available || !range(size, PSF_CONNECTION_HEADER_BYTES, groups)) {
+        return 0;
+    }
+    unsigned references = 0;
+    for (unsigned i = 0; i < groups; ++i) {
+        unsigned cumulative = raw[PSF_CONNECTION_HEADER_BYTES + i];
+        if (cumulative < references) {
+            return 0;
+        }
+        references = cumulative;
+    }
+    size_t start = PSF_CONNECTION_HEADER_BYTES + groups + references * PSF_WORD_BYTES;
+    if (start + rows * PSF_CONNECTION_ROW_BYTES != size) {
+        return 0;
+    }
+    for (unsigned i = 0; i < rows; ++i) {
+        unsigned flags = raw[start + i * PSF_CONNECTION_ROW_BYTES];
+        if ((flags & PSF_CONNECTION_EXPLICIT_REFERENCES) &&
+            (flags >> PSF_CONNECTION_SELECTOR_SHIFT) >= groups) {
+            return 0;
+        }
+    }
+    out->rows = raw + start;
+    out->count = rows;
+    out->mask = le16(raw + PSF_CONNECTION_MASK_OFFSET + (toward_end ? 0 : PSF_HALF_BYTES));
+    return 1;
+}
+
+/* Native lane ordinals run right to left. The forward mask ranks low bits
+ * first, the reverse mask high bits first. Return the physical panel order. */
+static int lane_bits(unsigned mask, int toward_end, unsigned count, unsigned *bits) {
+    unsigned found = 0;
+    for (unsigned bit = 0; bit < PSF_CONNECTION_MASK_BITS; ++bit) {
+        if (mask & (1u << bit)) {
+            if (found == count) {
+                return 0;
+            }
+            bits[toward_end ? count - 1 - found : found] = bit;
+            ++found;
+        }
+    }
+    return found == count;
+}
+
+typedef struct {
+    cr_stock_psf_lane_split_t split;
+    unsigned destination[CR_PSF_SPLIT_BRANCHES][CR_PSF_SPLIT_LANES];
+} psf_split_links_t;
+
+static int direct_split(const cr_stock_psf_t *p, const uint8_t *raw, size_t available, int end,
+                        const uint8_t *block, size_t block_bytes, uint32_t node,
+                        psf_split_links_t *out) {
+    psf_connection_table_t table;
+    unsigned bits[CR_PSF_SPLIT_LANES];
+    if (!connection_table(p, raw, available, end, &table) ||
+        !lane_bits(table.mask, end, CR_PSF_SPLIT_LANES, bits)) {
+        return 0;
+    }
+    psf_split_links_t links = {0};
+    for (unsigned i = 0; i < table.count; ++i) {
+        const uint8_t *row = table.rows + i * PSF_CONNECTION_ROW_BYTES;
+        unsigned flags = row[0];
+        if (!!(flags & PSF_CONNECTION_AT_END) != end) {
+            continue;
+        }
+        unsigned fields = row[PSF_CONNECTION_ROW_FIELDS_OFFSET];
+        unsigned bit = fields & PSF_CONNECTION_LANE_MASK;
+        unsigned lane = bit == bits[1];
+        uint32_t target;
+        if (bit != bits[lane] ||
+            (flags & (PSF_CONNECTION_EXPLICIT_REFERENCES | PSF_CONNECTION_ALTERNATE_ROLE |
+                      PSF_CONNECTION_ADDITIONAL_FLAG)) ||
+            !node_reference(p, block, block_bytes, node, flags >> PSF_CONNECTION_SELECTOR_SHIFT,
+                            &target) ||
+            !target) {
+            return 0;
+        }
+        unsigned branch = 0;
+        while (branch < CR_PSF_SPLIT_BRANCHES && links.split.edge_id[branch] &&
+               links.split.edge_id[branch] != target) {
+            ++branch;
+        }
+        unsigned member = 1u << lane;
+        if (branch == CR_PSF_SPLIT_BRANCHES || (links.split.members[branch] & member)) {
+            return 0;
+        }
+        links.split.edge_id[branch] = target;
+        links.split.members[branch] |= member;
+        links.destination[branch][lane] = fields >> PSF_CONNECTION_DESTINATION_SHIFT;
+    }
+    unsigned left = links.split.members[0], right = links.split.members[1];
+    if (!left || !right || left == right || (left | right) != (1u << CR_PSF_SPLIT_LANES) - 1) {
+        return 0;
+    }
+    *out = links;
+    return 1;
+}
+
+static int shared_destinations(cr_stock_psf_t *p, uint32_t edge_id, uint32_t at, int at_end,
+                               unsigned members, const unsigned *destination, unsigned count) {
+    const psf_row_t *row = find_row(p, edge_id >> PSF_NODE_INDEX_BITS);
+    psf_connection_table_t table;
+    unsigned bits[CR_PSF_SPLIT_LANES];
+    int toward_end = !at_end; /* Travel leaves the junction on the target edge. */
+    if (!at || !row || !load_cluster(p, row) || !range(p->geometry_bytes, at, PSF_BYTE_BYTES) ||
+        !connection_table(p, p->geometry + at, p->geometry_bytes - at, toward_end, &table) ||
+        !lane_bits(table.mask, toward_end, count, bits)) {
+        return 0;
+    }
+    unsigned present = 0, target = 0;
+    for (unsigned i = 0; i < table.count; ++i) {
+        const uint8_t *record = table.rows + i * PSF_CONNECTION_ROW_BYTES;
+        if (!!(record[0] & PSF_CONNECTION_AT_END) == toward_end) {
+            present |= 1u << (record[PSF_CONNECTION_ROW_FIELDS_OFFSET] & PSF_CONNECTION_LANE_MASK);
+        }
+    }
+    for (unsigned lane = 0; lane < CR_PSF_SPLIT_LANES; ++lane) {
+        if (!(members & (1u << lane))) {
+            continue;
+        }
+        if (target == count || destination[lane] != bits[target] ||
+            !(present & (1u << destination[lane]))) {
+            return 0;
+        }
+        ++target;
+    }
+    return target == count;
+}
+int cr_stock_psf_lane_split(cr_stock_psf_t *p, const cr_stock_psf_area_t *area,
+                            const cr_map_match_t *match, cr_stock_psf_lane_split_t *out) {
+    memset(out, 0, sizeof(*out));
+    if (!p || !area->lane_numbers || match->reason != CR_MAP_MATCHED) {
+        return 0;
+    }
+    size_t entry = 0;
+    while (entry < area->graph.count && area->edges[entry].id != match->incoming_edge_id) {
+        ++entry;
+    }
+    if (entry == area->graph.count) {
+        return 0;
+    }
+    const cr_map_edge_t *edge = area->edges + entry;
+    int end = edge->nodes[1] == match->node_id;
+    if (edge->nodes[end] != match->node_id || edge->nodes[!end] == match->node_id) {
+        return 0;
+    }
+    uint32_t at = area->lane_numbers[entry].connection[end];
+    const psf_row_t *row = find_row(p, edge->id >> PSF_NODE_INDEX_BITS);
+    if (!at || !row || !load_cluster(p, row) || !range(p->geometry_bytes, at, PSF_BYTE_BYTES)) {
+        return 0;
+    }
+    uint8_t *foreign = NULL;
+    const uint8_t *attributes = p->attributes;
+    size_t bytes = p->attribute_bytes;
+    uint32_t node_cluster = match->node_id >> PSF_NODE_INDEX_BITS;
+    if (node_cluster != row->id) {
+        const psf_row_t *node_row = find_row(p, node_cluster);
+        if (!node_row ||
+            !decompress(p, node_row->attributes, node_row->attribute_bytes, &foreign, &bytes)) {
+            return 0;
+        }
+        attributes = foreign;
+    }
+    psf_split_links_t links;
+    int valid = direct_split(p, p->geometry + at, p->geometry_bytes - at, end, attributes, bytes,
+                             match->node_id, &links);
+    free(foreign);
+    if (!valid || (links.split.edge_id[0] != match->outgoing_edge_id &&
+                   links.split.edge_id[1] != match->outgoing_edge_id)) {
+        return 0;
+    }
+    unsigned shared = links.split.members[0] & links.split.members[1];
+    for (unsigned branch = 0; branch < CR_PSF_SPLIT_BRANCHES; ++branch) {
+        uint32_t target = links.split.edge_id[branch];
+        unsigned members = links.split.members[branch];
+        unsigned count = members == (1u << CR_PSF_SPLIT_LANES) - 1 ? CR_PSF_SPLIT_LANES : 1;
+        if (target == edge->id) {
+            return 0;
+        }
+        size_t i = 0;
+        while (i < area->graph.count && area->edges[i].id != target) {
+            ++i;
+        }
+        if (i == area->graph.count) {
+            return 0;
+        }
+        const cr_map_edge_t *outgoing = area->edges + i;
+        int at_end = outgoing->nodes[1] == match->node_id;
+        if ((outgoing->nodes[0] == match->node_id) == at_end) {
+            return 0;
+        }
+        const cr_stock_psf_lane_numbers_t *lanes = area->lane_numbers + i;
+        const uint8_t *number = lanes->endpoint[at_end];
+        if (number[0] != count || number[1] != count ||
+            (shared && !shared_destinations(p, target, lanes->connection[at_end], at_end, members,
+                                            links.destination[branch], count))) {
+            return 0;
+        }
+    }
+    *out = links.split;
+    return 1;
+}
+
 static cr_stock_psf_t *search_stock(const char *path, unsigned depth, unsigned *entries) {
     if (depth > PSF_SEARCH_DEPTH || *entries >= PSF_SEARCH_ENTRIES) {
         return NULL;
@@ -764,11 +1326,25 @@ static cr_stock_psf_t *search_stock(const char *path, unsigned depth, unsigned *
     return found;
 }
 cr_stock_psf_t *cr_stock_psf_open_stock(void) {
+    static const char known[] =
+        "/mnt/navdb/database/eu/map/regions/BalticStates/BalticStates_Basic.psf";
     static const char *roots[] = {"/fs/sda0/navDatabase", "/mnt/navdb"};
+    uint64_t start = clock_ms();
+    struct stat status;
+    if (lstat(known, &status) == 0 && S_ISREG(status.st_mode)) {
+        cr_stock_psf_t *p = cr_stock_psf_open(known);
+        if (p) {
+            uint64_t total = elapsed_ms(start);
+            p->opening.discovery_ms = total >= p->opening.read_ms ? total - p->opening.read_ms : 0;
+            return p;
+        }
+    }
     unsigned entries = 0;
     for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); ++i) {
         cr_stock_psf_t *p = search_stock(roots[i], 0, &entries);
         if (p) {
+            uint64_t total = elapsed_ms(start);
+            p->opening.discovery_ms = total >= p->opening.read_ms ? total - p->opening.read_ms : 0;
             return p;
         }
     }
