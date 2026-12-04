@@ -194,7 +194,7 @@ wired alt-screen record.
 
 `dsistartup.json:on_startup_normal` issues a detached `system-call` for
 `carplay_video_supervisor.sh`. The project shell supervisor runs
-`carplay_video_start.sh`, which checks enable/stop markers and dependencies,
+`carplay_video_start.sh`, which checks the stop marker and dependencies,
 sets the graphics environment and `exec`s the service. The native service keeps
 its own singleton guard and PID file under `/tmp`. It has no custom framework
 process ID or servicemgr restart policy.
@@ -211,11 +211,12 @@ before publishing its receiver endpoint. This bounded command only probes CVR2
 readiness on cluster, main and splash endpoints; it never starts/stops a process or creates a video stream. Busy lanes
 count as healthy. USB owner IPC also does not launch the service.
 
-Removing the installed enable marker or creating `/tmp/carplay_supervisor.stop`
-shuts down the service and its children and prevents supervisor retries. Ordinary
-USB disconnect leaves the service running. After explicit disable or exhausted
-retries, restoring markers alone does not start another supervisor; reboot with
-the feature enabled, or explicitly launch the supervisor after checking its lock.
+Creating `/tmp/carplay_supervisor.stop` shuts down the service and its
+children and prevents supervisor retries until reboot. There is no enable file:
+the installed `dsistartup.json` starts the supervisor, and restore returns the
+base file. Ordinary USB disconnect leaves the service running. After an explicit
+stop or exhausted retries, removing the marker alone does not start another
+supervisor; reboot, or explicitly launch the supervisor after checking its lock.
 
 The native marker `carplay-video-lifecycle=servicemgr-v1` remains the historical
 identifier of the singleton/stop/readiness CLI contract; no native C behavior

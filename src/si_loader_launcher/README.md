@@ -1,10 +1,11 @@
 # P5092 smartphone_integrator launcher
 
 `si_loader_launcher` replaces the SI application executable for the experiment,
-preserving PID and argv. With the exact read-only `si_wireless.enabled` file,
-it adds `libsi_wireless.so` to the existing preload environment and execs the
-full prepared copy `/mnt/app/root/hooks/smartphone_integrator.hook-host`.
-Disabled/missing prepared host or failed prepared exec uses the complete unchanged
+preserving PID and argv. When `libsi_wireless.so` and the prepared host are
+installed, it adds the library to the existing preload environment and execs the
+full prepared copy `/mnt/app/root/hooks/smartphone_integrator.hook-host`. There
+is no enable file: the installer commits this launcher after the hook files.
+A missing library or prepared host, or a failed prepared exec, uses the complete unchanged
 stock `/mnt/app/root/hooks/smartphone_integrator.stock` and the original preload
 environment. It does not rewrite framework/startup configuration, fork, contact
 radio services or write firmware partitions. Boot scripts/chain remain unchanged.
@@ -26,8 +27,8 @@ full `smartphone_integrator.hook-host` at `/mnt/app/root/hooks/`. Only ELF progr
 header byte 0xac changes from 5 to 7, adding PF_W to the existing RX PT_LOAD;
 all instructions, sections and virtual addresses are identical to pinned stock.
 The full stock file remains separately at `smartphone_integrator.stock`.
-With enable present, launcher execs the prepared copy with hook; without enable,
-or if prepared copy is unavailable, it execs unchanged stock without adding hook.
+With the hook installed, launcher execs the prepared copy with hook; if the hook
+or prepared copy is unavailable, it execs unchanged stock without adding hook.
 Hook verifies the exact prepared image and restores executable SI pages to RX
 before gateways/native main. Writable windows are scoped to entry patching;
 cache/protection errors remain checked. Loader/mprotect behavior with PF_W is

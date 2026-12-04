@@ -35,7 +35,7 @@ class SingleProfileTest(unittest.TestCase):
             self.targets.append((name, path, permissions))
             (self.bundle / name).write_bytes(('new-profile:' + name).encode())
             if name in ('si_loader_launcher', 'bt_loader_launcher', 'carplay_hook.jar',
-                        'smartphone_integrator.json', 'dsistartup.json', 'libcarplay_hook.so',
+                        'smartphone_integrator.json', 'dsistartup.json',
                         'maneuver_render', 'flag_atlas.rgba', 'carplay_startup.sh',
                         'carplay_processes.sh', 'carplay_cleanup.sh') or name.startswith('pf.'):
                 data = ('base:' + name).encode()
@@ -103,35 +103,53 @@ class SingleProfileTest(unittest.TestCase):
                    if line.startswith('flag_atlas.rgba\t'))
         self.assertIn('baseline renderer recovery', row)
 
-    def retire_dio_payload(self):
-        payload = self.bundle / 'libcarplay_hook.so'
-        payload.unlink()
-        marker = self.bundle / 'libcarplay_hook.so.retired'
-        marker.write_bytes(b'absent\n')
-        (self.bundle / (marker.name + '.cksum')).write_bytes(crc(marker))
+    ENTRY = ('si_loader_launcher', 'bt_loader_launcher', 'carplay_hook.jar',
+             'smartphone_integrator.json', 'dsistartup.json')
 
-    def test_dio_hook_removed_and_grouped_absence_readback_verified(self):
-        self.retire_dio_payload()
+    def commit_order(self, action):
+        """Targets in the order the installer replaces or removes them."""
+        log = self.root / 'commit-order'
+        log.write_text('')
+        inject = ('mv() { echo "${3:-}" >> "' + str(log) + '"; command mv "$@"; }\n'
+                  'rm() { [ "$1" != -f ] || [ "$#" != 2 ] || echo "$2" >> "' + str(log) + '"; command rm "$@"; }\n')
+        original = self.script.read_text()
+        self.script.write_text(original.replace('mount() { :; }\n', 'mount() { :; }\n' + inject))
+        try:
+            self.run_action(action)
+        finally:
+            self.script.write_text(original)
+        names = {str(target): name for name, target, _ in self.targets}
+        return [names[line] for line in log.read_text().splitlines() if line in names]
+
+    def test_install_commits_entry_points_last_and_restore_first(self):
+        # Without enable files, a launcher runs the hook as soon as it is installed:
+        # entry points switch over only around a complete set of the other targets.
+        order = self.commit_order('install')
+        self.assertEqual(len(order), len(self.targets))
+        self.assertEqual(set(order[-len(self.ENTRY):]), set(self.ENTRY))
+        order = self.commit_order('restore')
+        self.assertEqual(len(order), len(self.targets))
+        self.assertEqual(set(order[:len(self.ENTRY)]), set(self.ENTRY))
+        self.assert_base()
+
+    def test_earlier_enable_files_are_removed_and_never_installed(self):
+        for name, _, _ in single.ENABLE_FILES:
+            (self.hooks / name).write_bytes(b'left by an earlier build\n')
         self.run_action('install')
-        self.assertFalse((self.hooks / 'libcarplay_hook.so').exists())
+        for name, _, _ in single.ENABLE_FILES:
+            self.assertFalse((self.hooks / name).exists(), name)
         self.verify_readback('install')
+        (self.hooks / 'bt_loader_probe.arm').write_bytes(b'left by an earlier build\n')
         self.run_action('restore')
-        self.assert_base()
-        self.verify_readback('restore')
-
-    def test_dio_retirement_rejects_tampered_marker_before_replacement(self):
-        self.retire_dio_payload()
-        (self.bundle / 'libcarplay_hook.so.retired').write_bytes(b'foreign')
-        self.run_action('install', False)
+        self.assertFalse((self.hooks / 'bt_loader_probe.arm').exists())
         self.assert_base()
 
-    def test_dio_retirement_reinstall_accepts_absence_and_restores_full_original(self):
-        self.retire_dio_payload()
+    def test_retired_dio_library_is_left_untouched(self):
+        library = self.hooks / 'libcarplay_hook.so'
+        library.write_bytes(b'app.img base DIO library')
         self.run_action('install')
-        self.run_action('install')
-        self.verify_readback('install')
         self.run_action('restore')
-        self.assert_base()
+        self.assertEqual(library.read_bytes(), b'app.img base DIO library')
 
     def run_action(self, action, success=True):
         result = subprocess.run(['sh', str(self.script), action], capture_output=True, text=True)
@@ -277,6 +295,16 @@ class SingleProfileTest(unittest.TestCase):
             self.assertNotEqual(target.read_bytes(), old[name], name)
             self.assertEqual(target.read_bytes(), (self.bundle / name).read_bytes(), name)
         self.verify_readback('install')
+        self.run_action('restore')
+        self.assert_base()
+
+    def test_update_accepts_target_the_previous_build_lacked(self):
+        self.prepare_update()
+        audio = self.hooks / 'carplay_audio_service'
+        audio.unlink()
+        (self.bundle / 'carplay_audio_service.previous.cksum').write_bytes(b'absent\n')
+        self.run_action('install')
+        self.assertEqual(audio.read_bytes(), (self.bundle / 'carplay_audio_service').read_bytes())
         self.run_action('restore')
         self.assert_base()
 

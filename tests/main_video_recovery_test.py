@@ -84,7 +84,6 @@ with p.open('wb',buffering=0) as f:
     (root / 'carplay_video_decoder').chmod(0o755)
     (root / 'dmdt_capture').write_text('#!/bin/sh\necho "displaymanager knows 0 displayables:"\n')
     (root / 'dmdt_capture').chmod(0o755)
-    (root / 'carplay_video_auto.enabled').touch()
     probe = socket.socket()
     probe.bind(('127.0.0.1', 0))
     port = probe.getsockname()[1]

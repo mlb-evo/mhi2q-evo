@@ -197,13 +197,7 @@ int main(int argc, char **argv) {
     }
     if (argc != 2 || argv[1][0] != '/' || strlen(argv[1]) > 400)
         return 2;
-    char enabled[512];
-    snprintf(enabled, sizeof(enabled), "%s/carplay_video_auto.enabled", argv[1]);
     cp_log_printf("VS startup: pid=%ld directory=%s\n", (long)getpid(), argv[1]);
-    if (access(enabled, F_OK) != 0) {
-        cp_log_printf("VS startup: skip enable-access path=%s errno=%d\n", enabled, errno);
-        return 0;
-    }
     if (access(VS_STOP_FILE, F_OK) == 0) {
         cp_log_printf("VS startup: skip stop-marker path=%s\n", VS_STOP_FILE);
         return 0;
@@ -290,7 +284,7 @@ int main(int argc, char **argv) {
         alarm(5); /* A blocked compositor call must not leave servicemgr with a live but stuck
                      PID. */
         double now = seconds();
-        if (access(enabled, F_OK) != 0 || access(VS_STOP_FILE, F_OK) == 0)
+        if (access(VS_STOP_FILE, F_OK) == 0)
             stopping = 1;
         int allowed = !stopping;
         uint64_t receive_epoch = vs_receiver_active_epoch(receiver);

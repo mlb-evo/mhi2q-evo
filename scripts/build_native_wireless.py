@@ -69,8 +69,10 @@ def main():
 def verify_package(stage_count=9):
     package = ROOT / 'build/p5092-native-wireless'
     verify(package, expected=package)
-    if (package / 'libcarplay_hook.so').exists() or not (package / 'libcarplay_hook.so.retired').is_file():
-        raise ValueError('DIO hook retirement contract missing')
+    for name in ('libcarplay_hook.so',) + tuple(row[0] for row in single.ENABLE_FILES):
+        for suffix in ('', '.original', '.absent', '.retired'):
+            if (package / (name + suffix)).exists():
+                raise ValueError('Bundle carries a retired file: ' + name + suffix)
     if not single.is_single(package):
         raise ValueError('Full baseline rollback contract missing')
     artifacts = {
@@ -124,8 +126,7 @@ def verify_package(stage_count=9):
         raise ValueError('BT hook lacks the current live Wi-Fi credential reader')
     from tools.firmware.embed_stock_renderer_resources import verify_binary
     renderer_resources = verify_binary(package / 'maneuver_render')
-    report = {'dio_hook': 'removed; verified absence on install, full app.img original on restore',
-              'renderer_resources': renderer_resources, 'status': 'PASS', 'hardware_validated': False, 'build_stages': stage_count,
+    report = {'renderer_resources': renderer_resources, 'status': 'PASS', 'hardware_validated': False, 'build_stages': stage_count,
               'profile': single.PROFILE.decode().strip(), 'package': str(package),
               'files': {name: digest(package / name) for name in artifacts},
               'receiver_owner': 'carplay_manager embedded wireless core',

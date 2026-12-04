@@ -131,10 +131,7 @@ def prepare_install(root=ROOT):
         # Accept only the exact payloads of the locally verified previous build.
         # No installed originals/PF policies are captured or fetched from the HU.
         for name, _, _ in single.TARGETS:
-            if name == 'libcarplay_hook.so' and (old_bundle / (name + '.retired')).is_file():
-                crc = b'absent\n'
-            else:
-                crc = subprocess.check_output(['cksum'], input=(old_bundle / name).read_bytes())
+            crc = single.previous_cksum(old_bundle, name, lambda data: subprocess.check_output(['cksum'], input=data))
             (bundle / (name + '.previous.cksum')).write_bytes(crc)
         (bundle / 'previous-profile').write_bytes(single.PROFILE)
         (bundle / 'previous-profile.cksum').write_bytes(

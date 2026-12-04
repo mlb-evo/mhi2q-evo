@@ -14,8 +14,15 @@ are unchanged. PF originals come only from the common reviewed repository copies
 
 The transaction validates all payloads/originals, checks the unchanged framework
 and quiescent native owner, takes common video/BT/manager locks, stages complete
-files and PF syntax-checks them, rechecks the targets, commits, then verifies the
-installed readback before publishing enables. Failure restores complete baseline
+files and PF syntax-checks them, rechecks the targets, then commits and verifies
+each target. There are no enable files: the launchers start the hooks whenever
+they are installed. Install therefore commits the entry points (SI and btstack
+launchers, `carplay_hook.jar`, `smartphone_integrator.json`, `dsistartup.json`)
+after every other target, and restore and rollback return them to the base
+first, so a partial set never runs. The enable files of earlier builds
+(`si_wireless.enabled`, `bt_loader_probe.arm`, `carplay_video_auto.enabled`)
+are removed before the commit, which also stops earlier launchers from loading
+a mixed set during an update. Failure restores complete baseline
 files and absence. An incomplete rollback retains locks for explicit same-bundle
 `restore --resume`. The host freezes and retains the bundle and verifies grouped
 readback automatically. Persistent receiver identity is retained on restore.
@@ -46,9 +53,8 @@ directory before the bundle upload if all installer locks are absent. It
 checks the session token and leaves captures, payloads and originals in place.
 See [the single runbook](../../docs/installation.md).
 
-The DIO hook is retired. `libcarplay_hook.so.retired` is a checked absence marker,
-not a library: installation removes `/mnt/app/root/hooks/libcarplay_hook.so` and
-records `readback.libcarplay_hook.so.absent`. The complete image original remains
-as `libcarplay_hook.so.original` for baseline restore. Frozen older bundles keep
-their own original contract. Updated local previous-build proofs also recognize
-the verified absence; no installed DIO policy/configuration is captured.
+The retired DIO library `libcarplay_hook.so` is not a target: nothing builds,
+installs or loads it, and the profile leaves whatever the unit has at
+`/mnt/app/root/hooks/libcarplay_hook.so`. Frozen older bundles keep their own
+contract. An update records a target the previous build lacked as `absent` in
+its `NAME.previous.cksum`.

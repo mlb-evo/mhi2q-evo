@@ -74,14 +74,12 @@ exec /bin/sh "$@"
 
     def test_missing_gates_and_dependencies_are_explicit(self):
         output = self.collect()
-        self.assertIn('ENABLE absent: supervisor skips launch', output)
         self.assertIn('STOP absent', output)
         self.assertIn('DEPENDENCY missing-or-not-regular', output)
         self.assertIn('CONFIG unreadable', output)
         self.assertIn('LOG absent', output)
 
     def test_full_config_runtime_difference_and_startup_evidence(self):
-        (self.hooks/'carplay_video_auto.enabled').touch()
         (self.boot/'carplay_supervisor.stop').touch()
         (self.boot/'carplay_video_service.pid').write_text('999999999\n')
         (self.boot/'carplay_video_start.log').write_text('video startup: skip stop-marker-present\n')
@@ -94,7 +92,6 @@ exec /bin/sh "$@"
         (self.installed/'framework.json').write_text(
             '{"procs": [{"name": "carplay_video_service", "exec": "wrapper", "id": 360}]}\n')
         output = self.collect()
-        self.assertIn('ENABLE present', output)
         self.assertIn('STOP present: supervisor skips launch', output)
         self.assertIn('DEPENDENCY not-executable '+str(self.hooks/'carplay_video_supervisor.sh'), output)
         self.assertIn('DEPENDENCY ready '+str(self.hooks/'carplay_video_service'), output)

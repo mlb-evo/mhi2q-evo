@@ -11,10 +11,6 @@ with tempfile.TemporaryDirectory(prefix='map-service-') as temp:
     for size in (0,1,255,65537):
         f=d/'crc'; f.write_bytes(bytes(i%251 for i in range(size)))
         assert subprocess.check_output([str(d/'service'),'--cksum',str(f)],text=True).split()==subprocess.check_output(['cksum',str(f)],text=True).split()[:2]
-    disabled = subprocess.run([str(d/'service'), str(d)], capture_output=True, text=True, timeout=5)
-    assert disabled.returncode == 0 and 'skip enable-access' in disabled.stderr
-    assert not (d/'pid').exists(), 'Disabled service entered startup'
-    (d/'carplay_video_auto.enabled').touch()
     (d/'stop').touch()
     stopped_start = subprocess.run([str(d/'service'), str(d)], capture_output=True, text=True, timeout=5)
     assert stopped_start.returncode == 0 and 'skip stop-marker' in stopped_start.stderr

@@ -20,7 +20,6 @@ APP_SOURCES = {
     'root/hooks/carplay_cleanup.sh': 'eee3291f448b7ee99c4c52f1d65d4e3151c725fa5b8704345a1451399dd9a887',
     'root/hooks/carplay_processes.sh': 'c606b088d86425dd7b8a83155c30363a38934e064b670ea2f46fc77f659873ad',
     'root/hooks/flag_atlas.rgba': 'b1985705eabcb0379bed9a5c0055694a4b3db7ac28cef29c57a9d7f2e619dd11',
-    'root/hooks/libcarplay_hook.so': '34dabdcfda933be6bbc8085414f31fe052dded4c0c4a1075e2ac1793dd0f162a',
     'root/hooks/maneuver_render': '1004dc594a9f408793b91f69f75200ea71088e408caa3a9ed43bde4f6b517b30',
 }
 CONFIG_SOURCES = {

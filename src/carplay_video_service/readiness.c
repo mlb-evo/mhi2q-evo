@@ -25,19 +25,18 @@ static void tick(void) {
     struct timespec t = {0, VS_TICK_MS * 1000000L};
     nanosleep(&t, NULL);
 }
-static int allowed(const char *flag) {
-    return !stopped && access(flag, F_OK) == 0 && access(VS_STOP_FILE, F_OK) != 0;
+static int allowed(void) {
+    return !stopped && access(VS_STOP_FILE, F_OK) != 0;
 }
 int vs_wait_ready(const char *directory, int main_lane) {
-    char flag[512], decoder[512];
-    snprintf(flag, sizeof(flag), "%s/carplay_video_auto.enabled", directory);
+    char decoder[512];
     snprintf(decoder, sizeof(decoder), "%s/carplay_video_decoder", directory);
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, on_stop);
     signal(SIGINT, on_stop);
     signal(SIGHUP, on_stop);
-    if (!allowed(flag)) {
-        cp_log_printf("video readiness: disabled or explicitly stopped\n");
+    if (!allowed()) {
+        cp_log_printf("video readiness: explicitly stopped\n");
         return 1;
     }
     if (access(decoder, X_OK)) {
@@ -52,7 +51,7 @@ int vs_wait_ready(const char *directory, int main_lane) {
         }
     }
     long long end = now_ms() + VS_READY_TIMEOUT_MS;
-    while (allowed(flag) && now_ms() < end) {
+    while (allowed() && now_ms() < end) {
         if (cv_client_ready(0) && (!main_lane || (cv_client_ready(1) && cv_client_splash_ready())))
             return 0;
         tick();

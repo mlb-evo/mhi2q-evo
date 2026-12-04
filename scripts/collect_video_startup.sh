@@ -7,12 +7,7 @@ H=/mnt/app/root/hooks
 
 echo '=== video startup time ==='
 date
-echo; echo '=== enable and stop gates ==='
-if [ -f "$H/carplay_video_auto.enabled" ]; then
-    echo 'ENABLE present'
-else
-    echo 'ENABLE absent: supervisor skips launch'
-fi
+echo; echo '=== stop gate ==='
 if [ -e /tmp/carplay_supervisor.stop ]; then
     echo 'STOP present: supervisor skips launch'
 else
