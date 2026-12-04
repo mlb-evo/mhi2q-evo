@@ -1,0 +1,227 @@
+"""iAP2 Identification constants and the diagnostic transport profile.
+
+Mirrors src/common/iap2/iap2_identity.h and iap2_messages.h.
+No unit identity strings or credentials belong here.
+"""
+from tools.wireless.control import (
+    IAP2_CONTROL_CARPLAY_START, IAP2_CONTROL_CARPLAY_AVAILABILITY,
+    IAP2_CONTROL_WIFI_RESPONSE, IAP2_CONTROL_WIFI_REQUEST,
+    IAP2_CONTROL_WIRELESS_AVAILABILITY, IAP2_CONTROL_TRANSPORT_NOTIFICATION,
+)
+IAP2_MSG_IDENTIFICATION_INFORMATION = 0x1d01
+IAP2_ID_NAME = 0
+IAP2_ID_MODEL = 1
+IAP2_ID_MANUFACTURER = 2
+IAP2_ID_SERIAL = 3
+IAP2_ID_FIRMWARE = 4
+IAP2_ID_HARDWARE = 5
+IAP2_ID_MESSAGES_SENT = 6
+IAP2_ID_MESSAGES_RECEIVED = 7
+IAP2_ID_POWER_SOURCE = 8
+IAP2_ID_MAX_CURRENT = 9
+IAP2_ID_EA_PROTOCOL = 10
+IAP2_ID_CURRENT_LANGUAGE = 12
+IAP2_ID_SUPPORTED_LANGUAGE = 13
+IAP2_ID_SERIAL_COMPONENT = 14
+IAP2_ID_USB_DEVICE = 15
+IAP2_ID_USB_HOST = 16
+IAP2_ID_BLUETOOTH_COMPONENT = 17
+IAP2_ID_VEHICLE_INFORMATION_COMPONENT = 20
+IAP2_ID_VEHICLE_STATUS_COMPONENT = 21
+IAP2_ID_LOCATION_COMPONENT = 22
+IAP2_ID_WIRELESS_COMPONENT = 24
+IAP2_ID_ROUTE_GUIDANCE_COMPONENT = 0x001e
+IAP2_ID_SOURCE_FIELDS = frozenset((IAP2_ID_NAME, IAP2_ID_MODEL, IAP2_ID_MANUFACTURER,
+    IAP2_ID_SERIAL, IAP2_ID_FIRMWARE, IAP2_ID_HARDWARE,
+    IAP2_ID_CURRENT_LANGUAGE, IAP2_ID_SUPPORTED_LANGUAGE))
+# Subscription message IDs mirror the shared C protocol header.
+IAP2_MSG_START_NOW_PLAYING_UPDATES = 0x5000
+IAP2_MSG_NOW_PLAYING_UPDATE = 0x5001
+IAP2_MSG_STOP_NOW_PLAYING_UPDATES = 0x5002
+IAP2_MSG_START_ROUTE_GUIDANCE_UPDATES = 0x5200
+IAP2_MSG_ROUTE_GUIDANCE_UPDATE = 0x5201
+IAP2_MSG_ROUTE_GUIDANCE_MANEUVER_UPDATE = 0x5202
+IAP2_MSG_STOP_ROUTE_GUIDANCE_UPDATES = 0x5203
+IAP2_MSG_LANE_GUIDANCE_UPDATE = 0x5204
+IAP2_MSG_START_POWER_UPDATES = 0xae00
+IAP2_MSG_POWER_UPDATE = 0xae01
+IAP2_MSG_STOP_POWER_UPDATES = 0xae02
+IAP2_MSG_POWER_SOURCE_UPDATE = 0xae03
+IAP2_MSG_START_COMMUNICATIONS_UPDATES = 0x4157
+IAP2_MSG_COMMUNICATIONS_UPDATE = 0x4158
+IAP2_MSG_STOP_COMMUNICATIONS_UPDATES = 0x4159
+IAP2_MSG_START_CALL_STATE_UPDATES = 0x4154
+IAP2_MSG_CALL_STATE_UPDATE = 0x4155
+IAP2_MSG_STOP_CALL_STATE_UPDATES = 0x4156
+IAP2_MSG_ACCEPT_CALL = 0x415b
+IAP2_MSG_END_CALL = 0x415c
+IAP2_MSG_SWAP_CALLS = 0x415d
+IAP2_MSG_HOLD_STATUS_UPDATE = 0x415f
+IAP2_MSG_MUTE_STATUS_UPDATE = 0x4160
+IAP2_MSG_START_LIST_UPDATES = 0x4170
+IAP2_MSG_LIST_UPDATE = 0x4171
+IAP2_MSG_STOP_LIST_UPDATES = 0x4172
+IAP2_MSG_START_VEHICLE_STATUS_UPDATES = 0xa100
+IAP2_MSG_VEHICLE_STATUS_UPDATE = 0xa101
+IAP2_MSG_STOP_VEHICLE_STATUS_UPDATES = 0xa102
+IAP2_MSG_LOCATION_INFORMATION = 0xfffb
+IAP2_MSG_START_LOCATION_INFORMATION = 0xfffa
+IAP2_MSG_STOP_LOCATION_INFORMATION = 0xfffc
+IAP2_MSG_START_MEDIA_LIBRARY_INFORMATION = 0x4c00
+IAP2_MSG_MEDIA_LIBRARY_INFORMATION = 0x4c01
+IAP2_MSG_STOP_MEDIA_LIBRARY_INFORMATION = 0x4c02
+IAP2_MSG_START_MEDIA_LIBRARY_UPDATES = 0x4c03
+IAP2_MSG_MEDIA_LIBRARY_UPDATE = 0x4c04
+IAP2_MSG_STOP_MEDIA_LIBRARY_UPDATES = 0x4c05
+IAP2_MSG_DEVICE_INFORMATION_UPDATE = 0x4e09
+IAP2_MSG_DEVICE_LANGUAGE_UPDATE = 0x4e0a
+IAP2_MSG_DEVICE_UUID_UPDATE = 0x4e0c
+IAP2_MSG_START_EA_SESSION = 0xea00
+IAP2_MSG_STOP_EA_SESSION = 0xea01
+IAP2_MSG_EA_SESSION_STATUS = 0xea03
+# Host bundle generation reads the common C registry; no HU file is loaded.
+# The independent literal wire tests protect this cross-language boundary.
+def _application_messages(name):
+    import re
+    from pathlib import Path
+    header = (Path(__file__).resolve().parents[2] /
+              'src/common/iap2/iap2_application_profile.h').read_text()
+    body = re.search(r'const unsigned ' + name + r'\[\]\s*=\s*\{(.*?)\};', header, re.S)
+    if body is None:
+        raise ValueError('Missing common iAP2 application registry: ' + name)
+    names = re.findall(r'IAP2_MSG_[A-Z_]+', body[1])
+    values = tuple(globals()[item] for item in names)
+    if not values or len(values) != len(set(values)):
+        raise ValueError('Invalid common iAP2 application registry: ' + name)
+    return values
+
+IAP2_APPLICATION_SENT = _application_messages('iap2_application_sent')
+IAP2_APPLICATION_RECEIVED = _application_messages('iap2_application_received')
+# NONE power capability cannot declare PowerSourceUpdate.
+P5092_DIAGNOSTIC_SENT = tuple(value for value in IAP2_APPLICATION_SENT
+                             if value != IAP2_MSG_POWER_SOURCE_UPDATE) + (
+    IAP2_CONTROL_CARPLAY_START, IAP2_CONTROL_WIFI_RESPONSE)
+P5092_DIAGNOSTIC_RECEIVED = IAP2_APPLICATION_RECEIVED + (
+    IAP2_CONTROL_CARPLAY_AVAILABILITY,
+    IAP2_CONTROL_WIRELESS_AVAILABILITY, IAP2_CONTROL_TRANSPORT_NOTIFICATION,
+    IAP2_CONTROL_WIFI_REQUEST)
+
+def application_components():
+    """Read the common stock metadata; serialize the C codec's literal TLVs."""
+    import re
+    import struct
+    from pathlib import Path
+    from tools.wireless.control import tlv
+    header = (Path(__file__).resolve().parents[2] /
+              'src/common/iap2/iap2_application_profile.h').read_text()
+    body = re.search(r'iap2_application_ea_protocols\[\] = \{(.*?)\};', header, re.S)[1]
+    names = re.findall(r'"([^"\n]+)"', body)
+    location = re.search(r'#define IAP2_APPLICATION_LOCATION_NAME "([^"\n]+)"', header)[1]
+    groups = b''.join(tlv(IAP2_ID_EA_PROTOCOL,
+        tlv(IAP2_EA_ID_PROTOCOL, bytes([index])) +
+        tlv(IAP2_EA_ID_NAME, name.encode('ascii') + b'\0') +
+        tlv(IAP2_EA_ID_MATCH_ACTION, bytes([IAP2_EA_MATCH_NONE])))
+        for index, name in enumerate(names, 1))
+    route_guidance = (
+        tlv(IAP2_RGD_COMPONENT_ID, struct.pack('>H', IAP2_RGD_COMPONENT_IDENTIFIER)) +
+        tlv(IAP2_RGD_COMPONENT_NAME, IAP2_RGD_COMPONENT_NAME_TEXT + b'\0') +
+        b''.join(tlv(field, struct.pack('>H', limit)) for field, limit in IAP2_RGD_COMPONENT_LIMITS))
+    return groups + tlv(IAP2_ID_LOCATION_COMPONENT,
+        tlv(IAP2_LOCATION_ID_COMPONENT, struct.pack('>H', IAP2_LOCATION_COMPONENT)) +
+        tlv(IAP2_LOCATION_ID_NAME, location.encode('ascii') + b'\0') +
+        tlv(IAP2_LOCATION_ID_GPGGA, b'') + tlv(IAP2_LOCATION_ID_GPRMC, b'') +
+        tlv(IAP2_LOCATION_ID_VEHICLE_SPEED, b'')) + tlv(IAP2_ID_ROUTE_GUIDANCE_COMPONENT,
+        route_guidance)
+
+# Mirrors src/common/iap2/route_guidance.h (RouteGuidanceDisplayComponent).
+IAP2_RGD_COMPONENT_ID = 0
+IAP2_RGD_COMPONENT_NAME = 1
+IAP2_RGD_COMPONENT_MAX_CURRENT_ROAD = 2
+IAP2_RGD_COMPONENT_MAX_DESTINATION = 3
+IAP2_RGD_COMPONENT_MAX_AFTER_MANEUVER_ROAD = 4
+IAP2_RGD_COMPONENT_MAX_MANEUVER_DESCRIPTION = 5
+IAP2_RGD_COMPONENT_MAX_MANEUVER_CAPACITY = 6
+IAP2_RGD_COMPONENT_MAX_LANE_DESCRIPTION = 7
+IAP2_RGD_COMPONENT_MAX_LANE_CAPACITY = 8
+IAP2_RGD_COMPONENT_IDENTIFIER = 0x0010
+IAP2_RGD_COMPONENT_NAME_TEXT = b'RouteGuidanceDisplayComponent'
+IAP2_RGD_COMPONENT_TEXT_LIMIT_BYTES = 0x0100
+IAP2_RGD_COMPONENT_STORAGE_CAPACITY = 6
+IAP2_RGD_COMPONENT_LIMITS = (
+    (IAP2_RGD_COMPONENT_MAX_CURRENT_ROAD, IAP2_RGD_COMPONENT_TEXT_LIMIT_BYTES),
+    (IAP2_RGD_COMPONENT_MAX_DESTINATION, IAP2_RGD_COMPONENT_TEXT_LIMIT_BYTES),
+    (IAP2_RGD_COMPONENT_MAX_AFTER_MANEUVER_ROAD, IAP2_RGD_COMPONENT_TEXT_LIMIT_BYTES),
+    (IAP2_RGD_COMPONENT_MAX_MANEUVER_DESCRIPTION, IAP2_RGD_COMPONENT_TEXT_LIMIT_BYTES),
+    (IAP2_RGD_COMPONENT_MAX_MANEUVER_CAPACITY, IAP2_RGD_COMPONENT_STORAGE_CAPACITY),
+    (IAP2_RGD_COMPONENT_MAX_LANE_DESCRIPTION, IAP2_RGD_COMPONENT_TEXT_LIMIT_BYTES),
+    (IAP2_RGD_COMPONENT_MAX_LANE_CAPACITY, IAP2_RGD_COMPONENT_STORAGE_CAPACITY))
+
+IAP2_EA_ID_PROTOCOL = 0
+IAP2_EA_ID_NAME = 1
+IAP2_EA_ID_MATCH_ACTION = 2
+IAP2_EA_MATCH_NONE = 0
+IAP2_LOCATION_ID_COMPONENT = 0
+IAP2_LOCATION_ID_NAME = 1
+IAP2_LOCATION_ID_GPGGA = 17
+IAP2_LOCATION_ID_GPRMC = 18
+IAP2_LOCATION_ID_VEHICLE_SPEED = 20
+IAP2_LOCATION_COMPONENT = 1
+
+IAP2_VEHICLE_INFORMATION_ID_COMPONENT = 0
+IAP2_VEHICLE_INFORMATION_ID_NAME = 1
+IAP2_VEHICLE_INFORMATION_ID_ENGINE = 2
+IAP2_VEHICLE_INFORMATION_ID_DISPLAY_NAME = 6
+IAP2_VEHICLE_INFORMATION_COMPONENT = 0x0f20
+IAP2_VEHICLE_STATUS_ID_COMPONENT = 0
+IAP2_VEHICLE_STATUS_ID_NAME = 1
+IAP2_VEHICLE_STATUS_ID_RANGE = 3
+IAP2_VEHICLE_STATUS_ID_TEMPERATURE = 4
+IAP2_VEHICLE_STATUS_ID_RANGE_WARNING = 6
+IAP2_VEHICLE_STATUS_COMPONENT = 0x0f21
+IAP2_VEHICLE_RANGE = 1
+IAP2_VEHICLE_TEMPERATURE = 2
+IAP2_VEHICLE_RANGE_WARNING = 4
+IAP2_VEHICLE_ALL = IAP2_VEHICLE_RANGE | IAP2_VEHICLE_TEMPERATURE | IAP2_VEHICLE_RANGE_WARNING
+IAP2_VEHICLE_ENGINE_GASOLINE = 0
+IAP2_VEHICLE_ENGINE_DIESEL = 1
+IAP2_VEHICLE_ENGINE_ELECTRIC = 2
+IAP2_VEHICLE_ENGINE_CNG = 3
+
+
+def vehicle_components(engine, fields):
+    """Encode measured engine metadata; never select a default or alter the profile.
+
+    The provider owner must satisfy the native fuel-search prerequisite before
+    supplying RangeWarning. Runtime admission is outside this host wire codec.
+    """
+    from tools.wireless.control import tlv
+    import struct
+    if engine not in (IAP2_VEHICLE_ENGINE_GASOLINE, IAP2_VEHICLE_ENGINE_DIESEL,
+                      IAP2_VEHICLE_ENGINE_ELECTRIC, IAP2_VEHICLE_ENGINE_CNG):
+        raise ValueError('A verified vehicle engine type is required')
+    if not fields or fields & ~IAP2_VEHICLE_ALL:
+        raise ValueError('Invalid vehicle status fields')
+    info = (tlv(IAP2_VEHICLE_INFORMATION_ID_COMPONENT,
+                struct.pack('>H', IAP2_VEHICLE_INFORMATION_COMPONENT)) +
+            tlv(IAP2_VEHICLE_INFORMATION_ID_NAME, b'Vehicle\0') +
+            tlv(IAP2_VEHICLE_INFORMATION_ID_ENGINE, bytes([engine])) +
+            tlv(IAP2_VEHICLE_INFORMATION_ID_DISPLAY_NAME, b'Audi\0'))
+    status = (tlv(IAP2_VEHICLE_STATUS_ID_COMPONENT,
+                  struct.pack('>H', IAP2_VEHICLE_STATUS_COMPONENT)) +
+              tlv(IAP2_VEHICLE_STATUS_ID_NAME, b'VehicleStatus\0'))
+    for mask, tag in ((IAP2_VEHICLE_RANGE, IAP2_VEHICLE_STATUS_ID_RANGE),
+                      (IAP2_VEHICLE_TEMPERATURE, IAP2_VEHICLE_STATUS_ID_TEMPERATURE),
+                      (IAP2_VEHICLE_RANGE_WARNING, IAP2_VEHICLE_STATUS_ID_RANGE_WARNING)):
+        if fields & mask:
+            status += tlv(tag, b'')
+    return (tlv(IAP2_ID_VEHICLE_INFORMATION_COMPONENT, info) +
+            tlv(IAP2_ID_VEHICLE_STATUS_COMPONENT, status))
+
+def capability_profile():
+    from tools.wireless.control import tlv, frame
+    import struct
+    fields = ((IAP2_ID_MESSAGES_SENT, b''.join(struct.pack('>H', v) for v in P5092_DIAGNOSTIC_SENT)),
+        (IAP2_ID_MESSAGES_RECEIVED, b''.join(struct.pack('>H', v) for v in P5092_DIAGNOSTIC_RECEIVED)),
+        (IAP2_ID_POWER_SOURCE, b'\0'), (IAP2_ID_MAX_CURRENT, b'\0\0'))
+    # Media buttons use the AirPlay Eso_Playback HID; no iAP2 HID component.
+    return frame(IAP2_MSG_IDENTIFICATION_INFORMATION, b''.join(tlv(tag, value) for tag, value in fields) + application_components())

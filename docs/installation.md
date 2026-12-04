@@ -1,0 +1,198 @@
+# Building, installing and restoring
+
+There is one supported installation: **native wireless SI** with the SI-owned
+`carplay_manager`, packaged as `build/p5092-native-wireless`. It targets MHI2Q
+units running firmware **P5092** (`MU1329-MHI2Q_ER_AUG22_P5092`). Stock binaries
+are pinned by SHA-256, so other firmware versions are refused by the build and
+by the installer.
+
+> **Warning.** Installation replaces firmware files on the head unit. Keep the
+> local session directories the deploy script creates: they hold the complete
+> originals needed for recovery.
+
+## Prerequisites
+
+Host (macOS or Linux):
+
+- Docker. Java builds in `eclipse-temurin:8-jdk-jammy`. Native code builds in
+  a local `qnx65-armv7-toolchain:latest` image with the QNX 6.5 ARMv7
+  toolchain. That image is not distributed with this repository; you must
+  build it yourself from a QNX 6.5 SDP installation.
+- Python 3 with [Unicorn](https://www.unicorn-engine.org/) (used to execute
+  firmware code in ABI checks). Packages installed into `build/host-python-deps`
+  are picked up automatically.
+- An SSH host alias `mmi` that reaches a root shell on the head unit (with
+  `scp -O` support). Getting shell access to the unit is outside this project.
+
+## Firmware inputs
+
+The build links against, patches and verifies real firmware files. They are
+copyrighted and are **not** in this repository. Extract them from your own unit
+or firmware update package and place them at these paths:
+
+| Path | Contents |
+| --- | --- |
+| `../carplay-nav/MU1329-MHI2Q_ER_AUG22_P5092-JTB-07407.02.17119309C5/advanced/` | P5092 firmware update package; `MU1329-FW-images/MMX2/app/70/default/app.img` supplies the recovery originals |
+| `local_logs/p5092-analysis/P5092-lsd.jar` | HMI `lsd.jxe` converted to a JAR, including the OSGi classes |
+| `local_logs/wireless-mediaconnector/files/eso/bin/apps/smartphone_integrator` | Stock `smartphone_integrator` |
+| `local_logs/wireless-btstack/files/eso/bin/apps/btstack` | Stock `btstack` |
+| `local_logs/p5092-comm-libraries.hg55x9j0/files/lib/` | Stock `libcomm.so`, `libutil.so` and related libraries |
+| `local_logs/carplay-manager-baseline/p5092-carplay-manager-capture/` | Captured baseline of the files the package manages |
+
+`local_logs/` is ignored by Git.
+
+**Known limitation:** packaging also reads recovery inputs left by earlier
+project builds: `build/car-test-20261004/p5092-airplay-auto/` (previous video
+binaries) and `build/si-wireless/rollback-inputs/carplay_hook.jar.*` (previously
+installed Java patch). A clean clone does not have them yet, so the final
+packaging step cannot be reproduced without them.
+
+`scripts/build_java.sh` also accepts any
+other firmware JAR explicitly (`./scripts/build_java.sh path/to/lsd.jar`); it
+must contain the OSGi classes.
+
+## Build
+
+From the repository root:
+
+```sh
+python3 scripts/build_native_wireless.py
+```
+
+This is the only installation build. It rebuilds the Java patch, the SI and BT
+hooks and launchers, the manager with its embedded helpers, the audio and video
+services, the decoders and the maneuver renderer. It runs the ARM ABI checks
+and assembles `build/p5092-native-wireless`. It then verifies manifest hashes,
+fresh artifacts, the embedded BT helpers and the packaged JAR, and writes
+`build/native-wireless-build-verification.json`. The other `scripts/build_*.sh`
+are internal stages.
+
+The Java build also inserts the voice-button branch into the stock SDS class
+with `tools/java_patch/PatchVoiceButton.java`. An unrecognised branch layout
+fails the build.
+
+## Install
+
+```sh
+./scripts/deploy.sh install
+```
+
+Before uploading, the script prints every replacement file with its destination
+path and purpose (`build/p5092-native-wireless/replacement-files.tsv`; the
+reverse list is `restore-files.tsv`). Disconnect USB/CarPlay and end any calls
+while files are replaced.
+
+The wrapper remounts the app partition, uploads the whole bundle to
+`/mnt/app/root/hooks/` with one recursive SCP and runs the installer. The
+installer validates every file, dependency and input before replacing anything,
+using locks, stage checks and installed readback. The wrapper then downloads one
+grouped readback and compares it with the local package. After a verified
+install, restart the MMI normally.
+
+Each run creates a frozen session under `local_logs/native-si-deploy.ID`. Keep it.
+
+### Updating
+
+Run the same command for a newer build. No restore or intermediate restart is
+needed. The wrapper finds the one verified installed session and records the
+checksums of its replacement files in the new session. On the unit, the installer
+accepts only base bytes, the new bytes or those exact previous bytes. Any other
+file content stops the installation. After success, the previous session is
+marked `superseded` but kept.
+
+### Collecting logs
+
+```sh
+./scripts/deploy.sh collect
+./scripts/deploy.sh collect --session /absolute/path/to/local_logs/native-si-deploy.ID
+```
+
+`collect` never writes to `/mnt/app`. It downloads the project logs that exist
+in `/tmp`, plus a `pidin` process snapshot, with one SCP. Logs are cleared on
+reboot, so collect before restarting. The main logs are:
+
+| Log | Source |
+| --- | --- |
+| `/tmp/carplay-manager.log` | `carplay_manager` (USB and Wi-Fi sessions) |
+| `/tmp/carplay-si-loader.log`, `/tmp/carplay-si-hook.log` | SI launcher and hook |
+| `/tmp/bt_loader_launcher.log`, `/tmp/bt_loader_probe.log` | BT launcher and hook |
+| `/tmp/carplay_video_service.log`, `/tmp/carplay_video_start.log` | Video service |
+| `/tmp/maneuver_render.log` | Maneuver renderer |
+| `/tmp/carplay_java.log` (`.1` = previous) | Java patch |
+
+## Restore
+
+```sh
+./scripts/deploy.sh restore
+./scripts/deploy.sh restore --session /absolute/path/to/local_logs/native-si-deploy.ID
+```
+
+Restore returns the unit to the reviewed `app.img` base: the bundle contains the
+complete base originals and records the files that are absent in the base.
+Restore does not depend on old staging on the unit. A failure before commit
+leaves the installed build in place. A failure after replacement has started
+rolls back to the full `app.img` base. If the rollback does not finish, it keeps
+its locks, and the wrapper resumes it automatically on the next restore.
+Persistent accessory identity is retained. Restart the MMI after restore.
+
+## Manual installation
+
+The wrapper is the supported path. If you must run the steps by hand, keep each
+transfer to one recursive SCP and never upload individual files.
+
+1. On the unit, remount the app partition for staging:
+
+   ```sh
+   mount -uw /net/mmx/mnt/app
+   ```
+
+2. On the host, upload the whole bundle:
+
+```sh
+scp -O -r build/p5092-native-wireless mmi:/mnt/app/root/hooks/
+```
+
+3. On the unit, install from the uploaded directory:
+
+   ```sh
+   chmod 755 /mnt/app/root/hooks/p5092-native-wireless/si_loader_launcher /mnt/app/root/hooks/p5092-native-wireless/install_native_wireless.sh
+   sh /mnt/app/root/hooks/p5092-native-wireless/install_native_wireless.sh install
+   ```
+
+4. Before restarting, read back the whole directory and verify it on the host:
+
+```sh
+scp -O -r mmi:/mnt/app/root/hooks/p5092-native-wireless build/native-si-install-readback
+python3 scripts/verify_native_wireless_readback.py build/native-si-install-readback --mode install
+```
+
+To restore by hand, run `install_native_wireless.sh restore` from the same
+uploaded bundle (append `--resume` only if a rollback explicitly kept its own
+locks), then verify:
+
+```sh
+scp -O -r mmi:/mnt/app/root/hooks/p5092-native-wireless build/native-si-restore-readback
+python3 scripts/verify_native_wireless_readback.py build/native-si-restore-readback --mode restore
+```
+
+## Checks in the car
+
+Host tests do not prove behaviour on the unit. After installing, check each item
+and record it separately as passed, failed (with the reason) or not tested:
+
+| Area | Expected |
+| --- | --- |
+| Startup | Initialization screen, then CarPlay; no repeated launch/disappear cycles |
+| Main screen (wired and wireless) | Correct 1024×480 picture, consent dialog not empty |
+| Cluster | Full and Small views, car position and cropping; map shown only with VC map view **Traffic** |
+| Route guidance / HUD | Route start and end, maneuvers, lanes, distance, HUD; Apple Maps and Google Maps |
+| Appearance | Day / Night / Auto on main screen and cluster |
+| Input | Rotary both ways, fast clicks, Select/Back press and release; touchpad; exactly one action per press |
+| Steering wheel | Short voice press starts Siri; next/previous; roller zoom; OK hold ≥2 s opens the service menu |
+| Focus | Leaving to stock radio or menus hands input back; returning restores it |
+| Audio | Media, navigation prompts, Siri and calls, including the microphone |
+| Phone | Cluster phone tab, recents and favourites, call controls |
+| Continuity | 10 minutes of main screen and cluster together, including a static map |
+| Reconnect | At least five disconnect/reconnect cycles without reboot |
+| Reboot | New session after a cold start; no runtime writes to read-only partitions |
+| After restore | Stock Bluetooth, stock USB CarPlay and stock screens work |

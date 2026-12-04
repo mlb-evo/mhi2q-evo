@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Full local rebuild of the sole native wireless SI installation package."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import native_wireless_recovery as recovery
+import single_profile_bundle as single
+from verify_native_wireless_readback import verify
+from bt_bootstrap_bundle import validate_unified, validate_sources
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--stock-jar', type=Path, default=ROOT / 'local_logs/p5092-analysis/P5092-lsd.jar')
+    parser.add_argument('--baseline', type=Path,
+                        default=ROOT / 'local_logs/carplay-manager-baseline/p5092-carplay-manager-capture',
+                        help='Saved full P5092 build references; rollback is always the app.img base')
+    args = parser.parse_args()
+    # All stages run locally. Imported installers are never invoked here.
+    environment = dict(os.environ)
+    environment['PYTHONPATH'] = str(ROOT / 'build/host-python-deps') + os.pathsep + environment.get('PYTHONPATH', '')
+    subprocess.run([sys.executable, '-c', 'import unicorn'], env=environment, check=True)
+    subprocess.run(['docker', 'info', '--format', '{{.ServerVersion}}'], cwd=ROOT, check=True)
+    stages = [
+        ['bash', 'scripts/build_java.sh', str(args.stock_jar.resolve())],
+        ['bash', 'scripts/build_renderers.sh'],
+        ['env', 'CARPLAY_VIDEO_MAIN=1', 'VIDEO_BUILD_DIR=' + str(ROOT / 'build/native-si-video'),
+         'bash', 'scripts/build_airplay_video.sh'],
+        ['sh', 'scripts/build_unified_manager_bootstrap.sh'],
+        ['sh', 'scripts/build_carplay_manager.sh'],
+        ['sh', 'scripts/build_si_hook.sh'],
+    ]
+    libraries = ROOT / 'local_logs/p5092-comm-libraries.hg55x9j0/files/lib'
+    si = ROOT / 'local_logs/wireless-mediaconnector/files/eso/bin/apps/smartphone_integrator'
+    for name, oracle in (('si-runtime-arm-verification.json', 'runtime-abi-oracle.so'),
+                         ('si-runtime-optimized-arm-verification.json', 'runtime-optimized-abi-oracle.so')):
+        stages.append([sys.executable, '-m', 'tools.firmware.emulate_p5092_runtime',
+                       str(si), str(libraries / 'libutil.so'), str(libraries / 'libcomm.so'),
+                       str(ROOT / 'build/si-wireless-check' / oracle), '--output', str(ROOT / 'build' / name)])
+    stages.append([sys.executable, '-m', 'tools.firmware.emulate_p5092_unicode',
+                   str(libraries / 'libutil.so'), str(ROOT / 'build/si-wireless-check/unicode-abi-oracle.so'),
+                   '--output', str(ROOT / 'build/unicode-arm-verification.json')])
+    for number, command in enumerate(stages, 1):
+        print('Full rebuild stage %d/%d: %s' % (number, len(stages), ' '.join(command)), flush=True)
+        subprocess.run(command, cwd=ROOT, env=environment, check=True)
+    base = ROOT / 'build/native-wireless-recovery'
+    if base.exists():
+        if base.is_symlink() or not base.is_dir():
+            raise ValueError('Invalid generated recovery output')
+        shutil.rmtree(base)
+    recovery.prepare(base)
+    subprocess.run([sys.executable, 'scripts/package_native_wireless.py', '--baseline', str(args.baseline.resolve())],
+                   cwd=ROOT, env=environment, check=True)
+    verify_package(len(stages))
+
+
+def verify_package(stage_count=9):
+    package = ROOT / 'build/p5092-native-wireless'
+    verify(package, expected=package)
+    if (package / 'libcarplay_hook.so').exists() or not (package / 'libcarplay_hook.so.retired').is_file():
+        raise ValueError('DIO hook retirement contract missing')
+    if not single.is_single(package):
+        raise ValueError('Full baseline rollback contract missing')
+    artifacts = {
+        'carplay_hook.jar': ROOT / 'build/carplay_hook.jar',
+        'maneuver_render': ROOT / 'build/maneuver_render',
+        'libsi_wireless.so': ROOT / 'build/si-wireless/libsi_wireless.so',
+        'si_loader_launcher': ROOT / 'build/si-wireless/si_loader_launcher',
+        'smartphone_integrator.hook-host': ROOT / 'build/si-wireless/smartphone_integrator.hook-host',
+        'libbt_loader_probe.so': ROOT / 'build/unified-manager-bootstrap/libbt_wireless.so',
+        'bt_loader_launcher': ROOT / 'build/unified-manager-bootstrap/bt_loader_launcher',
+        'btstack': ROOT / 'build/unified-manager-bootstrap/btstack.hook-host',
+        'carplay_audio_service': ROOT / 'build/carplay-audio-service/carplay_audio_service',
+    }
+    artifacts.update({name: ROOT / 'build/carplay-manager' / name
+                      for name in ('carplay_manager', 'identity_provider', 'mfi_auth_helper')})
+    artifacts.update({name: ROOT / 'build/native-si-video' / name for name in
+                      ('carplay_video_service', 'carplay_video_decoder', 'wireless_video_decoder', 'dmdt_capture')})
+    installed = {name for name, _, _ in single.retained_targets(package)}
+    missing = set(artifacts) - installed
+    if missing:
+        raise ValueError('Rebuilt runtime artifacts missing installation targets: ' + ', '.join(sorted(missing)))
+    for name, path in artifacts.items():
+        if digest(package / name) != digest(path):
+            raise ValueError('Packaged artifact differs from full rebuild: ' + name)
+    # The atlas is baseline recovery artwork, never a rebuilt renderer resource.
+    if digest(package / 'flag_atlas.rgba') != digest(package / 'flag_atlas.rgba.original'):
+        raise ValueError('Baseline renderer artwork differs from its full original')
+    import zipfile
+    with zipfile.ZipFile(package / 'carplay_hook.jar') as jar:
+        for name in ('com/luka/carplay/telephony/GatedPhoneService.class',
+                     'com/luka/carplay/telephony/GatedPhoneListener.class',
+                     'com/luka/carplay/telephony/GatedAddressBook.class',
+                     'de/audi/app/combi/bap/app/phone/ServiceManagerPhone.class'):
+            if name not in jar.namelist():
+                raise ValueError('Packaged Java lacks the VC telephone bridge: ' + name)
+        if 'com/luka/carplay/rgd/vc-text.bin' not in jar.namelist():
+            raise ValueError('Packaged Java lacks the embedded VC text data (vc-text.bin)')
+    wireless = ROOT / 'build/unified-manager-bootstrap'
+    manifest = json.loads((wireless / 'bundle-manifest.json').read_text())
+    validate_unified(wireless, manifest)
+    validate_sources(ROOT, manifest)
+    if (package / 'identity.bin').exists() or (wireless / 'identity.bin').exists() or 'identity.bin' in manifest:
+        raise ValueError('Build must not contain persistent pairing keys')
+    config = (wireless / 'bt_wireless_config.h').read_text()
+    if any(name in config for name in ('bw_identity_image', 'bw_ssid', 'bw_password', 'bw_channel', 'bw_component')) or b'/mnt/persist/wcp-receiver.identity' in (wireless / 'libbt_wireless.so').read_bytes():
+        raise ValueError('BT hook must not embed pairing keys or saved Wi-Fi configuration')
+    hook = (wireless / 'libbt_wireless.so').read_bytes()
+    if manifest.get('wifi_credentials_source') != 'live_persistence_uap0_psk_verified' or not all(
+            marker in hook for marker in (b'live_persistence_uap0_psk_verified',
+                                          b's:0x01b800e1:39', b'wireless_wifi stage=')):
+        raise ValueError('BT hook lacks the current live Wi-Fi credential reader')
+    from tools.firmware.embed_stock_renderer_resources import verify_binary
+    renderer_resources = verify_binary(package / 'maneuver_render')
+    report = {'dio_hook': 'removed; verified absence on install, full app.img original on restore',
+              'renderer_resources': renderer_resources, 'status': 'PASS', 'hardware_validated': False, 'build_stages': stage_count,
+              'profile': single.PROFILE.decode().strip(), 'package': str(package),
+              'files': {name: digest(package / name) for name in artifacts},
+              'receiver_owner': 'carplay_manager embedded wireless core',
+              'bt_receiver_image': 'excluded; BT hook embeds all freshly built helpers',
+              'restore': 'reviewed app.img base, including absence of new dependencies'}
+    (ROOT / 'build/native-wireless-build-verification.json').write_text(json.dumps(report, indent=2) + '\n')
+    print('Full native wireless SI rebuild and package verification: PASS')
+
+
+if __name__ == '__main__':
+    main()

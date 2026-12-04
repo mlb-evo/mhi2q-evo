@@ -1,0 +1,15 @@
+{
+  "generator": "PyAV 16.0.1 / FFmpeg libavcodec 62.11.100 native AAC encoder and decoder",
+  "asc": "1190",
+  "frames": 13,
+  "samples_per_frame": 1024,
+  "pcm_sha256": "6ec8c09a68f0f9fd08cdf6196d7a69e184eb907ed5556e658256bd00a44326fa",
+  "signal": "synthetic 440/733 Hz, amplitude 0.125, stereo 48000 Hz",
+  "unit_framing": "raw; one AU per line, no ADTS",
+  "hkdf_key_hex": "738dbafeb6b578a77b07323adcf09867ec5921aac04031c4d6415974b6c5a80c",
+  "crypto_generator": "Python cryptography 50.0.1 HKDF-SHA512 and ChaCha20Poly1305",
+  "shared_secret": "synthetic 00..1f",
+  "setup": "literal synthetic missing capture fields are test data, not reconstructed phone facts",
+  "rtp_origin": "0xfffffff0",
+  "ssrc": 7
+}

@@ -1,0 +1,220 @@
+# AirPlay session core
+
+This manager-private layer owns receiver state; pure wire parsing and encoding
+belong in `../airplay/`. Neither adapter's channel, crypto identity, discovery or
+platform provider belongs here.
+
+`audio.*` is used by USB PCM and WLAN audio. Both keep their lanes as
+`struct cp_audio_lane` (stream fields plus state) and open, close and fail them
+through the engine (`cp_audio_open`, `cp_audio_close`, `cp_audio_fail`); the
+engine also starts the helper and fails/closes lanes on every fault with one
+set of reason names, and writes the lane logs (`audio_started`, `audio_state`,
+`audio_cleanup`). Transports supply only the CONFIGURE payload. It owns lane state, bounded helper
+message dispatch, generation filtering, statistics, helper heartbeat/liveness,
+CONFIGURE/START/CLOSE and post-STARTED capture PAUSE/RESUME transitions. The
+engine borrows its owner's helper and state for one event-loop tick. Generation
+allocation refuses exhaustion rather than reusing zero or wrapping.
+
+Both transports follow one lane contract (user-approved alignment to WLAN,
+2026-11-08): the lane generation is allocated at SETUP, after which native focus
+begins; the helper is started on the first CONFIGURE. A replacement lane keeps
+the previous configuration as `retiring_generation` and waits for its CLOSE
+acknowledgement. Every tick runs focus poll, CONFIGURE, capture gate after
+STARTED, repeated prepared publication once READY, START after granted focus and
+the optional report. Deadlines are WAI_PREPARE_MS until READY and
+WAI_DRIVER_PREPARE_MS from START; a whole-helper failure fails every lane and
+drops pending acknowledgements. The engine validates every lane report itself:
+nonzero stream generation, queue occupancy within `WAI_MEDIA_QUEUE_SLOTS` and
+monotonic counters. Policies supply configuration/keys/ports, diagnostics and
+failure reasons only. `cp_audio_close_releases` is the one focus-release rule:
+a media grant survives focus loss and the phone's TEARDOWN of a started media
+stream; other roles and every failure release their focus.
+`cp_audio_lane_close` applies that rule and leaves a configured lane closing
+while its helper runs; both transports close lanes through it.
+
+`video.*` owns lane owner/port/identity state, CVR2 open/admission and secret
+wiping and rollback close. Both transports share one owner-close contract and
+one command-demand arbitration (user-approved alignment to WLAN, 2026-11-08). A
+closed owner is detached at once into `cp_video_closer`: nonblocking, half-closed
+and drained by four reads per tick until EOF, error or a 2 s deadline, with four
+slots; a blocking owner open keeps draining through its progress callback and
+session end closes what is left. `cp_video_demand` records owner events: a main
+IDR goes first, then the cluster's latest view, IDR and zoom; cluster reads pause
+while a zoom is pending; main view/zoom and unknown events are ignored. A
+completed close job cannot act on a replacement lane. `cp_video_owner_close`
+and `cp_video_owner_detached` log the shared `video_owner_close` diagnostics
+(SI generation 0 on USB). `cp_video_demand_poll` reads one owner event per
+readable screen and reports EOF, read error, ended or failed once; adapters
+close the lane and keep their own diagnostics (USB still closes a failed owner
+as `owner_ended`).
+
+Adapters build the request (keys, address family/scope, UUID and port policy),
+retain their admission checks and supply diagnostics. USB retains its last
+identity and port after close; WLAN retains identity and clears the port.
+Queued encrypted records still belong to the WLAN channel until a full write or
+session cleanup. No platform-port signature changes are needed.
+
+`buffered_setup.*` (`cp_buffered_setup_profile_matches`) is the one type-103
+SETUP admission profile: AAC index/format, APAP, frame size, optional sample
+rate/ports/isMedia/ct, `audioType=media`, a 32-byte `shk` and absent or default
+`audioMode`, gated by the session's negotiated `mainBuffered`. A mismatch logs
+`buffered_setup rejected=profile` and one `buffered_setup_field` line per
+numeric field, never key bytes. Expected values come from wireless captures;
+both WLAN and USB admit on it. Adapters keep stream identity, listener and lane opening.
+
+`buffered.*` (`cp_buffered`) is the shared type-103 control: stream identity
+allocation, lane fields and the `WAI_CONFIGURE_BUFFERED` payload (explicit
+IPv4/IPv6 bind and peer records), parsing of cookie/anchor/rate/flush
+requests, anchor replies on the session NTP clock, and the one parked command
+sent to the audio service with its acknowledgement deadline. Each adapter keeps
+its listener port, the lent or parked request and the channel reply.
+
+`event.*` owns command framing, monotonic CSeq and transaction/write
+milestones. Plain USB and encrypted
+WLAN provide queue primitives; WLAN still appends header then body through its
+record layer and reports absolute encrypted-byte boundaries. Delivery callbacks
+run in the original transport order.
+
+The engine serves the event channel for both transports
+(`cp_session_event_flush`, `cp_session_event_request`): written bytes complete
+commands; phone replies own nothing and are only logged, whatever their CSeq
+(the WLAN rule, applied to USB on 2026-11-10); /command goes to the engine and
+every other request is acknowledged 200. All replies use one format,
+`cp_channel_reply` (RTSP/1.0, echoed CSeq, Content-Type). USB native/input/video commands complete on full
+socket write, like WLAN commands (user-approved alignment, 2026-11-08). The
+unreachable WLAN response-based diagnostic mode was removed with it, so neither
+transport has a phone-response deadline. iAP2 media delivery stays an adapter
+callback.
+
+`command.*` handles an incoming /command for both transports: plist/type
+dispatch, text input and phone modes straight to the native HMI platform (the
+native session buffers them until ready), modes resource diagnostics, and the
+Bluetooth device address, validated before the transport's handoff hook.
+Adapters keep only optional diagnostics and the handoff itself.
+
+`feedback.*` owns enumeration and serialization through the existing feedback
+encoder. Eligibility, optional identities, high-audio anchoring and clock choice
+remain adapter getters. Independent literal vectors exercise command statuses,
+CSeq/queue/write ownership and feedback fields.
+
+`streams.*` owns the single stream-SETUP contract used by both transports
+(user-approved alignment to WLAN, 2026-11-08): entries are applied once in
+request order, a refused entry is logged and skipped, and the reply lists every
+accepted stream; with nothing accepted the last refusal status is returned. An
+exposed identity stays reserved even when its entry fails. The reply is
+serialized when streams are accepted and sent after every accepted audio lane
+has started; any failure rolls back all accepted streams and returns 503.
+`cp_setup_pending` holds that batch (entry types/identities and the reply) for
+both transports and runs the wait/rollback/send step; transports supply lane
+readiness, entry close and the reply write. `cp_stream_ids` is the shared table
+of identities exposed in one key epoch (32 entries, no reuse); the transport
+chooses the key (wire ID, or the type130 seed) and the refusal statuses.
+`cp_setup_reply_item` encodes one reply stream; each transport passes a fixed
+field set per stream type. Per-stream admission and crypto/ports stay with the
+transport.
+
+TEARDOWN follows one contract for both transports (user-approved alignment to
+WLAN, 2026-11-08). Selective TEARDOWN validates every selector before closing
+anything; IDs and optional audioType select an instance, and a type-only selector
+must be unambiguous (400 otherwise). Supplied IDs must match a known identity.
+Closes run in request order, duplicate resolved instances close once, and
+distinct instances of one type can close in the same batch. Closed instances
+remain idempotent.
+`cp_stream_teardown_lanes` does this over transport lanes with one `teardown`
+log format; the shared session port resolves the instance, its last identity and whether
+it is known, and the close itself. Whole
+TEARDOWN queues the reply, marks the session closing, withdraws native and
+application publication and arms a 2 s reply drain; media is released when the
+drained or timed-out session closes.
+
+`session.*` holds `struct cp_session`, the transport-independent session state
+both transports embed as `core`: phase, RECORD milestones, event CSeq and
+transactions, HMI sender, /info profile, pending SETUP reply, epoch identities,
+screen lanes, close jobs, command demand and viewAreas. `cp_session_release`
+is the one reset after the transport has finished HMI work and closed its
+lanes; it is step 1 of the shared session engine.
+
+`engine.*` routes the session requests of both transports
+(`cp_session_handle`): phase admission, auxiliary requests, RECORD, TEARDOWN,
+/feedback, /command and unknown requests. The transport passes a
+`cp_session_port` with its reply, diagnostics, SETUP hook, RECORD write
+boundary, TEARDOWN lanes, withdrawal, command policy and feedback entries, and
+keeps its channels, handshake, /info and session SETUP. `cp_session_stream_setup`
+runs the stream SETUP batch (parse, apply in order, reply items, deferred
+reply, rollback); the transport opens each stream and reports readiness. The
+event-channel scheduler (`cp_session_video_step`, `cp_session_command_step`)
+writes one command at a time, screen commands before native HMI commands,
+through the transport's `cp_event_port`.
+
+`phase.*` is the session phase machine for both transports: IDLE, CONNECTED,
+AUTHENTICATED, SESSION, CLOSING and ENDED with checked transitions, and the one
+admission table (the WLAN rules: 403 before authentication, stream SETUP 400 and
+RECORD 455 before the session SETUP, a second session SETUP ends the control
+session, unknown requests 404). The phase is stored in `cp_session_lifetime`;
+transports enter AUTHENTICATED through their own handshake and keep only their
+channel I/O sub-states. See the
+divergence audit.
+
+`lifetime.*` owns RECORD queued/delivered milestones, the whole-TEARDOWN order
+and drain/deadline decisions, and the control establish idle rule (45 s without
+a complete request, only before the session SETUP, on both transports). Native HMI requests are admitted once RECORD is
+accepted; STARTED waits for its response to be delivered; stream SETUP needs only
+the session SETUP. Auth and channel/listener SETUP negotiation remain transport
+primitives; no helper/provider is copied.
+
+The production platform ports remain `cp_audio_focus`, `cp_hmi_platform`,
+`usb_airplay_platform` and `cm_native_session` (`../native_session.h`). There are
+no native-provider calls in
+the core. The completed split and preserved transport policies are recorded in
+the divergence audit.
+
+`hmi.*` is the single outbound native HMI sender (take, synthesized releases,
+media hold, encoding, completion) used by USB and WLAN; transports supply the
+event-queue callback and keep readiness, CSeq and video commands.
+
+`request.*` is the shared session request table (RECORD/SETUP/TEARDOWN,
+/command, /feedback, OPTIONS, POST /diag-info, GET_PARAMETER, SET_PARAMETER).
+/command and /feedback match by path on both transports; pre-session requests
+(pairing, auth-setup, /info) and channel or authorization checks stay in the
+transport.
+
+`parameter.*` answers the auxiliary requests the same way on both transports
+(user-approved, 2026-11-08): OPTIONS carries `Public:` with the supported
+methods, POST /diag-info is acknowledged, GET_PARAMETER returns only
+`name: <receiver name>`, and SET_PARAMETER refuses a valid property with 451
+because no native setter exists. None of them was seen in saved captures.
+`cp_session_auxiliary_route` classifies these requests by method (POST
+/diag-info by method and path) and `cp_session_auxiliary` builds their status,
+content type and body; transports keep admission, headers and request logging.
+
+`profile.*` is the /info freeze rule (user-approved, 2026-11-08, the former
+WLAN one): a newer HMI configuration generation replaces the profile until /info
+has been sent or SETUP received; later generations are deferred to the next
+control session. On USB an incompatible generation before the freeze makes
+/info answer 503, as on WLAN.
+
+`io.*` holds the shared nonblocking send/recv primitives: result
+classification (retry on EAGAIN/EWOULDBLOCK/EINTR), output compaction/append
+and input consumption with wiping.
+
+`channel.*` (`cp_channel`) is the one buffered request/reply channel for the
+USB and WLAN control and event sockets: framed input, a queued output buffer
+with partial writes, socket diagnostics with a short request history, and the
+optional ChaCha record layer that WLAN starts after pair-verify
+(`cp_channel_secure`). Replies and commands are queued and every complete
+pipelined request is parsed at once (the WLAN rule, applied to USB on
+2026-11-10). The channel never opens or closes a socket; dispatch, reply
+formatting and the record/event write boundaries stay with each transport.
+
+## Role instances (2026-11-22)
+
+USB and WLAN both use `cp_audio_slot`, `cp_audio_select` and `cp_audio_open`
+for the normalized `(type, audioType)` registry and same-key replacement.
+Pending SETUP readiness and rollback retain the exact slot and generation.
+A different lane holding the same focus role refuses the open, except media
+output streams (realtime 100/102 and buffered 103, `cp_audio_media_lane`): the
+newer one closes the other (`media_handover`, either direction; USB capture
+2026-12-02). The same applies to a different type on the same lane (WLAN 102/103,
+car log 2026-12-03). That lane keeps the replaced stream's identity and ports
+(`retired_*`) for its late TEARDOWN and while it retires.
+See the contract and validation.

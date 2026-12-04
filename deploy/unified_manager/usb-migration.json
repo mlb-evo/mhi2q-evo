@@ -1,0 +1,9 @@
+{
+  "profile": "p5092-usb-control-20261014",
+  "files": {
+    "smartphone_integrator.json": "ac383a72d50c0e1faf1d66a905c3ca4c772200732ab84aecfb9326a4962da7a6",
+    "carplay_manager": "bc21fc227c69fadd31cdc57cd3821bbb1a0834aa99fc4a3c039437e72351d00f",
+    "identity_provider": "316fced0e707397452951adb412b1ff528a48b9ea15f0f0d6d0811c4818564c2",
+    "mfi_auth_helper": "ee58130cac279e5dea125ea583d2b9ac4a535a03790d8e9ba0c0e4a7657fd45f"
+  }
+}

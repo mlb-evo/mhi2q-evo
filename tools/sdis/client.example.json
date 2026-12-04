@@ -1,0 +1,22 @@
+{
+  "device_id": "custom-sdis-01",
+  "broker": {
+    "agent_id": 100,
+    "host": "10.173.189.1",
+    "port": 21600,
+    "server_name": "REPLACE_WITH_VERIFIED_HU_CERTIFICATE_NAME"
+  },
+  "routes": {
+    "200": {
+      "host": "10.173.189.1",
+      "port": 21602,
+      "server_name": "REPLACE_WITH_VERIFIED_HU_CERTIFICATE_NAME"
+    }
+  },
+  "tls": {
+    "ca_file": "../../local_logs/sdis-client/hu-ca.pem",
+    "cert_file": "../../local_logs/sdis-client/client-cert.pem",
+    "key_file": "../../local_logs/sdis-client/client-key.pem",
+    "legacy_tls": false
+  }
+}

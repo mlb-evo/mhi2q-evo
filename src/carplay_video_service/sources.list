@@ -1,0 +1,17 @@
+src/carplay_video_service/service.c
+src/carplay_video_service/session_control.c
+src/carplay_video_service/receiver.c
+src/common/carplay_video/intent.c
+src/common/carplay_video/receiver_ipc.c
+src/carplay_video_service/screen_parser.c
+src/carplay_video_service/video_pipeline.c
+src/carplay_video_service/apv_stream.c
+src/carplay_video_service/screen_aead.c
+src/common/crypto/crypto_primitives.c
+src/common/iap2/iap2_tunnel_key.c
+third_party/monocypher/monocypher.c
+third_party/monocypher/monocypher-ed25519.c
+src/carplay_video_service/readiness.c
+src/common/async_log.c
+src/common/crypto/aes.c
+src/carplay_video_service/renderer_child.c

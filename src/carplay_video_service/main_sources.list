@@ -1,0 +1,6 @@
+src/carplay_video_service/main_video/geometry.c
+src/carplay_video_service/main_video/screen_parser.c
+src/carplay_video_service/main_video/apv_delivery.c
+src/carplay_video_service/main_video/session.c
+src/carplay_video_service/main_video/decoder_child.c
+src/carplay_video_service/main_video/supervisor.c

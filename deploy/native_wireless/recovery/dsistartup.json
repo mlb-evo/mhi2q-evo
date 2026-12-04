@@ -1,0 +1,499 @@
+{
+	"version" : 1,
+	# we wait for the OOC startup mode, until the startup is performed and the DSIStartup is registered
+	"wait_for_ooc" : true,
+	# timeout for waiting for the OOC startup mode. If the timeout occures, a FATAL trace is done
+	"wait_for_ooc_timeout_ms" : 250,
+	"send_indication_unrecoverable" : true,
+	# Supervision of the DisplayManager
+	"dm_supervision_enabled" : true,
+	# supervision of the hmi
+	"hmi_supervision" : {
+		"hmi_errordump_port" : 6767,
+		# Watchdog time for the HMI
+		"hmi_supervision_ms" : 70000,
+		# expect the DSISystem from the HMI latest after 5 minutes
+		"dsisystem_expected_sec" : 300,
+		# command in case of HMI WD Error in production-release
+		"cmd_on_wd_error_p" : "slay -s11 j9",
+		# command in case of HMI WD Error in development-release
+		"cmd_on_wd_error_d" : "/eso/bin/copyj9dump.sh do_the_slay"
+	},
+	# configuration of the systracker interface
+	"systracker" : {
+		"filename" : "/dev/systracker/haveLowMem",
+		"open_retry_time_ms" : 10000,
+		"read_retry_time_ms" : 10000,
+		"LOWMEM" : [
+			{"cmd":"trigger_systemevent", "event" : "lowmem", "app":"navigation","blocking" : true}
+		]
+	},
+	"on_startup_normal" : [
+		{"cmd":"init","app":"persistence","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"persistence","timeout":20000,"blocking":false},
+		{"cmd":"init","app":"medialauncher","apprunmode":17664,"ps_access":"PS_ACC_READ","timeout":20000,"blocking":false},
+		{"cmd":"init","app":"connectivity_launcher","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":false},
+		{"cmd":"init","app":"smartphone_integrator","apprunmode":0,"ps_access":"PS_ACC_READ","timeout":20000,"blocking":false},
+# request to register the DSIStartup
+		{"cmd":"inject_userevent","event" : 1000},
+		        {"cmd":"fork","commands" :
+			[
+				# early applications (sec 3-4 of startup)
+				{"cmd":"run","app":"medialauncher","timeout":20000,"blocking":false},
+				{"cmd":"run","app":"connectivity_launcher","timeout":20000,"blocking":true},
+				{"cmd":"run","app":"smartphone_integrator","timeout":20000,"blocking":false},
+				{"cmd":"set_app_runmode","app":"connectivity_launcher","apprunmode":925184},
+				{"cmd":"init","app":"sdtool","apprunmode":0,"timeout":20000,"blocking":false},
+				{"cmd":"run","app":"sdtool","timeout":20000,"blocking":false},
+				{"cmd":"init","app":"diagnosis","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":false},
+				{"cmd":"run","app":"diagnosis","timeout":20000,"blocking":false},
+				{"cmd":"init","app":"fec","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":false},
+				{"cmd":"run","app":"fec","timeout":20000,"blocking":false},
+				{"cmd":"init","app":"systemservices","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":false},
+				{"cmd":"run","app":"systemservices","timeout":20000,"blocking":false}
+			]
+		},
+		{"cmd":"fork","commands" :
+			[
+				# applications before first hmi (sec 7-8 of startup)
+				{"cmd" : "sleep","timeout" : 4000,"blocking": true	},
+				{"cmd":"init","app":"sseProc","apprunmode":256,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":false},
+				{"cmd":"run","app":"sseProc","timeout":20000,"blocking":false},
+				{"cmd":"init","app":"swdlclient","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":false},
+				{"cmd":"run","app":"swdlclient","timeout":20000,"blocking":false},
+				{"cmd":"init","app":"cinflash","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":false},
+				{"cmd":"run","app":"cinflash","timeout":20000,"blocking":false}
+				]
+		},
+		{"cmd":"fork","commands" :
+			[
+				# applications after first hmi (sec 15 of startup)
+				{"cmd" : "sleep","timeout" : 8000,"blocking": true	},
+				{"cmd":"init","app":"EsoPosProvider","apprunmode":1,"ps_access": "PS_ACC_READ_WRITE","timeout": 20000,"blocking": false},
+				{"cmd":"run","app":"EsoPosProvider","timeout":20000,"blocking": false },
+				{"cmd":"init","app":"videoencoderserviceapp","apprunmode":0,"ps_access":"PS_ACC_NONE","timeout":20000,"blocking":false},
+				{"cmd":"run","app":"videoencoderserviceapp","timeout":20000,"blocking":false}
+			]
+		},
+		{"cmd":"fork","commands" :
+			[
+				# applications started after main system running (sec 30 of startup)
+				{"cmd" : "sleep","timeout" : 26000,"blocking": true	},
+				{"cmd":"init","app":"trdevapp","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":false},
+				{"cmd":"run","app":"trdevapp","timeout":20000,"blocking":false}
+			]
+		}
+	],
+	"on_startup_hb_production" : [
+		{"cmd":"init","app":"persistence","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"persistence","timeout":20000,"blocking":true},
+		{"cmd":"inject_userevent","event" : 1000},
+		{"cmd":"init","app":"medialauncher","apprunmode":17664,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"medialauncher","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"smartphone_integrator","apprunmode":0,"ps_access":"PS_ACC_READ","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"smartphone_integrator","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"connectivity_launcher","apprunmode":921600,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"connectivity_launcher","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"diagnosis","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"diagnosis","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"fec","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"fec","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"swdlclient","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"swdlclient","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"cinflash","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"cinflash","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"trdevapp","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"trdevapp","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"sseProc","apprunmode":256,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"sseProc","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"sdtool","apprunmode":0,"timeout":20000,"blocking":false},
+		{"cmd":"run","app":"sdtool","timeout":20000,"blocking":false}
+	],
+	"on_startup_download" : [
+		{"cmd": "set_sys_runmode", "sysrunmode": "RM_DOWNLOAD", "timeout": 3000, "blocking": true },
+		{"cmd":"init","app":"persistence","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"persistence","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"medialauncher","apprunmode":17664,"ps_access":"PS_ACC_READ","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"smartphone_integrator","apprunmode":0,"ps_access":"PS_ACC_READ","timeout":20000,"blocking":false},
+		{"cmd" : "inject_userevent","event" : 1000},
+		{"cmd":"run","app":"medialauncher","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"smartphone_integrator","timeout":20000,"blocking":false},
+		{"cmd":"init","app":"sdtool","apprunmode":0,"timeout":20000,"blocking":true},
+		{"cmd":"run","app":"sdtool","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"diagnosis","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"diagnosis","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"fec","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"fec","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"swdlclient","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"swdlclient","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"trdevapp","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"trdevapp","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"cinflash","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"cinflash","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"navigation","apprunmode":512,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"navigation","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"speech","apprunmode":256,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"speech","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"browser","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"browser","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"esosearch","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"esosearch","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"rdv_controller","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"rdv_controller","timeout":20000,"blocking":true},
+		# try to start components that are not present in every variant
+		{"cmd":"init","app":"radiodata","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"radiodata","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"awp","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"awp","timeout":20000,"blocking":true}
+	],
+	"on_startup_lowpower" : [
+		{"cmd":"init","app":"persistence","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"persistence","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"dataconnectionulp","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"dataconnectionulp","timeout":20000,"blocking":true},
+		{"cmd":"init","app":"nad","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+		{"cmd":"run","app":"nad","timeout":20000,"blocking":true}
+
+        ],
+	"on_shutdown" : [
+		{ "cmd" : "set_ps_access", "app" : "medialauncher", "ps_access" : "PS_ACC_READ_WRITE"},
+        { "cmd" : "set_ps_access", "app" : "smartphone_integrator", "ps_access" : "PS_ACC_READ_WRITE"},
+		{ "cmd" : "ps_flush", "app" : "organizer", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "connectivity_launcher", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "navigation", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "browser", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "speech", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "medialauncher", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE"},
+        { "cmd" : "ps_flush", "app" : "smartphone_integrator", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE"},
+		{ "cmd" : "ps_flush", "app" : "explorer", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "gemib", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "esosearch", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "swdlclient", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "cinflash", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "trdevapp", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "sseProc", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "EsoPosProvider", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "radiodata", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "sdtool", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "awp", "blocking":false, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "wait_jobs_finished", "timeout" : 60000 },
+		{ "cmd" : "ps_flush", "app" : "persistence", "blocking":true, "timeout" : 60000, "ps_access":"PS_ACC_NONE" },
+		{ "cmd" : "ps_flush", "app" : "systemservices", "blocking":true, "timeout" : 60000, "ps_access":"PS_ACC_NONE" }
+	],
+	"on_fastshutdown" : [
+		{"cmd" : "set_ps_access", "app" : "persistence", "ps_access" : "PS_ACC_NONE"},
+		{"cmd":"disable_persistence","timeout":1000}
+	],
+	"on_restart" : [
+		{"cmd" : "set_ps_access", "app" : "persistence", "ps_access" : "PS_ACC_READ_WRITE"},
+		{"cmd":"restore_persistence","timeout":1000},
+		{"cmd":"set_system_persistence", "ps_access":"PS_ACC_READ_WRITE","timeout":60000}
+	],
+	"on_postdomain" : [
+		{"cmd":"init","app":"voice_encoder_app","apprunmode":0,"ps_access":"PS_ACC_READ_WRITE","timeout":30000,"blocking":true},
+		{"cmd":"run","app":"voice_encoder_app","timeout":30000,"blocking":true},
+		{"cmd" : "set_ps_access", "app" : "medialauncher", "ps_access" : "PS_ACC_READ_WRITE"},
+		{"cmd":"trigger_systemevent", "event" : "startup_complete", "app":"medialauncher","blocking" : true},
+		{"cmd" : "set_ps_access", "app" : "smartphone_integrator", "ps_access" : "PS_ACC_READ_WRITE"},
+		{"cmd":"trigger_systemevent", "event" : "startup_complete", "app":"smartphone_integrator","blocking" : true}
+	],
+	"launcher" : {
+		"*":{
+			# parameter for starting the application in case of DSIStartup Request or Recovery
+			"on_start":[
+				{
+					"cmd":"init",
+					"app":null,
+					"apprunmode":0,
+					"ps_access":"PS_ACC_READ_WRITE",
+					"timeout":10000,
+					"blocking":true
+				},
+				{
+					"cmd":"run",
+					"app":null,
+					"timeout":10000,
+					"blocking":true
+				}
+			],
+			"on_restart":[
+				{"cmd" : "sleep","timeout" : 500	},
+				{"cmd":"prockill","app":null, "timeout":10000,"blocking":true},
+				{
+					"cmd":"init",
+					"app":null,
+					"apprunmode":0,
+					"ps_access":"PS_ACC_READ_WRITE",
+					"timeout":10000,
+					"blocking":true
+				},
+				{
+					"cmd":"run",
+					"app":null,
+					"timeout":10000,
+					"blocking":true
+				}
+			],
+			"restart_param" : {
+				# maximum number of restart trys of a launcher
+				"restart_cnt" : 3,
+				# number of seconds after the number of restarts of the launcher is set to zero
+				"restart_cnt_reset_time" : 600,
+				# action to be performed if the number of restarts reaches the restart_cnt value -> ignore|reset|kill_process
+				"on_restart_failed" : "kill_process"
+			}
+		},
+		"media":{
+			"launcher":"medialauncher",
+            "default_domain_state_on_running" : 17664,
+			"on_start":[
+				{
+					"cmd":"init",
+					"app":null,
+					"apprunmode":17664,
+					"ps_access":"PS_ACC_READ",
+					"timeout":20000,
+					"blocking":true
+				},
+				{
+					"cmd":"run",
+					"app":null,
+					"timeout":20000,
+					"blocking":true
+				}
+			],
+			"on_restart":[
+				{"cmd":"prockill","app":null, "timeout":10000,"blocking":true},
+				{
+					"cmd":"init",
+					"app":null,
+					"apprunmode":17664,
+					"ps_access":"PS_ACC_READ_WRITE",
+					"timeout":20000,
+					"blocking":true
+				},
+				{
+					"cmd":"run",
+					"app":null,
+					"timeout":20000,
+					"blocking":true
+				}
+			],
+			"restart_param" : {
+				"restart_cnt" : 3,
+				"restart_cnt_reset_time" : 600,
+				"on_restart_failed" : "kill_process"
+			},
+			"domain_request_timeout" : 90000
+		},
+		"unknown":{
+			"always_ack":true
+		},
+		"root":{
+			"always_ack":true
+		},
+		"tuner":{
+			"always_ack":true
+		},
+		"addressbook":{
+			"launcher":"organizer"
+		},
+		"phone":{
+			"launcher":"connectivity_launcher"
+			,"restart_param" : {
+				"restart_cnt" : 0,
+				"restart_cnt_reset_time" : 600,
+				"on_restart_failed" : "kill_process"
+			}
+		},
+		"navigation":{
+			"launcher":"navigation",
+			"on_start":[
+				{
+					"cmd":"init",
+					"app":null,
+					"apprunmode":0,
+					"ps_access":"PS_ACC_READ_WRITE",
+					"timeout":30000,
+					"blocking":false
+				},
+				{
+					"cmd":"run",
+					"app":null,
+					"timeout":60000,
+					"blocking":false
+				}
+			],
+			"on_restart":[
+				{"cmd" : "sleep","timeout" : 500	},
+				{"cmd":"prockill","app":null, "timeout":10000,"blocking":true},
+				{
+					"cmd":"init",
+					"app":null,
+					"apprunmode":0,
+					"ps_access":"PS_ACC_READ_WRITE",
+					"timeout":30000,
+					"blocking":true
+				},
+				{
+					"cmd":"run",
+					"app":null,
+					"timeout":60000,
+					"blocking":true
+				}
+			],
+			"restart_param" : {
+				"restart_cnt" : 3,
+				"restart_cnt_reset_time" : 600,
+				"on_restart_failed" : "kill_process"
+			}
+		},
+		"info":{
+			"always_ack":true
+		},
+		"car":{
+			"always_ack":true
+		},
+		"audio":{
+			"always_ack":true
+		},
+		"sds":{
+			"launcher":"speech",
+			"domain_request_timeout" : 90000,
+			"on_start":[
+				{
+					"cmd":"init",
+					"app":null,
+					"apprunmode":0,
+					"ps_access":"PS_ACC_READ_WRITE",
+					"timeout":30000,
+					"blocking":false
+				},
+				{"cmd":"fork","commands" :
+					[
+						{"cmd":"sleep", "timeout" : 2000, "blocking" : true},
+						{"cmd":"init","app":"speech-eso","apprunmode":256,"ps_access":"PS_ACC_READ_WRITE","timeout":20000,"blocking":true},
+						{"cmd":"run","app":"speech-eso","timeout":20000,"blocking":true}
+					]
+				},
+				{
+					"cmd":"run",
+					"app":null,
+					"timeout":60000,
+					"blocking":false
+				}
+			]
+		},
+		"swdl":{
+			"always_ack":true
+#			"launcher":"swdlclient"
+		},
+		"earlyapps":{
+			"always_ack":true
+		},
+		"post":{
+			"always_ack":true
+		},
+		"communication":{
+			"always_ack":true
+		},
+		"ipservices":{
+			"always_ack":true
+		},
+		"gemmi":{
+			"launcher":"gemib"
+		},
+		"bapkombi":{
+			"always_ack":true
+		},
+		"bluetooth":{
+			"always_ack":true
+		},
+		"browser":{
+			"launcher":"browser",
+			"on_start":[
+				{
+					"cmd":"init",
+					"app":null,
+					"apprunmode":0,
+					"ps_access":"PS_ACC_READ_WRITE",
+					"timeout":20000,
+					"blocking":true
+				},
+				{
+					"cmd":"run",
+					"app":null,
+					"timeout":20000,
+					"blocking":true
+				}
+			]
+		},
+		"explorer":{
+			"launcher":"explorer"
+		},
+		"calendar":{
+			"always_ack":true
+		},
+		"picturestore":{
+			"launcher":"coverflow"
+		},
+		"streetview":{
+			"launcher":"streetview"
+		},
+		"mobilityhorizon" : {
+			"launcher":"rdv_controller"
+		},
+		"exboxm":{
+			"always_ack":true
+		},
+		"mirrorlink":{
+			"always_ack":true
+		},
+		"sfa":{
+			"always_ack":true
+		},
+		"search":{
+			"launcher":"esosearch"
+		},
+		"diagnosis":{
+			"always_ack":true
+		},
+		"asialanguagesupport":{
+			"launcher" : "awp"
+		},
+		"exlap":{
+			"launcher" : "rdiserverApp"
+		},
+		"tvtuner":{
+			"launcher" : "videoovermostApp",
+			"on_start":[
+				{
+					"cmd":"init",
+					"app":null,
+					"apprunmode":0,
+					"ps_access":"PS_ACC_READ_WRITE",
+					"timeout":20000,
+					"blocking":true
+				},
+				{
+					"cmd":"run",
+					"app":null,
+					"timeout":20000,
+					"blocking":true
+				}
+			]
+		},
+		"mediaonline":{
+			"launcher" : "mediaonline"
+		},
+		"mediarouter":{
+			"launcher" : "mediarouter"
+		},
+		"radiodataserver":{
+			"launcher" : "radiodata"
+		},
+		"smartphone_integration":{
+			"launcher" : "smartphone_integrator"
+		}
+	}
+}

@@ -1,0 +1,7 @@
+src/carplay_manager/unified_runtime.c
+src/carplay_manager/wlan_bootstrap.c
+src/common/carplay_bootstrap_paths.c
+src/common/carplay_bt_bootstrap.c
+src/common/carplay_session_channel.c
+src/common/local_process.c
+src/common/local_peer.c

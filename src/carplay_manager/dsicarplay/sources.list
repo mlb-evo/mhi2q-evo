@@ -1,0 +1,4 @@
+src/carplay_manager/dsicarplay/dsicarplay_vehicle.c
+src/carplay_manager/dsicarplay/dsicarplay_provider.c
+src/carplay_manager/dsicarplay/dsicarplay_native.c
+src/carplay_manager/dsicarplay/dsicarplay_port.c

@@ -1,0 +1,93 @@
+#include "../src/carplay_manager/session/command.h"
+#include "../src/common/async_log.h"
+#include <assert.h>
+#include <string.h>
+#include <unistd.h>
+#include "fixtures/airplay-command.inc"
+struct fixture {
+    char trace[32];
+    unsigned used, accepted;
+    int state;
+};
+static void mark(struct fixture *f, char c) {
+    assert(f->used + 1 < sizeof(f->trace));
+    f->trace[f->used++] = c;
+    f->trace[f->used] = 0;
+}
+static void received(void *context, const struct bp_view *v, const unsigned char *type,
+                     size_t size) {
+    (void)v;
+    (void)type;
+    (void)size;
+    mark(context, 'r');
+}
+static int text_input(void *context, int state) {
+    struct fixture *f = context;
+    mark(f, 't');
+    f->state = state;
+    return f->accepted;
+}
+static void modes(void *context, const struct dm_state *state) {
+    assert(state->screen == 1 && state->audio == 0);
+    mark(context, 'm');
+}
+static void bluetooth(void *context, const char *address) {
+    assert(!strcmp(address, "AA:BB:CC:DD:EE:FF"));
+    mark(context, 'd');
+}
+static const struct cp_command_policy policy = {received, bluetooth};
+struct vector {
+    const unsigned char *bytes;
+    size_t size;
+    unsigned status, accepted;
+    const char *trace;
+    int state;
+};
+#define VECTOR(name, status, accepted, trace, state)                                               \
+    { command_##name, sizeof(command_##name), status, accepted, trace, state }
+/* disableBluetooth with params.deviceID (independent literal plist). */
+static const unsigned char bluetooth_address[] = {
+    0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd2, 0x01, 0x02, 0x03, 0x04, 0x54, 0x74,
+    0x79, 0x70, 0x65, 0x56, 0x70, 0x61, 0x72, 0x61, 0x6d, 0x73, 0x5f, 0x10, 0x10, 0x64, 0x69,
+    0x73, 0x61, 0x62, 0x6c, 0x65, 0x42, 0x6c, 0x75, 0x65, 0x74, 0x6f, 0x6f, 0x74, 0x68, 0xd1,
+    0x05, 0x06, 0x58, 0x64, 0x65, 0x76, 0x69, 0x63, 0x65, 0x49, 0x44, 0x5f, 0x10, 0x11, 0x41,
+    0x41, 0x3a, 0x42, 0x42, 0x3a, 0x43, 0x43, 0x3a, 0x44, 0x44, 0x3a, 0x45, 0x45, 0x3a, 0x46,
+    0x46, 0x08, 0x0d, 0x12, 0x19, 0x2c, 0x2f, 0x38, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4c};
+int main(void) {
+    assert(!cp_log_start(STDERR_FILENO, "session_command_test"));
+    static const unsigned char malformed[] = "bplist00bad";
+    const struct vector vectors[] = {
+        VECTOR(unknown, 200, 1, "r", -1),
+        VECTOR(invalid_type, 200, 1, "", -1),
+        VECTOR(text_on, 200, 1, "rt", 1),
+        VECTOR(text_off, 200, 1, "rt", 0),
+        VECTOR(text_narrow, 200, 1, "rt", 0),
+        VECTOR(text_bool, 400, 1, "r", -1),
+        VECTOR(text_on, 503, 0, "rt", 1),
+        VECTOR(modes_valid, 200, 1, "rm", -1),
+        VECTOR(modes_invalid, 200, 1, "r", -1),
+        /* No device address: no handoff. */
+        VECTOR(bluetooth, 200, 1, "r", -1),
+        VECTOR(bluetooth_legacy, 200, 1, "r", -1),
+        {bluetooth_address, sizeof(bluetooth_address), 200, 1, "rd", -1},
+        {malformed, sizeof(malformed) - 1, 200, 1, "", -1}};
+    for (unsigned i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i) {
+        const struct vector *v = &vectors[i];
+        struct fixture f = {{0}, 0, v->accepted, -1};
+        const struct cp_hmi_platform hmi = {
+            .context = &f, .modes = modes, .text_input = text_input};
+        assert(cp_command_dispatch(v->bytes, v->size, &policy, &hmi, "event", &f) == v->status);
+        assert(!strcmp(f.trace, v->trace) && f.state == v->state);
+    }
+    /* Without the native HMI text input is unavailable and modes are dropped. */
+    struct fixture f = {{0}, 0, 1, -1};
+    assert(cp_command_dispatch(command_text_on, sizeof(command_text_on), &policy, NULL, "control",
+                               &f) == 503);
+    assert(cp_command_dispatch(command_modes_valid, sizeof(command_modes_valid), &policy, NULL,
+                               "control", &f) == 200 &&
+           !strcmp(f.trace, "rr"));
+    cp_log_stop();
+    return 0;
+}

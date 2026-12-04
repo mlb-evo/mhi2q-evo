@@ -1,0 +1,54 @@
+# Single native wireless SI profile
+
+The only new installation profile is `single-profile` (`native-si-app-image-base-v1`).
+`install_native_wireless.sh` handles install and complete app.img-base restore.
+All video/startup dependencies and full baseline originals or explicit absence
+markers are packaged together. No preinstalled auto-video or old HU staging is
+required. Only the human user executes the installer/transport.
+
+Source lists and installed destinations are owned by `scripts/single_profile_bundle.py`.
+`profile-targets.txt`, `replacement-files.tsv`, and `restore-files.tsv` are generated
+locally. The firmware JSON files are complete reviewed source files under deploy;
+none are assembled or edited in fragments on MMI. Framework and firmware startup
+are unchanged. PF originals come only from the common reviewed repository copies.
+
+The transaction validates all payloads/originals, checks the unchanged framework
+and quiescent native owner, takes common video/BT/manager locks, stages complete
+files and PF syntax-checks them, rechecks the targets, commits, then verifies the
+installed readback before publishing enables. Failure restores complete baseline
+files and absence. An incomplete rollback retains locks for explicit same-bundle
+`restore --resume`. The host freezes and retains the bundle and verifies grouped
+readback automatically. Persistent receiver identity is retained on restore.
+
+The grouped readback uses temporary symlinks to the installed targets and small
+absence files in the staging directory. The installer prepares these paths
+before replacement. Legacy SCP follows the links on the sender and downloads
+regular files, which the host checks against the frozen SHA-256 manifest. This
+removes the extra installed-payload copy from the app partition, about 14.4 MiB
+for the bundle in the 2026-11-29 disk-full capture. A link error stops the
+transaction before target replacement.
+
+Ordinary `deploy.sh install` also updates a verified current build directly.
+The host verifies the previous retained bundle/install proof and requires the
+same targets/framework/identity contract. It adds checksums of the previous
+complete payloads to the new frozen bundle; the installer accepts these exact
+bytes under the same locks, staging, recheck and rollback transaction. No old
+PF originals are fetched and no arbitrary installed bytes are accepted. One
+bundle upload and one automatic grouped readback complete the update; only one
+normal restart is needed. Successful install or explicit restore supersedes the
+previous session while retaining its complete local recovery files. Failed or
+ambiguous updates retain recovery ownership and block another update. Failure
+after commit still rolls back to the reviewed base, not to the previous build.
+
+Old frozen sessions keep their own installers and original recovery semantics.
+On restore, the host clears partial `readback.*` from a matching staging
+directory before the bundle upload if all installer locks are absent. It
+checks the session token and leaves captures, payloads and originals in place.
+See [the single runbook](../../docs/installation.md).
+
+The DIO hook is retired. `libcarplay_hook.so.retired` is a checked absence marker,
+not a library: installation removes `/mnt/app/root/hooks/libcarplay_hook.so` and
+records `readback.libcarplay_hook.so.absent`. The complete image original remains
+as `libcarplay_hook.so.original` for baseline restore. Frozen older bundles keep
+their own original contract. Updated local previous-build proofs also recognize
+the verified absence; no installed DIO policy/configuration is captured.

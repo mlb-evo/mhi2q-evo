@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+STOCK_JAR="${1:-$PROJECT_DIR/local_logs/p5092-analysis/P5092-lsd.jar}"
+docker run --rm --network none -v "$PROJECT_DIR":/src:ro \
+  -v "$STOCK_JAR":/stock.jar:ro eclipse-temurin:8-jdk-jammy bash -c '
+  set -e
+  mkdir -p /tmp/fuel-tests
+  javac -source 1.4 -target 1.4 -Xlint:-options -cp /stock.jar -d /tmp/fuel-tests \
+    /src/java_patch/com/luka/carplay/core/CarPlayFuelSearch.java
+  javac -XDignore.symbol.file -cp /tmp/fuel-tests:/stock.jar -d /tmp/fuel-tests \
+    /src/tools/java_patch/PatchVehicleFuelSearch.java /src/tests/VehicleFuelSearchTest.java
+  java -Xverify:all -cp /tmp/fuel-tests:/stock.jar VehicleFuelSearchTest /stock.jar
+'

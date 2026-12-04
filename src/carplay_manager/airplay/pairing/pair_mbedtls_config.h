@@ -1,0 +1,5 @@
+#ifndef PAIR_MBEDTLS_CONFIG_H
+#define PAIR_MBEDTLS_CONFIG_H
+#define MBEDTLS_BIGNUM_C
+#define MBEDTLS_HAVE_INT32
+#endif

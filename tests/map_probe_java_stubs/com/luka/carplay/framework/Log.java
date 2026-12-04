@@ -1,0 +1,5 @@
+package com.luka.carplay.framework;
+public final class Log {
+    public static void i(String tag, String message) { System.out.println(tag + ": " + message); }
+    public static void w(String tag, String message) { System.out.println(tag + ": " + message); }
+}

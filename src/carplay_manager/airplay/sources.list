@@ -1,0 +1,10 @@
+src/carplay_manager/airplay/pairing/pair_srp.c
+src/carplay_manager/airplay/pairing/pair_setup.c
+src/carplay_manager/airplay/pairing/pair_tlv8.c
+src/carplay_manager/airplay/pairing/pair_verify.c
+src/carplay_manager/airplay/control_records.c
+src/carplay_manager/airplay/http.c
+src/carplay_manager/airplay/pairing/pair_store.c
+src/carplay_manager/airplay/plist.c
+src/carplay_manager/airplay/clock.c
+src/carplay_manager/airplay/setup.c

@@ -1,0 +1,36 @@
+"""P5092 SDIS admission constants and the separate prototype address policy.
+
+Custom addresses/hostnames are project policy, not recovered stock SDIS slots.
+"""
+
+from ipaddress import IPv4Address, IPv4Network
+
+
+HU_ADDRESS = IPv4Address('10.173.189.1')
+WLAN_NETWORK = IPv4Network('10.173.189.0/24')
+DYNAMIC_POOL_FIRST = IPv4Address('10.173.189.10')
+DYNAMIC_POOL_LAST = IPv4Address('10.173.189.99')
+WLAN_NETMASK = str(WLAN_NETWORK.netmask)
+DYNAMIC_LEASE_TIME = '3m'
+STATIC_LEASE_TIME = '5m'
+STOCK_SDIS_ADDRESSES = (IPv4Address('10.173.189.100'), IPv4Address('10.173.189.101'))
+STOCK_SDIS_HOSTNAMES = ('SDIS1', 'SDIS2')
+STOCK_AUTHENTICATED_MAC_CAPACITY = 2
+STOCK_PF_TABLE = 'sdis'
+STOCK_PFCTL_PATH = '/armle/sbin/pfctl'
+STOCK_PF_TABLE_FLAG_PREFIX = '-t'
+STOCK_PF_ADD_FLAG = '-Tadd'
+STOCK_PERSISTENCE_ARRAY = 'SDISDevices'
+STOCK_PERSISTENCE_MAC_FIELD = 'MAC'
+STOCK_DHCP_INCLUDE = '/tmp/dnsmasq.sdis.conf'
+STOCK_DHCP_RESTART_SCRIPT = '/eso/telephone/restart_dnsmasq.sh'
+PROTOTYPE_SLOT_ADDRESSES = {1: IPv4Address('10.173.189.102'), 2: IPv4Address('10.173.189.103')}
+PROTOTYPE_HOSTNAME_PREFIX = 'SDISCUSTOM'
+COMM_BROKER_PORT = 21600
+COMM_RDISERVER_PORT = 21601
+COMM_HMI_PORT = 21602
+PROTOTYPE_ALLOWED_TCP_PORTS = (COMM_HMI_PORT,)
+MAC_MULTICAST_MASK = 0x01
+MAC_ZERO = '00:00:00:00:00:00'
+POLICY_SCHEMA_VERSION = 1
+PF_PROFILE_NAMES = ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf')

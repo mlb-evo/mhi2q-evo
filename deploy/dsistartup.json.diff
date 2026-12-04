@@ -1,0 +1,13 @@
+--- dsistartup.json.original
++++ dsistartup.json
+@@ -265,8 +265,8 @@
+             ]
+         },
+         {
+-            "cmd": "procstart",
+-            "app": "carplay_video_service",
++            "cmd": "system-call",
++            "commandline": "/bin/sh /mnt/app/root/hooks/carplay_video_supervisor.sh </dev/null >>/tmp/carplay_video_supervisor.log 2>&1 &",
+             "timeout": 10000,
+             "blocking": false
+         }

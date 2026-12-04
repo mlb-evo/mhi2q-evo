@@ -1,0 +1,33 @@
+#ifndef CR_STOCK_ORIGINAL_H
+#define CR_STOCK_ORIGINAL_H
+#include "stock_material.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Render-thread-only immutable original XML, valid until shutdown. */
+const cr_stock_kdk_t *cr_stock_original_kdk(void);
+int cr_stock_original_specular(cr_stock_material_t *out);
+int cr_stock_original_texture(cr_stock_material_t *out);
+/* Complete original BitmapStacker artwork; sign of maneuver direction selects
+ * the XML center/left/right mapping. Layout is in native GuidanceView pixels. */
+typedef struct {
+    const unsigned char *xml;
+    size_t xml_bytes;
+    const unsigned char *png;
+    size_t bytes;
+    int x, y, width, height, clip_x, clip_y, clip_width, clip_height;
+} cr_stock_arrival_resource_t;
+const cr_stock_arrival_resource_t *cr_stock_original_arrival(int direction);
+/* Complete immutable GuidanceView XML plus durations read from it at build time. */
+typedef struct {
+    const unsigned char *xml;
+    size_t bytes;
+    uint32_t blend_in_ms, blend_out_ms;
+} cr_stock_visibility_resource_t;
+const cr_stock_visibility_resource_t *cr_stock_original_visibility(void);
+void cr_stock_original_shutdown(void);
+float cr_stock_original_units(void);
+#ifdef __cplusplus
+}
+#endif
+#endif

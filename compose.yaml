@@ -1,0 +1,10 @@
+services:
+  clang-format:
+    build:
+      context: ./docker
+      dockerfile: clang-format.Dockerfile
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+    network_mode: none
+    command: ["--version"]

@@ -1,0 +1,55 @@
+{
+  "destination": "/etc/eso/certs/sdis.pem",
+  "installed": false,
+  "original_sha256": "bc5948ad24534bcbe68d10d4da5e1cf3721e3c2b403850fb6339f9a68b16b5b3",
+  "replacement_sha256": "8a7671ef56dbe9e1853a23e5d25e9a9ea52f0592a591051ff53b960fb750a289",
+  "original_certificates": [
+    {
+      "der_sha256": "ca4e533813f94b57a4b05dba76f376059962710938a1fc7380926558d9361487",
+      "description": [
+        "subject=O=Root CA, CN=SDIS Root CA Signing Authority",
+        "issuer=O=Root CA, CN=SDIS Root CA Signing Authority",
+        "notBefore=Jan  1 00:00:00 2014 GMT",
+        "notAfter=Dec 31 23:59:59 2063 GMT"
+      ]
+    },
+    {
+      "der_sha256": "046aec436814e8ae5a253952b10afdbc4cc20989e446a0ddd74ac39fb8ae439f",
+      "description": [
+        "subject=CN=SDIS1 Device Certificate CA",
+        "issuer=O=Root CA, CN=SDIS Root CA Signing Authority",
+        "notBefore=Jan  1 00:00:00 2014 GMT",
+        "notAfter=Dec 31 23:59:59 2043 GMT"
+      ]
+    }
+  ],
+  "replacement_certificates": [
+    {
+      "der_sha256": "ca4e533813f94b57a4b05dba76f376059962710938a1fc7380926558d9361487",
+      "description": [
+        "subject=O=Root CA, CN=SDIS Root CA Signing Authority",
+        "issuer=O=Root CA, CN=SDIS Root CA Signing Authority",
+        "notBefore=Jan  1 00:00:00 2014 GMT",
+        "notAfter=Dec 31 23:59:59 2063 GMT"
+      ]
+    },
+    {
+      "der_sha256": "046aec436814e8ae5a253952b10afdbc4cc20989e446a0ddd74ac39fb8ae439f",
+      "description": [
+        "subject=CN=SDIS1 Device Certificate CA",
+        "issuer=O=Root CA, CN=SDIS Root CA Signing Authority",
+        "notBefore=Jan  1 00:00:00 2014 GMT",
+        "notAfter=Dec 31 23:59:59 2043 GMT"
+      ]
+    },
+    {
+      "der_sha256": "78c519d415663ae245a4ed92fb742465362f286ab65d664fd189bdecf4f05f8b",
+      "description": [
+        "subject=O=Local SDIS, CN=Custom SDIS Root CA",
+        "issuer=O=Local SDIS, CN=Custom SDIS Root CA",
+        "notBefore=Oct  4 15:28:38 2026 GMT",
+        "notAfter=Oct  1 15:28:38 2036 GMT"
+      ]
+    }
+  ]
+}
