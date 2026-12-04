@@ -8,7 +8,7 @@ the head unit and uses the unit's built-in Bluetooth and Wi-Fi. The phone appear
 in the stock MMI device list like any other phone. CarPlay video, maps, route
 guidance, phone and media data also reach the instrument cluster.
 
-Questions, feedback and news: Telegram channel **[mhi2q-evo](https://t.me/+BY-m4PnINLE3ZTY0)**.
+Questions, feedback and news: Telegram channel **[@mhi2qevo](https://t.me/mhi2qevo)**.
 
 > **Experimental.** This project replaces and hooks firmware components of your
 > car's infotainment unit. It currently supports one firmware version (P5092).
@@ -228,7 +228,7 @@ Each component directory has a README describing its sources, protocols and test
 
 ## Contact
 
-Join the Telegram channel **[mhi2q-evo](https://t.me/+BY-m4PnINLE3ZTY0)** to ask questions, report
+Join the Telegram channel **[@mhi2qevo](https://t.me/mhi2qevo)** to ask questions, report
 results from your car and follow development. Bugs and pull requests are welcome
 on GitHub.
 
