@@ -172,6 +172,8 @@ def upload(bundle, action='install'):
         print((bundle / 'replacement-files.tsv').read_text(), flush=True)
     elif single.is_single(bundle):
         print((bundle / 'restore-files.tsv').read_text(), flush=True)
+        print('Restore returns the factory state, including the stock PF profiles: after reboot '
+              'they no longer allow SSH on ppp, wlan and dbg.', flush=True)
     else:
         rows = [
             ('smartphone_integrator.original', '/mnt/app/eso/bin/apps/smartphone_integrator', 'restore stock SI'),

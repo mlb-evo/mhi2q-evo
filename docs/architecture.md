@@ -206,7 +206,7 @@ The single package is built into `build/p5092-native-wireless`; see
 by [`single_profile_bundle.py`](../scripts/single_profile_bundle.py).
 [Direct SI launch](../deploy/smartphone_integrator/README.md) starts the manager
 and [service manager configuration](../deploy/servicemgr/README.md) starts the
-video service. Restore returns the reviewed `app.img` base.
+video service. Restore returns the factory state.
 
 ## Verification scope
 

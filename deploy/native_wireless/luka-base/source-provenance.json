@@ -1,6 +1,6 @@
 {
-  "profile": "app-image-base-not-factory-stock",
-  "originals_are": "Full earlier captured project configuration references for review; the matching .json files are the approved image-base rollback policy, not factory stock",
+  "profile": "luka-dev-app-image-accepted-before-install",
+  "originals_are": "Full earlier captured project configuration references for review; smartphone_integrator.json is the luka-dev configuration accepted before installation, never restored",
   "captured_reference_sources": {
     "dsistartup.json.original": {
       "source": "deploy/dsistartup.json.original",

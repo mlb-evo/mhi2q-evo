@@ -20,16 +20,15 @@ before admitting managed USB/WLAN sessions. The inherited
 `IPL_CONFIG_DIR_DIO_MANAGER` selects the unchanged native service configuration
 used by our manager; it does not launch the stock executable.
 
-The user clarified that factory SI directly launches `dio_manager`; there is no
-factory `carplay_startup.sh`. The retained modified `app.img` includes an older
-project wrapper and process helper. Packaging keeps those exact image-base files solely for the
-existing complete install/restore target contract, obtaining it from the
-verified generated base-reset bundle rather than a repository startup source.
-The active configuration never invokes it. Frozen recovery sessions and the
-saved firmware image remain unchanged.
+Factory SI directly launches `dio_manager`; there is no factory
+`carplay_startup.sh`. The luka-dev `app.img` adds a wrapper, process helper,
+cleanup script and `libcarplay_hook.so`. The active configuration never invokes
+them: install and restore remove them, and restore returns the factory
+`smartphone_integrator.json`. Frozen recovery sessions and the saved firmware
+image remain unchanged.
 
-`carplay_cleanup.sh` remains a legacy recovery resource;
-the active child has an empty `cleanupScript`. Video supervision is independent
+The repository `carplay_cleanup.sh` is not installed; the active child has an
+empty `cleanupScript`. Video supervision is independent
 under servicemgr. Firmware `startup.sh` and installed `framework.json` are
 unchanged. Full-profile matching, bundle tests and native SI/manager lifecycle
 checks cover direct launch locally; actual QNX/COMM/phone validation is manual.

@@ -1,5 +1,7 @@
 #!/bin/sh
-# One native wireless SI profile; restore returns the reviewed app.img base.
+# One native wireless SI profile; restore returns the factory state.
+# Units start from the luka-dev app.img: its files are accepted before install
+# (NAME.luka-base.cksum) and removed by both install and restore (NAME.retired).
 set -eu
 LD_LIBRARY_PATH=/eso/lib:/mnt/app/usr/lib:/mnt/app/armle/lib:/mnt/app/armle/lib/dll:/mnt/app/armle/usr/lib
 export LD_LIBRARY_PATH
@@ -22,6 +24,9 @@ fail() { echo "STOP: $*" >&2; exit 1; }
 regular() { [ -f "$1" ] && [ ! -L "$1" ]; }
 entry() { case " $ENTRY " in *" $1 "*) return 0;; esac; return 1; }
 absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
+retired() { regular "$B/$1.retired"; }
+# Install and restore both leave this target absent.
+leaves_absent() { if [ "$mode" = install ]; then retired "$1"; else ! regular "$B/$1.original"; fi; }
 checksum() { "$B/si_loader_launcher" --cksum "$1"; }
 verify() { regular "$1" && regular "$2" && [ "$(checksum "$1")" = "$(cat "$2")" ]; }
 [ -d "$H" ] && [ ! -L "$H" ] || fail 'Invalid hooks directory'
@@ -39,7 +44,12 @@ fi
 for path in /dev/eso/dio_manager /tmp/wcp-dsicarplay-provider.lock; do absent "$path" || fail "Active CarPlay owner: $path"; done
 # Validate complete payloads/originals before mounting or acquiring any lock.
 while IFS='|' read -r name target permissions; do
-    verify "$B/$name" "$B/$name.cksum" || fail "Payload differs: $name"
+    if retired "$name"; then
+        verify "$B/$name.retired" "$B/$name.retired.cksum" && [ "$(cat "$B/$name.retired")" = absent ] || fail "Retirement marker differs: $name"
+        absent "$B/$name" || fail "Retired file present in payload: $name"
+    else
+        verify "$B/$name" "$B/$name.cksum" || fail "Payload differs: $name"
+    fi
     if regular "$B/$name.original"; then
         absent "$B/$name.absent" && verify "$B/$name.original" "$B/$name.original.cksum" || fail "Original differs: $name"
     else
@@ -64,10 +74,12 @@ app_mounted=0
 original_matches() {
     if regular "$B/$1.original"; then verify "$2" "$B/$1.original.cksum"; else absent "$2"; fi
 }
-# An earlier build that lacked a current target recorded it as absent.
+# Accepted target states: factory, this payload, the luka-dev app.img and, on
+# update, the previous build. An earlier build that lacked a target recorded it as absent.
 known() {
     original_matches "$1" "$2" ||
         verify "$2" "$B/$1.cksum" ||
+        { regular "$B/$1.luka-base.cksum" && verify "$2" "$B/$1.luka-base.cksum"; } ||
         { [ "$previous" = 1 ] &&
             { verify "$2" "$B/$1.previous.cksum" ||
                 { [ "$(cat "$B/$1.previous.cksum")" = absent ] && absent "$2"; }; }; }
@@ -103,7 +115,7 @@ finish() {
     result=$?
     trap - 0
     if [ "$replacing" = 1 ] && [ "$success" = 0 ]; then
-        echo 'Incomplete native SI transaction; restoring complete app.img-base originals.' >&2
+        echo 'Incomplete native SI transaction; restoring the complete factory state.' >&2
         if rollback; then replacing=0; else echo 'Recovery incomplete; retain locks and run this bundle restore --resume.' >&2; fi
     fi
     if [ "$replacing" = 0 ] || [ "$success" = 1 ]; then
@@ -158,7 +170,7 @@ done < "$B/profile-targets.txt"
 while IFS='|' read -r name target permissions; do
     proof=$B/readback.$name
     rm -f "$proof" "$proof.absent"
-    if [ "$mode" = restore ] && ! regular "$B/$name.original"; then
+    if leaves_absent "$name"; then
         echo absent > "$proof.absent" || fail "Cannot stage absence proof: $name"
     else
         ln -s "$target" "$proof" && [ -L "$proof" ] || fail "Cannot stage readback link: $name"
@@ -178,9 +190,9 @@ rm -f $LEGACY_ENABLE || fail 'Cannot remove earlier enable files'
 commit() {
     while IFS='|' read -r name target permissions; do
         if entry "$name"; then [ "$1" = entry ] || continue; else [ "$1" = other ] || continue; fi
-        if [ "$mode" = restore ] && ! regular "$B/$name.original"; then
+        if leaves_absent "$name"; then
             rm -f "$target"
-            absent "$target" || fail "Restore absence differs: $name"
+            absent "$target" || fail "Absence differs: $name"
         else
             mv -f "$target.native-new.$token" "$target"
             suffix=

@@ -26,7 +26,7 @@ def main():
     parser.add_argument('--stock-jar', type=Path, default=ROOT / 'local_logs/p5092-analysis/P5092-lsd.jar')
     parser.add_argument('--baseline', type=Path,
                         default=ROOT / 'local_logs/carplay-manager-baseline/p5092-carplay-manager-capture',
-                        help='Saved full P5092 build references; rollback is always the app.img base')
+                        help='Saved full P5092 build references; rollback is always the factory state')
     args = parser.parse_args()
     # All stages run locally. Imported installers are never invoked here.
     environment = dict(os.environ)
@@ -69,12 +69,23 @@ def main():
 def verify_package(stage_count=9):
     package = ROOT / 'build/p5092-native-wireless'
     verify(package, expected=package)
-    for name in ('libcarplay_hook.so',) + tuple(row[0] for row in single.ENABLE_FILES):
+    for name in tuple(row[0] for row in single.ENABLE_FILES):
         for suffix in ('', '.original', '.absent', '.retired'):
             if (package / (name + suffix)).exists():
                 raise ValueError('Bundle carries a retired file: ' + name + suffix)
     if not single.is_single(package):
-        raise ValueError('Full baseline rollback contract missing')
+        raise ValueError('Full factory rollback contract missing')
+    # Unused luka-dev files: install and restore remove them; the bundle never ships them.
+    for name in single.RETIRED:
+        if (package / name).exists() or (package / (name + '.original')).exists() or not (
+                (package / (name + '.retired')).is_file() and (package / (name + '.absent')).is_file()):
+            raise ValueError('Unused luka-dev file must be removed on install and restore: ' + name)
+    factory = recovery.verify(ROOT / 'build/native-wireless-recovery')
+    restored = {target for name, target, _ in single.TARGETS if (package / (name + '.original')).is_file()}
+    if restored != set(factory['targets']):
+        raise ValueError('Restore differs from the factory state')
+    if not (package / 'carplay_hook.jar.absent').is_file():
+        raise ValueError('Factory state has no carplay_hook.jar')
     artifacts = {
         'carplay_hook.jar': ROOT / 'build/carplay_hook.jar',
         'maneuver_render': ROOT / 'build/maneuver_render',
@@ -97,9 +108,6 @@ def verify_package(stage_count=9):
     for name, path in artifacts.items():
         if digest(package / name) != digest(path):
             raise ValueError('Packaged artifact differs from full rebuild: ' + name)
-    # The atlas is baseline recovery artwork, never a rebuilt renderer resource.
-    if digest(package / 'flag_atlas.rgba') != digest(package / 'flag_atlas.rgba.original'):
-        raise ValueError('Baseline renderer artwork differs from its full original')
     import zipfile
     with zipfile.ZipFile(package / 'carplay_hook.jar') as jar:
         for name in ('com/luka/carplay/telephony/GatedPhoneService.class',
@@ -131,7 +139,7 @@ def verify_package(stage_count=9):
               'files': {name: digest(package / name) for name in artifacts},
               'receiver_owner': 'carplay_manager embedded wireless core',
               'bt_receiver_image': 'excluded; BT hook embeds all freshly built helpers',
-              'restore': 'reviewed app.img base, including absence of new dependencies'}
+              'restore': 'factory state: stock files and PF, absence of every other target'}
     (ROOT / 'build/native-wireless-build-verification.json').write_text(json.dumps(report, indent=2) + '\n')
     print('Full native wireless SI rebuild and package verification: PASS')
 
