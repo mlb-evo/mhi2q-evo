@@ -1,7 +1,7 @@
 /*
  * CarPlay Route Guidance Module
  *
- * Subscribes to EVT_RGD_UPDATE on CarplayBus, parses route state,
+ * Subscribes to EVT_RGD_UPDATE and the manager guidance scene on CarplayBus, parses route state,
  * sends to BAP cluster.
  *
  * Payload is text in key:type:value format carried over into the bus
@@ -362,6 +362,8 @@ public class RouteGuidance implements CarplayBus.Listener {
 
         CarplayBus bus = CarplayBus.getInstance();
         bus.on(CarplayBus.EVT_RGD_UPDATE, this);
+        bus.on(CarplayBus.EVT_GUIDANCE_SCENE, this);
+        bus.on(CarplayBus.EVT_GUIDANCE_ALIVE, this);
         bus.start();   /* idempotent */
 
         /* Cold-boot catch-up: when the phone is already connected, the hook
@@ -382,6 +384,8 @@ public class RouteGuidance implements CarplayBus.Listener {
         if (!running) return;
         if (activeInstance == this) activeInstance = null;
         CarplayBus.getInstance().off(CarplayBus.EVT_RGD_UPDATE);
+        CarplayBus.getInstance().off(CarplayBus.EVT_GUIDANCE_SCENE);
+        CarplayBus.getInstance().off(CarplayBus.EVT_GUIDANCE_ALIVE);
         Thread worker;
         synchronized (presentationLock) {
             running = false;
@@ -434,12 +438,23 @@ public class RouteGuidance implements CarplayBus.Listener {
 
     public synchronized void onFrame(int type, int flags, byte[] payload, int len) {
         if (!running) return;
-        if (type != CarplayBus.EVT_RGD_UPDATE) return;
-        CarplayBus.Data d = CarplayBus.parseText(payload, len);
-        if (d == null) return;
-
-        /* Parse into state (delta) */
-        parse(d);
+        if (type == CarplayBus.EVT_GUIDANCE_SCENE || type == CarplayBus.EVT_GUIDANCE_ALIVE) {
+            /* Manager scene frames follow their RGI text on the same bus; they
+             * never carry route activation or disconnect authority. */
+            long now = System.currentTimeMillis();
+            boolean changed = false;
+            if (type == CarplayBus.EVT_GUIDANCE_SCENE) changed = state.managerScene.accept(payload, len, now);
+            else state.managerScene.alive(payload, len, now);
+            // The HUD worker sleeps without a live scene; re-arm its expiry wait.
+            wakePresentationWorker();
+            if (!changed) return;
+            state.markDirty(State.DIRTY_HUD_GEOMETRY | State.DIRTY_NAVIGATION);
+        } else if (type == CarplayBus.EVT_RGD_UPDATE) {
+            CarplayBus.Data d = CarplayBus.parseText(payload, len);
+            if (d == null) return;
+            /* Parse into state (delta) */
+            parse(d);
+        } else return;
         if (state.dirtyMask == 0) {
             if (rgActive && !presentationConfirmed) requestPresentationCheck("empty-rgi-delta");
             return;
@@ -873,13 +888,6 @@ public class RouteGuidance implements CarplayBus.Listener {
                 state.laneGuidanceIndex = -1;
                 state.markAllDirtyForReplay();
             }
-        }
-        if(d.has(GuidanceScene.KEY)) {
-            if(state.managerScene.accept(d.str(GuidanceScene.KEY,null),System.currentTimeMillis())) {
-                state.markDirty(State.DIRTY_HUD_GEOMETRY | State.DIRTY_NAVIGATION);
-            }
-            // The HUD worker sleeps without a live scene; re-arm its expiry wait.
-            wakePresentationWorker();
         }
         int navigationFields=0;
         for(int field=0;field<NavigationSnapshot.EVIDENCE_KEYS.length;++field) {

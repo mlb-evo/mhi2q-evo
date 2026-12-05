@@ -58,6 +58,15 @@ public final class HudBapGeometryTest {
         parse(rg,"m0_full:n:1\nm0_ver:n:2\nm0_type:n:2\nm0_exit_angle:n:1000\n");
         check(s.mTurnAnglePresent[0] && s.mExitAngle[0]==1000,"explicit sentinel lost presence");
     }
+    static byte[] sceneFrame(String hex,int sequence) {
+        int body=hex.length()/2;byte[] out=new byte[com.luka.carplay.bus.CarplayBus.GUIDANCE_SCENE_OFFSET+body];
+        GuidanceScene.put32(out,com.luka.carplay.bus.CarplayBus.GUIDANCE_SEQUENCE_OFFSET,sequence);
+        for(int i=0;i<body;i++)out[com.luka.carplay.bus.CarplayBus.GUIDANCE_SCENE_OFFSET+i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
+        return out;
+    }
+    static boolean accept(GuidanceScene s,String hex,long now) {
+        byte[] frame=sceneFrame(hex,1);return s.accept(frame,frame.length,now);
+    }
     static String managerHex(String path,int exit,int side) throws Exception {
         BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(path),"US-ASCII"));
         String hex=in.readLine();in.close();byte[] bytes=new byte[hex.length()/2];
@@ -94,7 +103,7 @@ public final class HudBapGeometryTest {
         s.mZLevel[0]=2;s.distManeuverM=30;
         publish.invoke(bridge,new Object[]{s,ManeuverPresentation.resolve(s,true)});
         check(sent.mainElement==13 && sent.direction==192 && sent.sideStreets.length==1 && (sent.sideStreets[0]&255)==64,"phone BAP vector");
-        s.managerScene.accept(scene,System.currentTimeMillis());
+        accept(s.managerScene,scene,System.currentTimeMillis());
         bridge.refreshHudGeometry(s);
         check(sent.mainElement==13 && sent.direction==224 && (sent.sideStreets[0]&255)==32,"manager refinement via stock mapper without renderer");
         check(sent.zLevelGuidance==2 && s.mTurnAngle[0]==68 && s.mJunctionAngles[0][0]==-68 && s.distManeuverM==30,"raw phone state unchanged");
@@ -102,13 +111,13 @@ public final class HudBapGeometryTest {
         int previous=sends;bridge.refreshHudGeometry(s);check(sends==previous,"same BAP geometry is not republished");
         s.managerScene.reset();bridge.refreshHudGeometry(s);
         check(sends==previous+1 && sent.direction==192 && (sent.sideStreets[0]&255)==64,"manager withdrawal restores CarPlay without another delta");
-        s.managerScene.accept(scene,System.currentTimeMillis());bridge.fail=true;
+        accept(s.managerScene,scene,System.currentTimeMillis());bridge.fail=true;
         check(bridge.refreshHudGeometry(s)==100L && (s.dirtyMask & RouteGuidance.State.DIRTY_HUD_GEOMETRY)!=0,"failed publication remains pending");
         previous=sends;bridge.fail=false;bridge.refreshHudGeometry(s);
         check(sends==previous+1 && s.dirtyMask==0,"retry completes unchanged descriptor transaction");
         s.managerScene.reset();bridge.refreshHudGeometry(s);
         String same=managerHex(args[0],136,-136);
-        s.managerScene.accept(same,System.currentTimeMillis());bridge.refreshHudGeometry(s);
+        accept(s.managerScene,same,System.currentTimeMillis());bridge.refreshHudGeometry(s);
         check(bridge.dirty==RouteGuidance.State.DIRTY_NAVIGATION,"same BAP still adopts graphics scene liveness");
         s.managerScene.reset();bridge.refreshHudGeometry(s);
         check(bridge.dirty==RouteGuidance.State.DIRTY_NAVIGATION,"same BAP still withdraws stale graphics scene");
@@ -120,7 +129,7 @@ public final class HudBapGeometryTest {
             photo.mJunctionAngles[0]=new int[0];
             publish.invoke(bridge,new Object[]{photo,ManeuverPresentation.resolve(photo,true)});
             check(sent.direction==64&&sent.sideStreets.length==0,"photo raw left turn");
-            photo.managerScene.accept(managerHex(args[1],-180,0),System.currentTimeMillis());
+            accept(photo.managerScene,managerHex(args[1],-180,0),System.currentTimeMillis());
             bridge.refreshHudGeometry(photo);
             check(sent.mainElement==13&&sent.direction==64&&sent.sideStreets.length==1&&
                 (sent.sideStreets[0]&255)==0,"manager retains left turn and adds straight continuation to HUD");

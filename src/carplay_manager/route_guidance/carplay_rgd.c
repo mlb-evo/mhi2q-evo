@@ -7,18 +7,26 @@
 #include <time.h>
 #include <stdlib.h>
 
+/* Liveness policy: an unchanged live scene is confirmed by a 4-byte signal at
+ * this interval. Java GuidanceScene.LIVE_MS (3000) tolerates two lost signals. */
 enum { GUIDANCE_HEARTBEAT_MS = 1000 };
-enum { SCENE_PUBLISHED, SCENE_OVER_CAPACITY, SCENE_ENCODE_REFUSED };
+enum { SCENE_FRAME_BYTES = CPHB_GUIDANCE_SCENE_OFFSET + CP_SCENE_MAX_BYTES };
+/* C99 compile-time check: a complete scene always fits one CPHB frame. */
+typedef char guidance_scene_fits_cphb[SCENE_FRAME_BYTES <= CPHB_MAX_PAYLOAD_BYTES ? 1 : -1];
 struct carplay_rgd {
     struct rgd_state state;
     cp_guidance_t *guidance;
     carplay_rgd_publish_fn publish;
     void *context;
-    size_t base_n, encoded_n;
-    unsigned scene_refused;
-    uint64_t published_at;
-    unsigned char encoded[CP_SCENE_MAX_BYTES], previous[CP_SCENE_MAX_BYTES];
-    char base[RGD_TEXT_CAPACITY_BYTES], output[CPHB_MAX_PAYLOAD_BYTES];
+    size_t encoded_n;
+    uint32_t sequence;
+    unsigned published, scene_refused;
+    uint64_t alive_at;
+    /* Transport clock of the latest receive/tick; snapshots published from
+     * inside rgd_state use it so scene timing never mixes clocks. */
+    uint64_t now;
+    unsigned have_now;
+    unsigned char frame[SCENE_FRAME_BYTES], previous[CP_SCENE_MAX_BYTES];
 };
 static uint64_t monotonic_ms(void) {
     struct timespec t;
@@ -26,60 +34,59 @@ static uint64_t monotonic_ms(void) {
                ? 0
                : (uint64_t)t.tv_sec * 1000u + (unsigned)t.tv_nsec / 1000000u;
 }
-static void publish_guidance(struct carplay_rgd *r, uint64_t now, int force) {
-    /* The manager scene is optional evidence. It must never suppress the
-     * ordinary RGI snapshot: an unusable scene is published as withdrawn. */
+static void put_sequence(unsigned char *p, uint32_t v) {
+    p[CPHB_GUIDANCE_SEQUENCE_OFFSET] = (unsigned char)(v >> 24);
+    p[CPHB_GUIDANCE_SEQUENCE_OFFSET + 1] = (unsigned char)(v >> 16);
+    p[CPHB_GUIDANCE_SEQUENCE_OFFSET + 2] = (unsigned char)(v >> 8);
+    p[CPHB_GUIDANCE_SEQUENCE_OFFSET + 3] = (unsigned char)v;
+}
+/* The binary scene is published only when its bytes change. An unchanged
+ * active scene is kept alive by a sequence signal instead of a resend. */
+static void publish_guidance(struct carplay_rgd *r, uint64_t now) {
+    /* The manager scene is optional evidence: an unusable scene is published
+     * as withdrawn and never blocks the separate RGI text. */
     static const cp_scene_decision_t withdrawn;
-    static const char prefix[] = CP_SCENE_TEXT_KEY ":s:";
+    unsigned char *scene = r->frame + CPHB_GUIDANCE_SCENE_OFFSET;
     const cp_scene_decision_t *decision = cp_guidance_update(r->guidance, &r->state, now);
-    size_t n = decision ? cp_scene_encode(decision, r->encoded, sizeof(r->encoded)) : 0;
-    unsigned refused = SCENE_PUBLISHED;
-    if (n && r->base_n + sizeof(prefix) - 1 + n * 2 + 1 > sizeof(r->output)) {
-        refused = SCENE_OVER_CAPACITY;
-        n = 0;
-    } else if (decision && !n) {
-        refused = SCENE_ENCODE_REFUSED;
-    }
+    size_t n = decision ? cp_scene_encode(decision, scene, CP_SCENE_MAX_BYTES) : 0;
+    unsigned refused = decision && !n;
     if (refused != r->scene_refused) {
-        cp_log_puts(
-            refused == SCENE_OVER_CAPACITY ? "guidance: scene exceeds transport capacity; withdrawn"
-            : refused == SCENE_ENCODE_REFUSED ? "guidance: scene encoding refused; withdrawn"
-                                              : "guidance: scene publication restored");
+        cp_log_puts(refused ? "guidance: scene encoding refused; withdrawn"
+                            : "guidance: scene publication restored");
         r->scene_refused = refused;
     }
     if (!n) {
         decision = &withdrawn;
-        n = cp_scene_encode(decision, r->encoded, sizeof(r->encoded));
+        n = cp_scene_encode(decision, scene, CP_SCENE_MAX_BYTES);
+        if (!n) {
+            return;
+        }
     }
-    if (!r->base_n || !n ||
-        (!force && n == r->encoded_n && !memcmp(r->encoded, r->previous, n) &&
-         (!decision->active ||
-          (now >= r->published_at && now - r->published_at < GUIDANCE_HEARTBEAT_MS)))) {
+    if (!r->published || n != r->encoded_n || memcmp(scene, r->previous, n)) {
+        if (++r->sequence == 0) {
+            ++r->sequence;
+        }
+        put_sequence(r->frame, r->sequence);
+        r->publish(r->context, CPHB_EVT_GUIDANCE_SCENE, r->frame, CPHB_GUIDANCE_SCENE_OFFSET + n);
+        memcpy(r->previous, scene, n);
+        r->encoded_n = n;
+        r->published = 1;
+        r->alive_at = now;
         return;
     }
-    memcpy(r->output, r->base, r->base_n);
-    size_t at = r->base_n;
-    memcpy(r->output + at, prefix, sizeof(prefix) - 1);
-    at += sizeof(prefix) - 1;
-    static const char hex[] = "0123456789abcdef";
-    for (size_t i = 0; i < n; ++i) {
-        r->output[at++] = hex[r->encoded[i] >> 4];
-        r->output[at++] = hex[r->encoded[i] & 15];
+    if (decision->active && (now < r->alive_at || now - r->alive_at >= GUIDANCE_HEARTBEAT_MS)) {
+        unsigned char alive[CPHB_GUIDANCE_ALIVE_BYTES];
+        put_sequence(alive, r->sequence);
+        r->publish(r->context, CPHB_EVT_GUIDANCE_ALIVE, alive, sizeof(alive));
+        r->alive_at = now;
     }
-    r->output[at++] = '\n';
-    r->publish(r->context, r->output, at);
-    memcpy(r->previous, r->encoded, n);
-    r->encoded_n = n;
-    r->published_at = now;
 }
+/* RGI text goes out first and unchanged; its scene follows in a separate
+ * frame, so Java applies a route-generation reset before the new scene. */
 static void publish_snapshot(void *context, const char *text, size_t n) {
     struct carplay_rgd *r = context;
-    if (n > sizeof(r->base)) {
-        return;
-    }
-    memcpy(r->base, text, n);
-    r->base_n = n;
-    publish_guidance(r, monotonic_ms(), 1);
+    r->publish(r->context, CPHB_EVT_RGD_UPDATE, text, n);
+    publish_guidance(r, r->have_now ? r->now : monotonic_ms());
 }
 struct carplay_rgd *carplay_rgd_start(carplay_rgd_publish_fn publish, void *context) {
     if (!publish) {
@@ -119,6 +126,8 @@ void carplay_rgd_reset(struct carplay_rgd *r, const char *reason) {
 void carplay_rgd_receive(struct carplay_rgd *r, unsigned id, const unsigned char *m, size_t n,
                          uint64_t now) {
     if (r) {
+        r->now = now;
+        r->have_now = 1;
         (void)rgd_state_receive(&r->state, id, m, n, now);
     }
 }
@@ -126,7 +135,9 @@ void carplay_rgd_tick(struct carplay_rgd *r, uint64_t now, const struct cp_nav_f
     if (!r) {
         return;
     }
+    r->now = now;
+    r->have_now = 1;
     rgd_state_position(&r->state, fix, now);
     rgd_state_tick(&r->state, now);
-    publish_guidance(r, now, 0);
+    publish_guidance(r, now);
 }

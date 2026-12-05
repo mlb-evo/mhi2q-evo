@@ -1,10 +1,11 @@
 package com.luka.carplay.rgd;
 
+import com.luka.carplay.bus.CarplayBus;
+
 /** Manager-owned semantic scene. Java validates/forwards bytes and encodes HUD
  * descriptors; it does not read maps or infer lane connectivity. Liveness is
  * the manager publication heartbeat, independently of GPS sample freshness. */
 final class GuidanceScene {
-    static final String KEY="guidance_scene";
     static final int MAGIC=0x43505343, VERSION=6, WORD_BYTES=4,
         MAX_LANES=8, MAX_DIAGRAM_SIDES=18, DIAGRAM_EXIT=196, DIAGRAM_COUNT=200, DIAGRAM_SIDES=204,
         EXIT_SECONDARY=DIAGRAM_SIDES+MAX_DIAGRAM_SIDES*WORD_BYTES,
@@ -31,18 +32,16 @@ final class GuidanceScene {
         BEGIN=0x13, DATA=0x14, COMMIT=0x15,
         TOKEN=0, SIZE=4, DATA_START=8,
         CHUNK_BYTES=NavigationSnapshot.PACKET_BYTES-NavigationSnapshot.HEADER_BYTES-DATA_START;
+    /* Manager signals an unchanged live scene every 1000 ms (carplay_rgd.c
+     * GUIDANCE_HEARTBEAT_MS); two lost signals are tolerated. */
     static final long LIVE_MS=3000L;
     private byte[] bytes;
     private long receivedAt;
+    private int sequence;
     private static int u32(byte[] p,int at) {
         return ((p[at]&255)<<24)|((p[at+1]&255)<<16)|((p[at+2]&255)<<8)|(p[at+3]&255);
     }
     private static long u64(byte[] p,int at) {return ((long)u32(p,at)<<32)|(u32(p,at+4)&0xffffffffL);}
-    private static int digit(char c) {
-        if(c>='0'&&c<='9')return c-'0';
-        if(c>='a'&&c<='f')return c-'a'+10;
-        return -1;
-    }
     private static boolean valid(byte[] p) {
         if(p.length<HEADER||p.length>MAX_BYTES||u32(p,0)!=MAGIC||u32(p,4)!=VERSION)return false;
         int flags=u32(p,FLAGS),count=u32(p,ROAD_COUNT),view=u32(p,VIEW);
@@ -132,20 +131,29 @@ final class GuidanceScene {
         }
         return at==p.length;
     }
-    void reset() {bytes=null;receivedAt=0L;}
-    boolean accept(String hex,long now) {
+    void reset() {bytes=null;receivedAt=0L;sequence=0;}
+    /** CarplayBus EVT_GUIDANCE_SCENE: u32 sequence + complete scene. An
+     * invalid frame withdraws the previous scene. Returns true on change. */
+    boolean accept(byte[] frame,int len,long now) {
         byte[] next=null;
-        if(hex!=null && hex.length()>=HEADER*2 && hex.length()<=MAX_BYTES*2 && (hex.length()&1)==0) {
-            next=new byte[hex.length()/2];
-            for(int i=0;i<next.length;i++) {
-                int a=digit(hex.charAt(i*2)),b=digit(hex.charAt(i*2+1));
-                if(a<0||b<0){next=null;break;}
-                next[i]=(byte)((a<<4)|b);
-            }
-            if(next!=null&&!valid(next))next=null;
+        int body=len-CarplayBus.GUIDANCE_SCENE_OFFSET;
+        if(frame!=null && len<=frame.length && body>=HEADER && body<=MAX_BYTES) {
+            next=new byte[body];
+            System.arraycopy(frame,CarplayBus.GUIDANCE_SCENE_OFFSET,next,0,body);
+            if(!valid(next))next=null;
         }
         boolean changed=!HudMapGeometry.equal(bytes,next);
-        bytes=next;receivedAt=now;return changed;
+        if(changed)bytes=next; /* a sticky replay keeps the same scene instance */
+        receivedAt=now;
+        sequence=next==null?0:u32(frame,CarplayBus.GUIDANCE_SEQUENCE_OFFSET);
+        return changed;
+    }
+    /** CarplayBus EVT_GUIDANCE_ALIVE: extends only the scene with the same
+     * sequence; never revives a withdrawn or replaced scene. */
+    void alive(byte[] frame,int len,long now) {
+        if(bytes==null||frame==null||len!=CarplayBus.GUIDANCE_ALIVE_BYTES||len>frame.length||
+           sequence==0||u32(frame,CarplayBus.GUIDANCE_SEQUENCE_OFFSET)!=sequence)return;
+        receivedAt=now;
     }
     byte[] current(long route,long maneuver,long now) {
         if(bytes==null || now<receivedAt || now-receivedAt>=LIVE_MS ||

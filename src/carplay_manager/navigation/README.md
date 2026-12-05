@@ -13,9 +13,14 @@ presence. Matching never substitutes a nearby unrelated intersection. A
 confirmed junction survives GPS loss and distance updates; a changed phone
 geometry/type/driving side, route end, rerouting or a new maneuver releases it.
 
-`carplay_rgd.c` appends one complete `guidance_scene` to the normal complete RGI
-snapshot. The one-second manager publication heartbeat is independent of GPS
-freshness and does not renew evidence timestamps. All geometry and its owner
+`carplay_rgd.c` publishes the scene as its own binary CPHB frame,
+`EVT_GUIDANCE_SCENE` (0x0021): a u32 sequence followed by the complete scene. It
+is sticky, follows the RGI text that produced it and is sent only when its bytes
+change. An unchanged active scene is confirmed once per second by the 4-byte
+`EVT_GUIDANCE_ALIVE` (0x0022) signal carrying the same sequence; Java keeps a
+scene live for 3 s after its frame or matching signal. Liveness is independent
+of GPS freshness and does not renew evidence timestamps. An unencodable scene is
+published as withdrawn and never blocks the RGI text. All geometry and its owner
 are serialized together by `src/common/navigation/scene_decision.c`; both
 instrument-cluster drawing and HUD descriptor conversion consume this decision.
 Java is the existing BAP and renderer transport adapter.

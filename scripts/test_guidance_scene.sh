@@ -21,6 +21,7 @@ docker run --rm --network none -v "$PWD":/src:ro -v "$work":/out eclipse-temurin
         /src/java_patch/com/luka/carplay/rgd/LaneGuidanceSnapshot.java \
         /src/java_patch/com/luka/carplay/rgd/NavigationSnapshot.java \
         /src/java_patch/com/luka/carplay/rgd/HudMapGeometry.java \
+        /src/java_patch/com/luka/carplay/bus/CarplayBus.java \
         /src/java_patch/com/luka/carplay/rgd/GuidanceScene.java \
         /src/java_patch/com/luka/carplay/rgd/RendererServer.java \
         /src/tests/GuidanceSceneTest.java

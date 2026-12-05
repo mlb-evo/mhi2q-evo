@@ -69,14 +69,20 @@ static int enqueue(struct cluster_bus *b, unsigned type, unsigned flags, const v
     return 1;
 }
 
+/* Replay order matters: the RGI text precedes its guidance scene, so a
+ * route-generation reset in Java never discards the scene that follows it. */
+static const unsigned snapshot_types[CLUSTER_BUS_SNAPSHOT_COUNT] = {
+    CPHB_EVT_RGD_UPDATE, CPHB_EVT_TEL_LISTS, CPHB_EVT_TEL_COMM, CPHB_EVT_GUIDANCE_SCENE};
+static const unsigned snapshot_flags[CLUSTER_BUS_SNAPSHOT_COUNT] = {0, 0, 0, CPHB_FLAG_BINARY};
+
 static void replay(struct cluster_bus *b, int framed) {
     if (framed) {
         (void)enqueue(b, CPHB_EVT_SYNC_BEGIN, 0, NULL, 0);
     }
-    static const unsigned types[] = {CPHB_EVT_RGD_UPDATE, CPHB_EVT_TEL_LISTS, CPHB_EVT_TEL_COMM};
     for (unsigned i = 0; i < CLUSTER_BUS_SNAPSHOT_COUNT; ++i) {
         if (b->sticky_n[i]) {
-            (void)enqueue(b, types[i], CPHB_FLAG_STICKY | CPHB_FLAG_REPLAY, b->sticky[i],
+            (void)enqueue(b, snapshot_types[i],
+                          CPHB_FLAG_STICKY | CPHB_FLAG_REPLAY | snapshot_flags[i], b->sticky[i],
                           b->sticky_n[i]);
         }
     }
@@ -109,29 +115,29 @@ void cluster_bus_close(struct cluster_bus *b) {
     b->fd = -1;
 }
 
-int cluster_bus_publish(struct cluster_bus *b, unsigned type, const char *text, size_t n) {
-    unsigned index;
-    if (type == CPHB_EVT_RGD_UPDATE) {
-        index = 0;
-    } else if (type == CPHB_EVT_TEL_LISTS) {
-        index = 1;
-    } else if (type == CPHB_EVT_TEL_COMM) {
-        index = 2;
-    } else {
-        return 0;
+int cluster_bus_publish(struct cluster_bus *b, unsigned type, const void *payload, size_t n) {
+    unsigned index = 0;
+    while (index < CLUSTER_BUS_SNAPSHOT_COUNT && snapshot_types[index] != type) {
+        ++index;
     }
-    if (n > CPHB_MAX_PAYLOAD_BYTES) {
+    if (index == CLUSTER_BUS_SNAPSHOT_COUNT || n > CPHB_MAX_PAYLOAD_BYTES) {
         return 0;
     }
     unsigned char *copy = realloc(b->sticky[index], n ? n : 1);
     if (!copy) {
         return 0;
     }
-    memcpy(copy, text, n);
+    memcpy(copy, payload, n);
     b->sticky[index] = copy;
     b->sticky_n[index] = n;
-    (void)enqueue(b, type, CPHB_FLAG_STICKY, text, n);
+    (void)enqueue(b, type, CPHB_FLAG_STICKY | snapshot_flags[index], payload, n);
     return 1;
+}
+int cluster_bus_signal(struct cluster_bus *b, unsigned type, const void *payload, size_t n) {
+    if (type != CPHB_EVT_GUIDANCE_ALIVE || n != CPHB_GUIDANCE_ALIVE_BYTES) {
+        return 0;
+    }
+    return enqueue(b, type, CPHB_FLAG_BINARY, payload, n);
 }
 void cluster_bus_session_reset(struct cluster_bus *b) {
     /* Retire the socket generation, including a partially read command/header. */
@@ -194,8 +200,12 @@ static void finish_connect(struct cluster_bus *b, uint64_t now) {
     }
     b->connected = 1;
     if (++b->connects <= CLUSTER_BUS_LOG_LIMIT) {
+        size_t sticky = 0;
+        for (unsigned i = 0; i < CLUSTER_BUS_SNAPSHOT_COUNT; ++i) {
+            sticky += b->sticky_n[i];
+        }
         cp_log_printf("cluster_bus stage=connected port=%u connects=%u sticky_bytes=%u\n", b->port,
-                      b->connects, (unsigned)(b->sticky_n[0] + b->sticky_n[1] + b->sticky_n[2]));
+                      b->connects, (unsigned)sticky);
     }
     replay(b, 0);
 }

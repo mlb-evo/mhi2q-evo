@@ -4,7 +4,6 @@
 #include "lane_guidance.h"
 #include "exit_topology.h"
 #include "guidance_diagram.h"
-#define CP_SCENE_TEXT_KEY "guidance_scene"
 /* Internal presentation choices, deliberately separate from OEM enum values. */
 typedef enum {
     CP_VIEW_NONE,

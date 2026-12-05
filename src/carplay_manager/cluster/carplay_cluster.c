@@ -12,8 +12,14 @@ static void publish_snapshot(void *context, unsigned type, const char *text, siz
     struct carplay_cluster *c = context;
     (void)cluster_bus_publish(&c->bus, type, text, n);
 }
-static void publish_route(void *context, const char *text, size_t n) {
-    publish_snapshot(context, CPHB_EVT_RGD_UPDATE, text, n);
+/* Text RGI and the binary guidance scene are sticky; liveness is a signal. */
+static void publish_route(void *context, unsigned type, const void *payload, size_t n) {
+    struct carplay_cluster *c = context;
+    if (type == CPHB_EVT_GUIDANCE_ALIVE) {
+        (void)cluster_bus_signal(&c->bus, type, payload, n);
+    } else {
+        (void)cluster_bus_publish(&c->bus, type, payload, n);
+    }
 }
 struct carplay_cluster *carplay_cluster_start(void) {
     struct carplay_cluster *c = calloc(1, sizeof(*c));

@@ -17,7 +17,7 @@ docker run --rm --network none -v "$PWD":/src:ro eclipse-temurin:8-jdk-jammy sh 
     mkdir -p /tmp/hud-bap
     javac -source 1.4 -target 1.4 -Xlint:-options \
         -cp /src/build/carplay_hook.jar:/src/local_logs/p5092-analysis/P5092-lsd.jar \
-        -d /tmp/hud-bap /src/java_patch/com/luka/carplay/rgd/*.java /src/tests/HudBapGeometryTest.java /src/tests/RouteTravelInfoTest.java
+        -d /tmp/hud-bap /src/java_patch/com/luka/carplay/bus/CarplayBus.java /src/java_patch/com/luka/carplay/rgd/*.java /src/tests/HudBapGeometryTest.java /src/tests/RouteTravelInfoTest.java
     java -cp /tmp/hud-bap:/src/build/carplay_hook.jar:/src/local_logs/p5092-analysis/P5092-lsd.jar \
         com.luka.carplay.rgd.HudBapGeometryTest /src/tests/fixtures/guidance-scene.hex /src/tests/fixtures/guidance-turn-continuation.hex
     java -cp /tmp/hud-bap:/src/build/carplay_hook.jar:/src/local_logs/p5092-analysis/P5092-lsd.jar \

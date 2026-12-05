@@ -1,6 +1,8 @@
 /* Route guidance: literal iAP2 vectors -> Java CarplayBus text, and the CPHB client. */
 #include "../src/carplay_manager/route_guidance/carplay_rgd.h"
 #include "../src/carplay_manager/route_guidance/rgd_state.h"
+#include "../src/common/carplay_bus_protocol.h"
+
 #include <arpa/inet.h>
 #include <assert.h>
 #include <netinet/in.h>
@@ -19,6 +21,29 @@ static void capture(void *context, const char *text, size_t n) {
     memcpy(last, text, n);
     last[n] = 0;
     ++publishes;
+}
+/* carplay_rgd output: sticky RGI text, sticky binary scene, alive signal. */
+static unsigned scenes, alives, scene_after_text;
+static uint32_t scene_sequence, alive_sequence;
+static uint32_t sequence_of(const unsigned char *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+static void capture_route(void *context, unsigned type, const void *payload, size_t n) {
+    static unsigned last_text;
+    if (type == CPHB_EVT_RGD_UPDATE) {
+        capture(context, payload, n);
+        last_text = publishes;
+    } else if (type == CPHB_EVT_GUIDANCE_SCENE) {
+        assert(n > CPHB_GUIDANCE_SCENE_OFFSET);
+        scene_sequence = sequence_of(payload);
+        assert(scene_sequence);
+        scene_after_text = last_text == publishes;
+        ++scenes;
+    } else {
+        assert(type == CPHB_EVT_GUIDANCE_ALIVE && n == CPHB_GUIDANCE_ALIVE_BYTES);
+        alive_sequence = sequence_of(payload);
+        ++alives;
+    }
 }
 static int has(const char *line) {
     char needle[256];
@@ -233,18 +258,38 @@ static void angle_presence_vectors(void) {
 /* This executable deliberately links no cluster bus or telephony source. */
 static void owner_vectors(void) {
     assert(!carplay_rgd_start(NULL, NULL));
-    struct carplay_rgd *r = carplay_rgd_start(capture, NULL);
+    struct carplay_rgd *r = carplay_rgd_start(capture_route, NULL);
     assert(r && has("route_state:n:0"));
-    unsigned idle_publishes = publishes;
+    /* The scene follows its RGI text in a separate frame, never inside it. */
+    assert(scenes == 1 && scene_after_text && !strstr(last, "guidance_scene"));
+    unsigned idle_publishes = publishes, idle_scenes = scenes;
     carplay_rgd_tick(r, 1000000, NULL);
-    assert(publishes == idle_publishes); /* Idle heartbeat must not replay teardown. */
+    carplay_rgd_tick(r, 1005000, NULL);
+    /* Idle heartbeat must not replay teardown, an unchanged scene or liveness. */
+    assert(publishes == idle_publishes && scenes == idle_scenes && !alives);
     carplay_rgd_begin(r);
     assert(has("disconnect_reason:s:session_start"));
     unsigned char message[256];
     size_t n = csm(message, 0x5201, route_set, sizeof(route_set));
     carplay_rgd_receive(r, 0x5201, message, n, 100);
+    n = csm(message, 0x5202, maneuver7, sizeof(maneuver7));
+    carplay_rgd_receive(r, 0x5202, message, n, 100);
+    /* An active scene is sent once per change, then only confirmed. */
+    unsigned active_scenes = scenes;
+    uint32_t active_sequence = scene_sequence;
+    assert(active_scenes > idle_scenes && scene_after_text && !alives);
     carplay_rgd_tick(r, 101, NULL);
+    carplay_rgd_tick(r, 900, NULL);
+    assert(scenes == active_scenes && !alives);
+    carplay_rgd_tick(r, 1101, NULL);
+    assert(scenes == active_scenes && alives == 1 && alive_sequence == active_sequence);
+    carplay_rgd_tick(r, 1500, NULL);
+    assert(alives == 1);
+    carplay_rgd_tick(r, 2101, NULL);
+    assert(alives == 2 && alive_sequence == active_sequence);
     carplay_rgd_reset(r, "owner_end");
+    /* Teardown withdraws the scene with a new sequence. */
+    assert(scenes == active_scenes + 1 && scene_sequence != active_sequence);
     assert(has("disconnect_reason:s:owner_end") && has("route_state:n:0"));
     idle_publishes = publishes;
     carplay_rgd_tick(r, 2000000, NULL);

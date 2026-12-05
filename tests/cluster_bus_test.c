@@ -48,6 +48,26 @@ static void bus_replay(void) {
     cluster_bus_tick(&b, 3020);
     assert(recv(peer, frame, 19, MSG_WAITALL) == 19 && frame[9] == 0x20 && frame[10] == 1 &&
            !memcmp(frame + 16, "@y\n", 3));
+    /* Binary guidance scene is sticky; liveness is a non-sticky binary signal. */
+    const unsigned char scene[] = {0, 0, 0, 1, 0xC3, 0x0A, 0x3A, 0x00};
+    const unsigned char alive[] = {0, 0, 0, 1};
+    assert(cluster_bus_publish(&b, CPHB_EVT_GUIDANCE_SCENE, scene, sizeof(scene)));
+    assert(cluster_bus_signal(&b, CPHB_EVT_GUIDANCE_ALIVE, alive, sizeof(alive)));
+    assert(!cluster_bus_signal(&b, CPHB_EVT_GUIDANCE_ALIVE, alive, 3));
+    assert(!cluster_bus_signal(&b, CPHB_EVT_RGD_UPDATE, alive, sizeof(alive)));
+    cluster_bus_tick(&b, 3021);
+    assert(recv(peer, frame, 24, MSG_WAITALL) == 24 && frame[8] == 0 && frame[9] == 0x21 &&
+           frame[10] == 3 && frame[15] == 8 && !memcmp(frame + 16, scene, sizeof(scene)));
+    assert(recv(peer, frame, 20, MSG_WAITALL) == 20 && frame[9] == 0x22 && frame[10] == 2 &&
+           frame[15] == 4 && !memcmp(frame + 16, alive, sizeof(alive)));
+    /* SYNC replays the RGI text before its scene and never the signal. */
+    assert(send(peer, sync, sizeof(sync), 0) == (ssize_t)sizeof(sync));
+    usleep(20000);
+    cluster_bus_tick(&b, 3022);
+    assert(recv(peer, frame, 16, MSG_WAITALL) == 16 && frame[9] == 2);
+    assert(recv(peer, frame, 19, MSG_WAITALL) == 19 && frame[9] == 0x20 && frame[10] == 5);
+    assert(recv(peer, frame, 24, MSG_WAITALL) == 24 && frame[9] == 0x21 && frame[10] == 7);
+    assert(recv(peer, frame, 16, MSG_WAITALL) == 16 && frame[9] == 3);
     /* Peer loss: disconnect, then reconnect after the retry interval. */
     close(peer);
     for (unsigned i = 0; i < 50 && b.connected; ++i) {
