@@ -27,7 +27,7 @@ PRE_FACTORY_TARGETS = (
 RETIRED_DIO = ('libcarplay_hook.so', HOOK_TARGET + 'libcarplay_hook.so', '755')
 FACTORY_TARGETS = PRE_FACTORY_TARGETS[:-4] + (RETIRED_DIO,) + PRE_FACTORY_TARGETS[-4:]
 # luka-dev files the profile does not use. Install and restore both remove them:
-# the bundle carries NAME.retired instead of a payload, and NAME.absent.
+# the bundle carries no payload or original for them.
 RETIRED = ('libcarplay_hook.so', 'carplay_startup.sh', 'carplay_processes.sh',
            'carplay_cleanup.sh', 'flag_atlas.rgba')
 # Earlier contracts; an installed build may still carry one of them. They also
@@ -55,18 +55,58 @@ REPORT = 'readback.report'
 REPORT_FORMAT = 'mhi2q-evo-report-v1'
 
 
-def contract_bytes(targets):
-    return ''.join('|'.join(row) + '\n' for row in targets).encode()
+# profile-targets.txt columns 4 and 5: what install does with the target and
+# what restore returns it to. Earlier builds had three columns and carried
+# NAME.retired and NAME.absent marker files instead.
+INSTALL_PAYLOAD = 'install'
+INSTALL_REMOVE = 'remove'
+FACTORY_ORIGINAL = 'original'
+FACTORY_ABSENT = 'absent'
+
+
+def contract_bytes(targets, factory_absent=None):
+    """Three-column contract of earlier builds, or the current one when the
+    names absent from the factory state are given."""
+    if factory_absent is None:
+        return ''.join('|'.join(row) + '\n' for row in targets).encode()
+    return ''.join('|'.join(row + (
+        INSTALL_REMOVE if row[0] in RETIRED else INSTALL_PAYLOAD,
+        FACTORY_ABSENT if row[0] in factory_absent else FACTORY_ORIGINAL)) + '\n'
+        for row in targets).encode()
+
+
+def contract_rows(bundle):
+    """(name, target, permissions, install, factory) of a current or frozen bundle."""
+    contract = (bundle / 'profile-targets.txt').read_bytes()
+    rows = [tuple(line.split('|')) for line in contract.decode().splitlines()]
+    if rows and all(len(row) == 5 for row in rows):
+        absent = {row[0] for row in rows if row[4] == FACTORY_ABSENT}
+        if (tuple(row[:3] for row in rows) != TARGETS or
+                contract != contract_bytes(TARGETS, absent)):
+            raise ValueError('Unsupported native SI target contract')
+        return rows
+    for targets in (TARGETS, PRE_MENU_TARGETS, PRE_FACTORY_TARGETS, PRE_ENABLE_REMOVAL_TARGETS,
+                    PRE_AUDIO_TARGETS):
+        if contract == contract_bytes(targets):
+            return [row + (
+                INSTALL_REMOVE if (bundle / (row[0] + '.retired')).is_file() else INSTALL_PAYLOAD,
+                FACTORY_ABSENT if (bundle / (row[0] + '.absent')).is_file() else FACTORY_ORIGINAL)
+                for row in targets]
+    raise ValueError('Unsupported native SI target contract')
 
 
 def retained_targets(bundle):
     """Keep frozen earlier installation proofs and recovery usable."""
-    contract = (bundle / 'profile-targets.txt').read_bytes()
-    for targets in (TARGETS, PRE_MENU_TARGETS, PRE_FACTORY_TARGETS, PRE_ENABLE_REMOVAL_TARGETS,
-                    PRE_AUDIO_TARGETS):
-        if contract == contract_bytes(targets):
-            return targets
-    raise ValueError('Unsupported native SI target contract')
+    return tuple(row[:3] for row in contract_rows(bundle))
+
+
+def removed_on_install(bundle):
+    return {row[0] for row in contract_rows(bundle) if row[3] == INSTALL_REMOVE}
+
+
+def factory_absent(bundle):
+    """Names the factory state lacks: restore removes them."""
+    return {row[0] for row in contract_rows(bundle) if row[4] == FACTORY_ABSENT}
 
 
 def validate_update_contract(previous, current):
@@ -79,16 +119,16 @@ def validate_update_contract(previous, current):
     # the GEM menu.
     if new_targets != TARGETS:
         raise ValueError('Previous installation contract differs: profile-targets.txt')
+    absent = factory_absent(current)
     for name, _, _ in set(new_targets) - set(old_targets):
-        if not (current / (name + '.absent')).is_file() or (
-                current / (name + '.absent')).read_bytes() != b'absent\n':
+        if name not in absent:
             raise ValueError('Added target baseline must be absent: ' + name)
 
 
 def left_absent(old_bundle, name):
     """True when an earlier build had no current target NAME or removed it."""
     return name not in {row[0] for row in retained_targets(old_bundle)} or (
-        old_bundle / (name + '.retired')).is_file()
+        name in removed_on_install(old_bundle))
 
 
 def previous_cksum(old_bundle, name, crc):
@@ -109,15 +149,14 @@ def verify_report(path, mode, expected, crc):
     if lines[:3] != [REPORT_FORMAT, 'mode|' + mode, 'token|' + token]:
         raise ValueError('Report header differs from this bundle and mode')
     targets = retained_targets(expected)
+    removed = removed_on_install(expected) if mode == 'install' else factory_absent(expected)
     if len(lines) != 3 + len(targets):
         raise ValueError('Report target count differs')
     for line, (name, target, _) in zip(lines[3:], targets):
         value, _, reported_target = line.rpartition('|')
         if reported_target != target:
             raise ValueError('Report target differs: ' + target)
-        absent = (mode == 'restore' and (expected / (name + '.absent')).is_file()) or (
-            mode == 'install' and (expected / (name + '.retired')).is_file())
-        if absent:
+        if name in removed:
             wanted = 'absent'
         else:
             wanted = crc((expected / (name + ('.original' if mode == 'restore' else ''))).read_bytes()).strip()
@@ -150,7 +189,6 @@ def augment(sources, root):
     })
     sources.update({name: root / 'deploy/mib' / name for name in MENU_SCRIPTS})
     sources.pop('btstack.hook-host', None)
-    absent = root / 'deploy/native_wireless/absent'
     for name, target, mode in TARGETS:
         for suffix in ('.original', '.absent', '.retired'):
             sources.pop(name + suffix, None)
@@ -158,11 +196,8 @@ def augment(sources, root):
             # SI launches the manager directly and carplay_video_service launches
             # the embedded-artwork renderer: the luka-dev chain is never used.
             sources.pop(name, None)
-            sources[name + '.retired'] = absent
         if target in factory:
             sources[name + '.original'] = factory[target]
-        else:
-            sources[name + '.absent'] = absent
     for name in list(sources):
         if name.startswith('dependency.') or name in (
                 'carplay_hook.jar.alternate.original', 'smartphone_integrator.original',
@@ -172,13 +207,14 @@ def augment(sources, root):
 
 
 def write_contract(stage):
-    (stage / 'profile-targets.txt').write_bytes(contract_bytes(TARGETS))
+    (stage / 'profile-targets.txt').write_bytes(contract_bytes(TARGETS, {
+        name for name, _, _ in TARGETS if not (stage / (name + '.original')).is_file()}))
     for mode in ('install', 'restore'):
         rows = []
         for name, target, permissions in TARGETS:
             if mode == 'install':
                 if name in RETIRED:
-                    rows.append((name + '.retired', target, 'remove unused luka-dev file'))
+                    rows.append(('-', target, 'remove unused luka-dev file'))
                 elif (name, target, permissions) in MENU_TARGETS:
                     rows.append((name, target, 'GEM menu MHI2Q-EVO (status, install, restore, logs)'))
                 else:
@@ -188,16 +224,16 @@ def write_contract(stage):
                 if (stage / original).is_file():
                     rows.append((original, target, 'restore complete factory file'))
                 else:
-                    rows.append((name + '.absent', target, 'remove file absent from the factory state'))
+                    rows.append(('-', target, 'remove file absent from the factory state'))
         filename = 'replacement-files.tsv' if mode == 'install' else 'restore-files.tsv'
         (stage / filename).write_text('local_file\tdestination\tpurpose\n' + ''.join(
             '%s\t%s\t%s\n' % row for row in rows))
 
 
 def verify_readback(folder, mode, expected, sha):
+    removed = removed_on_install(expected) if mode == 'install' else factory_absent(expected)
     for name, target, permissions in retained_targets(expected):
-        if (mode == 'restore' and (expected / (name + '.absent')).is_file()) or (
-                mode == 'install' and (expected / (name + '.retired')).is_file()):
+        if name in removed:
             marker = folder / ('readback.' + name + '.absent')
             if marker.is_symlink() or marker.read_bytes() != b'absent\n':
                 raise ValueError('Missing native SI absence readback: ' + name)

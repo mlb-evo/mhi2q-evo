@@ -3,7 +3,7 @@
 The only new installation profile is `single-profile` (`native-si-app-image-base-v1`,
 a historical identifier). `install_native_wireless.sh` handles install and
 complete factory-state restore. All video/startup dependencies and full factory
-originals or explicit absence markers are packaged together.
+originals are packaged together.
 
 Restore returns the factory P5092 state: stock `smartphone_integrator`,
 `btstack`, `smartphone_integrator.json`, `dsistartup.json` and the stock PF
@@ -16,13 +16,20 @@ policy.
 Install accepts only the factory state, its own payload or the verified
 previous build recorded in `NAME.previous.cksum`. A unit still on the luka-dev
 `app.img` is rejected before any change. Files earlier builds left that the
-profile no longer uses have no payload: the bundle carries `NAME.retired`, and
-install and restore both remove them. No preinstalled auto-video or old HU
+profile no longer uses have no payload: install and restore both remove them. No preinstalled auto-video or old HU
 staging is required. Only the human user executes the installer/transport.
 
 Source lists and installed destinations are owned by `scripts/single_profile_bundle.py`.
 `profile-targets.txt`, `replacement-files.tsv`, and `restore-files.tsv` are generated
-locally. The firmware JSON files are complete reviewed source files under deploy;
+locally. Each `profile-targets.txt` row is
+`name|destination|mode|install|factory`: `install` is `install` (the bundle
+carries `NAME`) or `remove`, `factory` is `original` (the bundle carries
+`NAME.original`) or `absent` (restore removes the target). The file is covered
+by its checksum, and the installer stops before any change when the bundle
+contradicts it. There are no `NAME.retired` or `NAME.absent` marker files;
+in the `.tsv` listings a removed target has `-` as its local file. Frozen
+three-column bundles of earlier builds keep their marker files and stay
+readable for recovery and updates. The firmware JSON files are complete reviewed source files under deploy;
 none are assembled or edited in fragments on MMI. Framework and firmware startup
 are unchanged. PF originals come only from the common reviewed repository copies.
 

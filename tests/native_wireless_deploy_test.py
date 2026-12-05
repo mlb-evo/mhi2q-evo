@@ -34,7 +34,7 @@ class DeployTest(unittest.TestCase):
         (source / 'replacement-files.tsv').write_text('local_file\tdestination\tpurpose\n')
         (source / 'SHA256SUMS').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n' for p in sorted(source.iterdir())))
         self.source = source
-        (source / 'profile-targets.txt').write_text(''.join('|'.join(row) + '\n' for row in deploy.single.TARGETS))
+        (source / 'profile-targets.txt').write_bytes(self.current_contract())
         (source / 'framework.json.stock.cksum').write_bytes(b'123 456\n')
         self.calls = []
         self.bundle = None
@@ -52,12 +52,14 @@ class DeployTest(unittest.TestCase):
         self.unified_source()
         (self.source / 'single-profile').write_bytes(deploy.single.PROFILE)
         (self.source / 'restore-files.tsv').write_text('local_file\tdestination\tpurpose\nsmartphone_integrator.json.original\tconfig\trestore\ncarplay_manager.absent\tmanager\tremove\n')
-        # Frozen earlier contracts also list the enable files and the DIO library.
+        # Frozen earlier contracts also list the enable files and the DIO library;
+        # they carried NAME.absent marker files.
         for name, target, mode in deploy.single.TARGETS + deploy.single.PRE_ENABLE_REMOVAL_TARGETS:
             if not (self.source / name).exists():
                 (self.source / name).write_bytes(('single fixture ' + name).encode())
             if not (self.source / (name + '.original')).exists():
                 (self.source / (name + '.absent')).write_bytes(b'absent\n')
+        (self.source / 'profile-targets.txt').write_bytes(self.current_contract())
         (self.source / 'SHA256SUMS').write_text(''.join(
             hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n'
             for p in sorted(self.source.iterdir()) if p.name != 'SHA256SUMS'))
@@ -151,9 +153,11 @@ class DeployTest(unittest.TestCase):
                                 source = original if self.mode == 'restore' else self.bundle / name
                                 (output / ('readback.' + name)).write_bytes(source.read_bytes())
                     if deploy.single.is_single(self.bundle):
+                        removed = (deploy.single.removed_on_install(self.bundle) if self.mode == 'install'
+                                   else deploy.single.factory_absent(self.bundle))
                         for name, target, mode in deploy.single.retained_targets(self.bundle):
                             original = self.bundle / (name + '.original')
-                            if self.mode == 'restore' and not original.is_file():
+                            if name in removed:
                                 (output / ('readback.' + name)).unlink(missing_ok=True)
                                 (output / ('readback.' + name + '.absent')).write_bytes(b'absent\n')
                             else:
@@ -238,7 +242,7 @@ class DeployTest(unittest.TestCase):
             proof = Path(old_state['readback'])
             self.assertFalse((proof / 'readback.carplay_audio_service').exists())
             old_manifest = (old_bundle / 'SHA256SUMS').read_bytes()
-            (self.source / 'profile-targets.txt').write_bytes(deploy.single.contract_bytes(deploy.single.TARGETS))
+            (self.source / 'profile-targets.txt').write_bytes(self.current_contract())
             self.refresh_source()
             self.calls.clear()
             session, state, bundle = deploy.prepare_install(self.root)
@@ -393,6 +397,11 @@ class DeployTest(unittest.TestCase):
             self.assertTrue(all(p.name.startswith('readback.') for p in proof.iterdir()))
             self.assertFalse((proof / 'readback.libsi_wireless.so').exists())
             self.assertIn('rm -f ' + deploy.remote_path(bundle) + '/readback.*; sh ', commands)
+
+    def current_contract(self):
+        # Factory state: the targets the fixture has complete originals for.
+        return deploy.single.contract_bytes(deploy.single.TARGETS, {
+            name for name, _, _ in deploy.single.TARGETS if not (self.source / (name + '.original')).is_file()})
 
     def unified_source(self):
         (self.source / 'unified-manager.profile').write_bytes(deploy.unified_bundle.PROFILE)

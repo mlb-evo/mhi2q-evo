@@ -266,13 +266,14 @@ class ContractTest(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             old, new = Path(folder) / 'old', Path(folder) / 'new'
-            for bundle, targets in ((old, single.PRE_MENU_TARGETS), (new, single.TARGETS)):
-                bundle.mkdir()
-                (bundle / 'profile-targets.txt').write_bytes(single.contract_bytes(targets))
-            for name, _, _ in single.MENU_TARGETS:
-                (new / (name + '.absent')).write_bytes(b'absent\n')
+            old.mkdir()
+            new.mkdir()
+            (old / 'profile-targets.txt').write_bytes(single.contract_bytes(single.PRE_MENU_TARGETS))
+            menu = {name for name, _, _ in single.MENU_TARGETS}
+            (new / 'profile-targets.txt').write_bytes(single.contract_bytes(single.TARGETS, menu))
             single.validate_update_contract(old, new)
-            (new / 'mhi2q_evo.esd.absent').write_bytes(b'present')
+            (new / 'profile-targets.txt').write_bytes(single.contract_bytes(
+                single.TARGETS, menu - {'mhi2q_evo.esd'}))
             with self.assertRaisesRegex(ValueError, 'must be absent'):
                 single.validate_update_contract(old, new)
 

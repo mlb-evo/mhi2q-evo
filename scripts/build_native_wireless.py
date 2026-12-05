@@ -85,16 +85,23 @@ def verify_package(stage_count=9):
                 raise ValueError('Bundle carries a retired file: ' + name + suffix)
     if not single.is_single(package):
         raise ValueError('Full factory rollback contract missing')
+    # The contract, not marker files, says what install and restore do.
+    markers = sorted(p.name for p in package.iterdir()
+                     if p.name.endswith(('.absent', '.retired', '.absent.cksum', '.retired.cksum')))
+    if markers:
+        raise ValueError('Bundle carries marker files: ' + ', '.join(markers))
     # Unused luka-dev files: install and restore remove them; the bundle never ships them.
+    absent = single.factory_absent(package)
+    if single.removed_on_install(package) != set(single.RETIRED):
+        raise ValueError('Install must remove exactly the unused luka-dev files')
     for name in single.RETIRED:
-        if (package / name).exists() or (package / (name + '.original')).exists() or not (
-                (package / (name + '.retired')).is_file() and (package / (name + '.absent')).is_file()):
+        if (package / name).exists() or (package / (name + '.original')).exists() or name not in absent:
             raise ValueError('Unused luka-dev file must be removed on install and restore: ' + name)
     factory = recovery.verify(ROOT / 'build/native-wireless-recovery')
     restored = {target for name, target, _ in single.TARGETS if (package / (name + '.original')).is_file()}
     if restored != set(factory['targets']):
         raise ValueError('Restore differs from the factory state')
-    if not (package / 'carplay_hook.jar.absent').is_file():
+    if 'carplay_hook.jar' not in absent:
         raise ValueError('Factory state has no carplay_hook.jar')
     artifacts = {
         'carplay_hook.jar': ROOT / 'build/carplay_hook.jar',
