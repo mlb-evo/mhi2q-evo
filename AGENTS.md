@@ -3,7 +3,7 @@
 ## Manual Head-Unit Workflow
 
 - The agent must never connect to `mmi` or the head unit, including read-only SSH, SCP, diagnostics, or probes. The user performs all head-unit connections manually. Work from local code, saved firmware, and user-provided captures.
-- Prepare complete replacement files locally. Never patch file fragments on the head unit with scripts or remote commands. Before providing upload instructions, list the exact local filenames, destination paths, and purpose of each replacement so the user knows what will be uploaded.
+- Prepare complete replacement files locally. Never patch file fragments on the head unit with scripts or remote commands.
 - This applies to every file, including all firmware JSON/configuration files: retain full local copies of both the captured original and the proposed replacement for review. Installation replaces each file in full; do not generate or modify its contents at runtime on the head unit.
 - Keep reviewable replacement configuration sources and their full originals under `deploy/` so they can be versioned in Git. `build/` is only for generated artifacts and packaged copies.
 - M.I.B. SD path (user-approved 2026-12-04): the same verified bundle is also packaged for an M.I.B. SD card (`scripts/package_mib.py`, sources in `deploy/mib/`). The user copies it to the card and runs it from GEM; the installer runs from the card, replaces complete files and writes `readback.report` instead of FAT-impossible readback links. The GEM menu (`mhi2q_evo.esd` and its scripts) is an ordinary profile target, absent in the factory state. SSH `deploy.sh` remains supported. An SD update accepts only whole checksum sets of earlier builds embedded at build time.
