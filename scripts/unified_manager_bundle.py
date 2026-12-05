@@ -67,21 +67,3 @@ def is_unified(bundle):
     manager.require(profile.is_file() and not profile.is_symlink() and profile.read_bytes() == PROFILE,
                     'Invalid retained unified profile')
     return True
-
-
-def verify_readback(folder, mode, expected, digest):
-    for name in MANAGED:
-        absent = folder / ('readback.' + name + '.absent')
-        readback = folder / ('readback.' + name)
-        original = expected / (name + '.original')
-        if mode == 'restore' and not original.is_file():
-            manager.require((expected / (name + '.absent')).read_bytes() == b'absent\n' and
-                            absent.is_file() and not absent.is_symlink() and
-                            absent.read_bytes() == b'absent\n' and
-                            not readback.exists() and not readback.is_symlink(),
-                            'Managed absence readback differs: ' + name)
-        else:
-            manager.require(not absent.exists() and not absent.is_symlink(),
-                            'Conflicting managed absence readback: ' + name)
-            manager.require(digest(readback) == digest(original if mode == 'restore' else expected / name),
-                            'Managed full-file readback differs: ' + name)

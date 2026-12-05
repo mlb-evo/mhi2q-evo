@@ -1,5 +1,4 @@
 """Run the complete single-profile transaction on a local fake filesystem only."""
-import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -26,7 +25,7 @@ class SingleProfileTest(unittest.TestCase):
         self.root = Path(temporary.name)
         self.hooks = self.root / 'mnt/app/root/hooks'
         self.hooks.mkdir(parents=True)
-        # SSH uploads stage the bundle in the hooks directory (readback links).
+        # SSH uploads stage the bundle in the hooks directory.
         self.bundle = self.hooks / 'p5092-native-wireless'
         self.bundle.mkdir()
         (self.root / 'tmp').mkdir()
@@ -200,11 +199,11 @@ class SingleProfileTest(unittest.TestCase):
     def test_factory_unit_installs_and_restores_the_factory_state(self):
         self.run_action('install')
         self.assert_installed()
-        self.verify_readback('install')
+        self.verify_report('install')
         self.run_action('restore')
         self.assert_base()
         self.assertFalse((self.root / 'mnt/app/eso/hmi/lsd/jars/carplay_hook.jar').exists())
-        self.verify_readback('restore')
+        self.verify_report('restore')
 
     def current_contract(self, **extra):
         factory = {name: single.cksum(data) for name, data in self.originals.items()}
@@ -279,7 +278,7 @@ class SingleProfileTest(unittest.TestCase):
         self.run_action('install')
         for name, _, _ in history.ENABLE_FILES:
             self.assertFalse((self.hooks / name).exists(), name)
-        self.verify_readback('install')
+        self.verify_report('install')
         (self.hooks / 'bt_loader_probe.arm').write_bytes(b'left by an earlier build\n')
         self.run_action('restore')
         self.assertFalse((self.hooks / 'bt_loader_probe.arm').exists())
@@ -293,18 +292,12 @@ class SingleProfileTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
         return result
 
-    def verify_readback(self, mode):
-        # The installed proof stays on the target filesystem until the legacy
-        # SCP sender dereferences each proof link into the receiving directory.
-        proof = self.root / 'download'
-        proof.mkdir(exist_ok=True)
-        for path in proof.iterdir():
-            path.unlink()
-        for path in self.bundle.glob('readback.*'):
-            (proof / path.name).write_bytes(path.read_bytes())
+    def verify_report(self, mode):
+        # The installer's own checksum list of the installed targets.
+        self.assertEqual([p.name for p in self.bundle.glob('readback.*')], ['readback.report'])
         with patch.object(single, 'TARGETS', self.fake_targets):
-            single.verify_readback(proof, mode, self.bundle,
-                                   lambda p: hashlib.sha256(p.read_bytes()).hexdigest())
+            single.verify_report(self.bundle / 'readback.report', mode, self.bundle,
+                                 lambda data: subprocess.check_output(['cksum'], input=data).decode())
 
     def test_stock_wifi_reader_mismatch_precedes_install_state_changes(self):
         reader = self.root / 'mnt/app/eso/bin/apps/pc'
@@ -326,63 +319,18 @@ class SingleProfileTest(unittest.TestCase):
             self.assertEqual(identity.read_bytes(), b'existing unit identity, independent of this build')
             self.assertEqual(peer.read_bytes(), b'existing paired phone')
             self.assertFalse((self.bundle / 'identity.bin').exists())
-            self.assertFalse((self.bundle / 'readback.identity.bin').exists())
 
-    def test_audio_service_full_install_readback_and_restore(self):
+    def test_audio_service_full_install_and_restore(self):
         self.assertIn(('carplay_audio_service', '/mnt/app/root/hooks/carplay_audio_service', '755'),
                       single.TARGETS)
         target = self.hooks / 'carplay_audio_service'
         self.run_action('install')
         self.assertEqual(target.read_bytes(), (self.bundle / 'carplay_audio_service').read_bytes())
         self.assertEqual(target.stat().st_mode & 0o777, 0o755)
-        proof = self.bundle / 'readback.carplay_audio_service'
-        self.assertTrue(proof.is_symlink())
-        self.assertEqual(proof.readlink(), target)
-        original = target.read_bytes()
-        proof.write_bytes(b'corrupt installed audio')
-        with self.assertRaisesRegex(ValueError, 'installed readback differs: carplay_audio_service'):
-            self.verify_readback('install')
-        target.write_bytes(original)
-        self.verify_readback('install')
+        self.verify_report('install')
         self.run_action('restore')
         self.assertFalse(target.exists())
-        self.assertEqual((self.bundle / 'readback.carplay_audio_service.absent').read_bytes(), b'absent\n')
-        self.verify_readback('restore')
-
-    def test_install_proof_does_not_copy_payloads(self):
-        source = self.script.read_text().replace(
-            'mount() { :; }\n',
-            'mount() { :; }\ncp() { case "$*" in *readback.*) return 1;; esac; command cp "$@"; }\n')
-        self.script.write_text(source)
-        self.run_action('install')
-        self.verify_readback('install')
-        self.run_action('restore')
-        self.verify_readback('restore')
-
-    def test_legacy_scp_downloads_regular_files_from_proof_links(self):
-        self.run_action('install')
-        # Dispatch the SCP sender locally without opening an SSH connection.
-        local_peer = self.root / 'local-peer.sh'
-        local_peer.write_text('#!/bin/sh\nwhile [ "$#" -gt 1 ]; do shift; done\nexec sh -c "$1"\n')
-        local_peer.chmod(0o755)
-        proof = self.root / 'scp-download'
-        proof.mkdir()
-        subprocess.run(['scp', '-O', '-S', str(local_peer), '-r',
-                        'fixture:' + str(self.bundle / 'readback.*'), str(proof)],
-                       check=True, timeout=10)
-        with patch.object(single, 'TARGETS', self.fake_targets):
-            def sha(path):
-                self.assertFalse(path.is_symlink())
-                return hashlib.sha256(path.read_bytes()).hexdigest()
-            single.verify_readback(proof, 'install', self.bundle, sha)
-
-    def test_link_failure_stops_before_replacement(self):
-        self.script.write_text(self.script.read_text().replace(
-            'mount() { :; }\n', 'mount() { :; }\nln() { return 1; }\n'))
-        result = self.run_action('install', False)
-        self.assertIn('Cannot stage readback link', result.stderr)
-        self.assert_initial()
-        self.assertFalse((self.hooks / 'carplay-manager.install-lock').exists())
+        self.verify_report('restore')
 
     def test_audio_service_partial_replacement_rolls_back_and_releases_locks(self):
         marker = self.root / 'fail-audio-once'
@@ -446,7 +394,7 @@ class SingleProfileTest(unittest.TestCase):
         for name, target, _ in self.targets:
             self.assertNotEqual(target.read_bytes(), old[name], name)
         self.assert_installed()
-        self.verify_readback('install')
+        self.verify_report('install')
         self.run_action('restore')
         self.assert_base()
 
@@ -491,11 +439,11 @@ class SingleProfileTest(unittest.TestCase):
     def test_complete_install_and_restore_remove_all_nonbase_dependencies(self):
         self.run_action('install')
         self.assert_installed()
-        self.verify_readback('install')
+        self.verify_report('install')
         self.assertEqual(self.framework.read_bytes(), b'unchanged stock framework')
         self.run_action('restore')
         self.assert_base()
-        self.verify_readback('restore')
+        self.verify_report('restore')
         self.assertFalse((self.root / 'mnt/persist/wcp-receiver.identity').exists())
         self.assertFalse(list(self.root.rglob('*.native-new.*')))
         self.assertFalse((self.root / 'tmp/carplay_video_auto.install-lock').exists())

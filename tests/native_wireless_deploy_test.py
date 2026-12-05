@@ -15,7 +15,13 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import native_wireless_deploy as deploy
 import single_profile_history as history
-from verify_native_wireless_readback import INSTALL, PFS, VIDEOS
+
+# Fixture payload names of the historical pre-single-profile bundle.
+INSTALL = ('smartphone_integrator.hook-host', 'si_loader_launcher', 'bt_loader_launcher', 'carplay_hook.jar',
+           'libsi_wireless.so', 'libbt_loader_probe.so', 'si_wireless.enabled', 'bt_loader_probe.arm',
+           'identity.bin', 'pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf')
+VIDEOS = ('carplay_video_service', 'carplay_video_decoder', 'wireless_video_decoder')
+PFS = ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf')
 
 
 class DeployTest(unittest.TestCase):
@@ -38,11 +44,9 @@ class DeployTest(unittest.TestCase):
         (source / 'framework.json.stock.cksum').write_bytes(b'123 456\n')
         self.calls = []
         self.bundle = None
-        self.mode = None
         self.fail_tool = None
         self.fail_cleanup = False
         self.fail_install_cleanup = False
-        self.corrupt_restore = False
         self.collect_logs = ('carplay-si-hook.log', 'carplay_video_probe.log')
         # collect reads ssh output: route it through the (possibly patched) transport.
         capture = patch.object(deploy, 'transport_capture', side_effect=lambda args: (
@@ -80,7 +84,7 @@ class DeployTest(unittest.TestCase):
         for forbidden in ('printf', 'dirname', 'mkdir', 'cksum', 'cmp'):
             self.assertNotIn(forbidden, command)
 
-    def test_restore_reclaims_its_partial_readback_before_one_bundle_upload(self):
+    def test_restore_reclaims_leftover_readback_before_one_bundle_upload(self):
         session, state, bundle = deploy.new_session(self.root)
         with patch.object(deploy, 'transport', side_effect=self.transport):
             deploy.upload(bundle, 'restore')
@@ -131,48 +135,11 @@ class DeployTest(unittest.TestCase):
                         self.assertTrue(path.startswith('/tmp/'))
                         (output / path[len('/tmp/'):]).write_text('log ' + path + '\n')
                     return 0
-                self.assertTrue(args[2].endswith('/readback.*'))
-                if self.mode:
-                    names = tuple(n for n in INSTALL if (self.bundle / n).is_file()) + VIDEOS if self.mode == 'install' else (
-                        'smartphone_integrator.original', 'btstack.original') + tuple(n + '.original' for n in PFS + VIDEOS)
-                    for n in names:
-                        (output / ('readback.' + n)).write_bytes((self.bundle / n).read_bytes())
-                    for n, original in (('smartphone_integrator.stock', 'smartphone_integrator.original'),
-                                        ('btstack.stock', 'btstack.original'),
-                                        ('carplay_hook.jar.before-native-si', 'carplay_hook.jar.original')):
-                        (output / ('readback.' + n)).write_bytes((self.bundle / original).read_bytes())
-                    if self.mode == 'restore':
-                        (output / 'readback.carplay_hook.jar.restored').write_bytes((self.bundle / 'carplay_hook.jar.original').read_bytes())
-                    if deploy.unified_bundle.is_unified(self.bundle):
-                        for name in deploy.unified_bundle.MANAGED:
-                            original = self.bundle / (name + '.original')
-                            if self.mode == 'restore' and not original.is_file():
-                                (output / ('readback.' + name + '.absent')).write_bytes(b'absent\n')
-                            else:
-                                source = original if self.mode == 'restore' else self.bundle / name
-                                (output / ('readback.' + name)).write_bytes(source.read_bytes())
-                    if deploy.single.is_single(self.bundle):
-                        removed = (deploy.single.removed_on_install(self.bundle) if self.mode == 'install'
-                                   else deploy.single.factory_absent(self.bundle))
-                        for name, target, mode in deploy.single.retained_targets(self.bundle):
-                            original = self.bundle / (name + '.original')
-                            if name in removed:
-                                (output / ('readback.' + name)).unlink(missing_ok=True)
-                                (output / ('readback.' + name + '.absent')).write_bytes(b'absent\n')
-                            else:
-                                source = original if self.mode == 'restore' else self.bundle / name
-                                (output / ('readback.' + name)).write_bytes(source.read_bytes())
-                    if self.mode == 'restore' and self.corrupt_restore:
-                        (output / 'readback.carplay_hook.jar').write_bytes(b'bad restore')
-                        (output / 'readback.smartphone_integrator.original').write_bytes(b'bad restore')
+                self.fail('Unexpected download: ' + args[2])
             else:
                 uploaded = Path(args[2])
                 self.bundle = (uploaded.parent.parent / uploaded.name
                                if uploaded.parent.name == 'upload-install' else uploaded)
-        elif 'install_native_wireless.sh install' in args[-1]:
-            self.mode = 'install'
-        elif 'install_native_wireless.sh restore' in args[-1]:
-            self.mode = 'restore'
         return 0
 
     def refresh_source(self):
@@ -196,7 +163,7 @@ class DeployTest(unittest.TestCase):
                              subprocess.check_output(['cksum'], input=(old_bundle / 'carplay_manager').read_bytes()))
             deploy.replace('install', session, state, bundle)
             # One-time reclaim of the installed predecessor's historical captures.
-            self.assertEqual([call[0] for call in self.calls], ['ssh', 'ssh', 'scp', 'ssh', 'scp', 'ssh'])
+            self.assertEqual([call[0] for call in self.calls], ['ssh', 'ssh', 'scp', 'ssh', 'ssh'])
             self.assertIn('captures ' + deploy.remote_path(old_bundle), self.calls[0][-1])
             self.assertFalse(any('install_native_wireless.sh restore' in call[-1] for call in self.calls))
             self.assertEqual(deploy.load(old_session)[1]['phase'], 'superseded')
@@ -220,14 +187,8 @@ class DeployTest(unittest.TestCase):
             self.assertEqual(self.calls, [])
             self.assertFalse((bundle / 'identity.bin').exists())
             deploy.replace('install', session, state, bundle)
-            self.assertFalse((Path(state['readback']) / 'readback.identity.bin').exists())
+            self.assertEqual(state['phase'], 'installed')
             self.assertEqual((old_bundle / 'SHA256SUMS').read_bytes(), old_manifest)
-            # The old frozen proof is still mandatory for the old session.
-            proof = Path(old_state['readback'])
-            deploy.verify(proof, 'install', expected=old_bundle)
-            (proof / 'readback.identity.bin').write_bytes(b'corrupt old identity proof')
-            with self.assertRaisesRegex(ValueError, 'identity differs'):
-                deploy.verify(proof, 'install', expected=old_bundle)
 
     def test_update_adds_only_missing_audio_target_and_preserves_frozen_recovery(self):
         # The frozen pre-audio contract still listed the enable files and the DIO
@@ -237,8 +198,6 @@ class DeployTest(unittest.TestCase):
         with patch.object(deploy, 'transport', side_effect=self.transport):
             old_session, old_state, old_bundle = deploy.new_session(self.root)
             deploy.replace('install', old_session, old_state, old_bundle)
-            proof = Path(old_state['readback'])
-            self.assertFalse((proof / 'readback.carplay_audio_service').exists())
             old_manifest = (old_bundle / 'SHA256SUMS').read_bytes()
             (self.source / 'profile-targets.txt').write_bytes(self.current_contract())
             self.refresh_source()
@@ -250,13 +209,12 @@ class DeployTest(unittest.TestCase):
             deploy.replace('install', session, state, bundle)
             self.assertEqual(sum(call[0] == 'scp' and not call[2].startswith('mmi:')
                                  for call in self.calls), 1)
-            self.assertTrue((Path(state['readback']) / 'readback.carplay_audio_service').is_file())
             self.assertEqual((old_bundle / 'SHA256SUMS').read_bytes(), old_manifest)
-            deploy.verify(proof, 'install', expected=old_bundle)
+            deploy.verify(old_bundle, expected=old_bundle)
             deploy.replace('restore', session, state, bundle)
-            self.assertEqual((Path(state['readback']) / 'readback.carplay_audio_service.absent').read_bytes(), b'absent\n')
+            self.assertEqual(state['phase'], 'restored')
 
-    def test_update_requires_verified_previous_bytes_and_same_contract(self):
+    def test_update_requires_intact_previous_bundle_and_same_contract(self):
         with patch.object(deploy, 'transport', side_effect=self.transport):
             old_session, old_state, old_bundle = deploy.new_session(self.root)
             deploy.replace('install', old_session, old_state, old_bundle)
@@ -269,8 +227,8 @@ class DeployTest(unittest.TestCase):
                 deploy.prepare_install(self.root)
             (self.source / name).write_bytes(before)
             self.refresh_source()
-        (Path(old_state['readback']) / 'readback.carplay_manager').write_bytes(b'corrupt proof')
-        with self.assertRaisesRegex(ValueError, 'installed readback differs'):
+        (old_bundle / 'carplay_manager').write_bytes(b'corrupt retained bundle')
+        with self.assertRaisesRegex(ValueError, 'Bundle SHA-256 mismatch'):
             deploy.prepare_install(self.root)
         self.assertEqual(self.calls, [])
 
@@ -332,7 +290,8 @@ class DeployTest(unittest.TestCase):
             deploy.replace('install', session, state, bundle)
             self.assertEqual(state['phase'], 'installed')
             self.assertEqual(len([a for a in self.calls if a[0] == 'scp' and not a[2].startswith('mmi:')]), 1)
-            self.assertEqual(len([a for a in self.calls if a[0] == 'scp' and a[2].startswith('mmi:')]), 1)
+            self.assertFalse(any(a[0] == 'scp' and a[2].startswith('mmi:') for a in self.calls))
+            self.assertIn('completed_at', state)
             # Rebuild cannot change the retained original/restore package.
             (self.source / 'libsi_wireless.so').write_bytes(b'new build')
             before_collect = len(self.calls)
@@ -356,7 +315,7 @@ class DeployTest(unittest.TestCase):
                               'capture.' + deploy.SYSTEM_LOG, 'capture.' + deploy.MANAGER_FALLBACK_LOG})
             self.assertEqual((Path(state['capture']) / 'capture.carplay-si-hook.log').read_text(),
                              'log /tmp/carplay-si-hook.log\n')
-            self.assertEqual(Path(state['readback']).name.split('.')[0], 'readback-install')
+            self.assertNotIn('readback', state)
             self.assertEqual(deploy.load(session)[1]['capture'], state['capture'])
             deploy.replace('restore', session, state, bundle)
             self.assertEqual(state['phase'], 'restored')
@@ -390,10 +349,6 @@ class DeployTest(unittest.TestCase):
             self.assertIn('test ! -e /tmp/carplay_video_auto.install-lock', cleanups[0][-1])
             self.assertIn('mount -ur /net/mmx/mnt/app', cleanups[0][-1])
             self.assertTrue(bundle.is_dir())
-            proof = Path(state['readback'])
-            self.assertTrue(proof.is_dir())
-            self.assertTrue(all(p.name.startswith('readback.') for p in proof.iterdir()))
-            self.assertFalse((proof / 'readback.libsi_wireless.so').exists())
             self.assertIn('rm -f ' + deploy.remote_path(bundle) + '/readback.*; sh ', commands)
 
     def current_contract(self):
@@ -413,7 +368,7 @@ class DeployTest(unittest.TestCase):
             hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + path.name + '\n'
             for path in sorted(self.source.iterdir()) if path.name != 'SHA256SUMS'))
 
-    def test_unified_single_transfers_and_grouped_readback(self):
+    def test_unified_single_transfers(self):
         self.unified_source()
         output = io.StringIO()
         with contextlib.redirect_stdout(output), patch.object(deploy, 'ROOT', self.root):
@@ -584,16 +539,6 @@ class DeployTest(unittest.TestCase):
             deploy.replace('restore', session, state, bundle)
             self.assertEqual(self.calls, [])
 
-    def test_restore_readback_failure_never_cleans_staging(self):
-        with patch.object(deploy, 'transport', side_effect=self.transport):
-            session, state, bundle = deploy.new_session(self.root)
-            self.corrupt_restore = True
-            with self.assertRaisesRegex(ValueError, 'Single-profile installed readback differs'):
-                deploy.replace('restore', session, state, bundle)
-            self.assertEqual(state['phase'], 'restore_started')
-            self.assertFalse(any('rm -rf ' in a[-1] for a in self.calls))
-            self.assertTrue(bundle.is_dir())
-
     def test_install_cleanup_failure_retries_on_collect_without_upload(self):
         with patch.object(deploy, 'transport', side_effect=self.transport):
             session, state, bundle = deploy.new_session(self.root)
@@ -608,30 +553,6 @@ class DeployTest(unittest.TestCase):
             self.assertEqual([call[0] for call in self.calls], ['ssh', 'ssh', 'scp', 'ssh'])
             self.assertEqual(state['remote_install_cleanup'], 'complete')
             self.assertTrue(bundle.is_dir())
-
-    def test_install_cleanup_requires_intact_local_proof(self):
-        with patch.object(deploy, 'transport', side_effect=self.transport):
-            session, state, bundle = deploy.new_session(self.root)
-            deploy.replace('install', session, state, bundle)
-        self.calls.clear()
-        (Path(state['readback']) / 'readback.carplay_manager').write_bytes(b'bad')
-        with patch.object(deploy, 'transport', side_effect=self.transport):
-            with self.assertRaisesRegex(ValueError, 'installed readback differs'):
-                deploy.cleanup_installed(session, state, bundle)
-        self.assertEqual(self.calls, [])
-
-    def test_install_readback_failure_never_cleans_staging(self):
-        real_verify = deploy.verify
-        def corrupt_readback(folder, mode=None, **kwargs):
-            if mode == 'install':
-                (Path(folder) / 'readback.carplay_manager').write_bytes(b'bad')
-            return real_verify(folder, mode, **kwargs)
-        with patch.object(deploy, 'transport', side_effect=self.transport), patch.object(deploy, 'verify', side_effect=corrupt_readback):
-            session, state, bundle = deploy.new_session(self.root)
-            with self.assertRaisesRegex(ValueError, 'installed readback differs'):
-                deploy.replace('install', session, state, bundle)
-        self.assertEqual(state['phase'], 'install_started')
-        self.assertFalse(any('/readback.*; fi' in call[-1] for call in self.calls))
 
     def test_collect_reclaims_historical_verified_superseded_payloads(self):
         with patch.object(deploy, 'transport', side_effect=self.transport):
@@ -715,13 +636,13 @@ class DeployTest(unittest.TestCase):
         with patch.object(deploy, 'transport', side_effect=self.transport):
             session, state, bundle = deploy.new_session(self.root)
             deploy.replace('install', session, state, bundle)
-        self.assertEqual([call[0] for call in self.calls], ['ssh', 'scp', 'ssh', 'scp', 'ssh'])
+        self.assertEqual([call[0] for call in self.calls], ['ssh', 'scp', 'ssh', 'ssh'])
         command = self.calls[-1][-1]
         staged = self.root / 'staged'
         shutil.copytree(bundle, staged)
         (staged / 'capture.carplay-manager.log').write_text('keep capture')
         (staged / 'unknown').write_text('keep unknown')
-        (staged / 'readback.carplay_manager').write_text('verified remotely')
+        (staged / 'readback.report').write_text('installer report')
         command = command.replace(deploy.remote_path(bundle), str(staged))
         locks = [self.root / name for name in ('video-lock', 'bt-lock', 'manager-lock')]
         for remote, local in zip(('/tmp/carplay_video_auto.install-lock',
@@ -756,14 +677,10 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(run(), 0)  # Retry after ambiguous success.
         deploy.verify(bundle, expected=bundle)  # Full local recovery retained.
 
-    def test_cleanup_requires_restore_proof(self):
+    def test_cleanup_requires_completed_restore(self):
         session, state, bundle = deploy.new_session(self.root)
         with patch.object(deploy, 'transport') as transport:
-            with self.assertRaisesRegex(ValueError, 'verified restore'):
-                deploy.cleanup_restored(session, state, bundle)
-            state['phase'] = 'restored'
-            state['readback'] = str(self.root / 'foreign-proof')
-            with self.assertRaisesRegex(ValueError, 'outside the retained session'):
+            with self.assertRaisesRegex(ValueError, 'completed restore'):
                 deploy.cleanup_restored(session, state, bundle)
             transport.assert_not_called()
 

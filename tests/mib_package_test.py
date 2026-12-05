@@ -118,11 +118,11 @@ class SdInstallerTest(SdFixture):
         with self.assertRaisesRegex(ValueError, 'differs'):
             single.verify_report(report, 'install', self.sd, crc_text)
 
-    def test_hooks_staging_still_requires_readback_links(self):
+    def test_hooks_staging_installs_without_links_and_writes_report(self):
         result = subprocess.run(['sh', str(self.script), 'install'], capture_output=True, text=True, env=self.env)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Cannot stage readback link', result.stderr)
-        self.assert_base()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(p.name for p in self.bundle.glob('readback.*')), ['readback.report'])
+        single.verify_report(self.bundle / 'readback.report', 'install', self.bundle, crc_text)
 
     def test_check_classifies_and_changes_nothing(self):
         self.copy_to_sd()

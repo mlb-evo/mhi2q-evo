@@ -211,31 +211,3 @@ def augment(sources, root):
 
 def write_contract(stage, factory):
     (stage / 'profile-targets.txt').write_bytes(contract_bytes(factory))
-
-
-def verify_readback(folder, mode, expected, sha):
-    removed = removed_on_install(expected) if mode == 'install' else factory_absent(expected)
-    for name, target, permissions in retained_targets(expected):
-        if name in removed:
-            marker = folder / ('readback.' + name + '.absent')
-            if marker.is_symlink() or marker.read_bytes() != b'absent\n':
-                raise ValueError('Missing native SI absence readback: ' + name)
-            if (folder / ('readback.' + name)).exists():
-                raise ValueError('Conflicting native SI readback: ' + name)
-        elif mode == 'restore':
-            proof = folder / ('readback.' + name)
-            sha(proof)  # regular file, not a link
-            if cksum(proof.read_bytes()) != factory_cksums(expected)[name]:
-                raise ValueError('Single-profile installed readback differs: ' + name)
-        elif sha(folder / ('readback.' + name)) != sha(expected / name):
-            raise ValueError('Single-profile installed readback differs: ' + name)
-    report = folder / REPORT
-    if report.is_file() and not report.is_symlink():
-        import subprocess
-        verify_report(report, mode, expected,
-                      lambda data: subprocess.check_output(['cksum'], input=data).decode())
-    # Frozen pre-migration sessions still require their original identity proof.
-    if mode == 'install' and (expected / 'identity.bin').is_file() and (
-            sha(folder / 'readback.identity.bin') != sha(expected / 'identity.bin')):
-        raise ValueError('Persistent receiver identity differs')
-

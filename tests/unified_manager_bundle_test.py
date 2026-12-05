@@ -12,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import unified_manager_bundle as bundle
 import package_native_wireless as package
-import verify_native_wireless_readback as readback
 
 
 class BundleTest(unittest.TestCase):
@@ -106,34 +105,6 @@ class BundleTest(unittest.TestCase):
             source.write_bytes(b'changed after build')
             with self.assertRaisesRegex(ValueError, 'Source changed since compilation'):
                 bundle.sources(self.root, self.root / 'baseline', self.hook)
-
-    def test_readback_requires_full_bytes_and_unambiguous_absence(self):
-        expected = self.root / 'bundle'
-        output = self.root / 'readback'
-        expected.mkdir()
-        output.mkdir()
-        for name in bundle.MANAGED:
-            (expected / name).write_bytes(('replacement ' + name).encode())
-            (output / ('readback.' + name)).write_bytes((expected / name).read_bytes())
-            if name == 'smartphone_integrator.json':
-                (expected / (name + '.original')).write_bytes(b'complete original config')
-            else:
-                (expected / (name + '.absent')).write_bytes(b'absent\n')
-        bundle.verify_readback(output, 'install', expected, readback.sha)
-        (output / 'readback.carplay_manager').write_bytes(b'truncated')
-        with self.assertRaisesRegex(ValueError, 'full-file readback differs'):
-            bundle.verify_readback(output, 'install', expected, readback.sha)
-        for name in bundle.MANAGED:
-            raw = output / ('readback.' + name)
-            if name == 'smartphone_integrator.json':
-                raw.write_bytes((expected / (name + '.original')).read_bytes())
-            else:
-                raw.unlink()
-                (output / ('readback.' + name + '.absent')).write_bytes(b'absent\n')
-        bundle.verify_readback(output, 'restore', expected, readback.sha)
-        (output / 'readback.carplay_manager').symlink_to(output / 'missing')
-        with self.assertRaisesRegex(ValueError, 'absence readback differs'):
-            bundle.verify_readback(output, 'restore', expected, readback.sha)
 
 
 if __name__ == '__main__':

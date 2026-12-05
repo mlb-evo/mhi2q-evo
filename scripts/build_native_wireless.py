@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import native_wireless_recovery as recovery
 import single_profile_bundle as single
 import package_mib
-from verify_native_wireless_readback import verify
+from verify_native_wireless_bundle import verify
 from bt_bootstrap_bundle import validate_unified, validate_sources
 
 

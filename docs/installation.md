@@ -88,9 +88,9 @@ end any calls while files are replaced.
 The wrapper remounts the app partition, uploads the whole bundle to
 `/mnt/app/root/hooks/` with one recursive SCP and runs the installer. The
 installer validates every file, dependency and input before replacing anything,
-using locks, stage checks and installed readback. The wrapper then downloads one
-grouped readback and compares it with the local package. After a verified
-install, restart the MMI normally.
+using locks and stage checks, then verifies each installed target on the unit.
+The installation is complete when the installer finishes without an error;
+nothing is downloaded back. Then restart the MMI normally.
 
 Each run creates a frozen session under `local_logs/native-si-deploy.ID`. Keep it.
 
@@ -264,21 +264,11 @@ scp -O -r build/p5092-native-wireless mmi:/mnt/app/root/hooks/
    sh /mnt/app/root/hooks/p5092-native-wireless/install_native_wireless.sh install
    ```
 
-4. Before restarting, read back the whole directory and verify it on the host:
-
-```sh
-scp -O -r mmi:/mnt/app/root/hooks/p5092-native-wireless build/native-si-install-readback
-python3 scripts/verify_native_wireless_readback.py build/native-si-install-readback --mode install
-```
+The installer verifies every target itself; a run without `STOP:` is complete.
 
 To restore by hand, run `install_native_wireless.sh restore` from the same
 uploaded bundle (append `--resume` only if a rollback explicitly kept its own
-locks), then verify:
-
-```sh
-scp -O -r mmi:/mnt/app/root/hooks/p5092-native-wireless build/native-si-restore-readback
-python3 scripts/verify_native_wireless_readback.py build/native-si-restore-readback --mode restore
-```
+locks).
 
 ## Checks in the car
 

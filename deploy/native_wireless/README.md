@@ -52,31 +52,26 @@ first, so a partial set never runs. The enable files of earlier builds are
 removed before the commit, which also stops earlier launchers from loading a
 mixed set during an update. Failure restores the complete factory
 files (from the copies on the unit) and absence. An incomplete rollback retains locks for explicit same-bundle
-`restore --resume`. The host freezes and retains the bundle and verifies grouped
-readback automatically. Persistent receiver identity is retained on restore.
+`restore --resume`. The host freezes and retains the bundle. A run that ends
+without an installer error completes the transaction; the host downloads
+nothing back (user decision 2026-12-05). The installer still writes
+`readback.report`, the cksum list of the installed targets, into its bundle
+directory. Persistent receiver identity is retained on restore.
 
-The grouped readback uses temporary symlinks to the installed targets and small
-absence files in the staging directory. The installer prepares these paths
-before replacement. Legacy SCP follows the links on the sender and downloads
-regular files, which the host checks against the frozen SHA-256 manifest. This
-removes the extra installed-payload copy from the app partition, about 14.4 MiB
-for the bundle in the 2026-11-29 disk-full capture. A link error stops the
-transaction before target replacement.
-
-Ordinary `deploy.sh install` also updates a verified current build directly.
-The host verifies the previous retained bundle/install proof and requires the
+Ordinary `deploy.sh install` also updates the installed current build directly.
+The host verifies the previous retained bundle and requires the
 same targets/framework/identity contract. It adds checksums of the previous
 complete payloads to the new frozen bundle; the installer accepts these exact
 bytes under the same locks, staging, recheck and rollback transaction. No old
 PF originals are fetched and no arbitrary installed bytes are accepted. One
-bundle upload and one automatic grouped readback complete the update; only one
+bundle upload and one installer run complete the update; only one
 normal restart is needed. Successful install or explicit restore supersedes the
 previous session while retaining its complete local recovery files. Failed or
 ambiguous updates retain recovery ownership and block another update. Failure
 after commit still rolls back to the reviewed base, not to the previous build.
 
 Old frozen sessions keep their own installers and original recovery semantics.
-On restore, the host clears partial `readback.*` from a matching staging
+On restore, the host clears leftover `readback.*` from a matching staging
 directory before the bundle upload if all installer locks are absent. It
 checks the session token and leaves captures, payloads and originals in place.
 See [the single runbook](../../docs/installation.md).

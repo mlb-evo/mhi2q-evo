@@ -11,8 +11,8 @@ restore  Return the head unit to the factory state (stock PF: no SSH).
          Old retained sessions keep their original pre-install recovery contract.
 
 Only collect/restore accept --session PATH. Without it, the current confirmed
-installation is selected automatically. Install performs its own byte readback;
-no preceding restore or separate readback command is needed. No build is performed.
+installation is selected automatically. The installer verifies every target on
+the unit; no preceding restore is needed. No build is performed.
 The user runs this command; the agent never connects to MMI. Local recovery bundles must be retained.
 HELP
 }

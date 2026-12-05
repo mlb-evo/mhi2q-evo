@@ -24,7 +24,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import single_profile_bundle as single
-from verify_native_wireless_readback import verify
+from verify_native_wireless_bundle import verify
 
 SOURCE = ROOT / 'build/p5092-native-wireless'
 OUTPUT = ROOT / 'build/p5092-native-wireless-mib'

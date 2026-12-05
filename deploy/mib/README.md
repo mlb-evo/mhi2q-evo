@@ -45,10 +45,9 @@ installer's `readback.report` in `mod/mhi2q-evo-logs/`. Back is ignored while
 install or restore runs. Restore needs the card for the installer; the factory
 files come from the `TARGET.original` copies install keeps on the unit.
 
-The installer creates readback symlinks only when the bundle is staged in
-`/mnt/app/root/hooks` (SSH upload); FAT cannot hold them. In both cases it
-writes `readback.report` (cksum of every installed target). Verify a report
-brought back from the card against the retained bundle:
+The installer writes `readback.report` (cksum of every installed target) on
+the card as well as in SSH staging. Verify a report brought back from the card
+against the retained bundle:
 
 ```sh
 python3 scripts/verify_mib_report.py /path/to/report build/p5092-native-wireless-mib/mod/mhi2q-evo --mode install

@@ -330,7 +330,7 @@ Wireless installation replaces the four complete PF boot profiles from
 `deploy/wireless/firewall/`; it does not require an earlier matching PF installation
 or matching active RAM copy. Their single reviewed `.original` copies in that
 directory are used for recovery; installed originals are not downloaded or saved
-per session. Stage and installed readback verify only uploaded bytes. Reboot loads
+per session. Stage and installed checks verify only uploaded bytes. Reboot loads
 these rules. Bluetooth restore leaves standard PF rules installed. The automatic
 bundle also installs these profiles, with its own original backup/restore path.
 Legacy sessions marked `firewall_required` remain unsupported.

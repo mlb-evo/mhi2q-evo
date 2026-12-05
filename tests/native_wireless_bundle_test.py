@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local package/readback boundaries, private fixture bytes only; no transport."""
+"""Local package/bundle boundaries, private fixture bytes only; no transport."""
 import hashlib
 from pathlib import Path
 import sys
@@ -10,7 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import package_native_wireless as package
-import verify_native_wireless_readback as readback
+import verify_native_wireless_bundle as bundle
 
 
 class BundleTest(unittest.TestCase):
@@ -59,65 +59,31 @@ class BundleTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     package.validate_main_presentation(service, decoder)
 
-    def test_complete_install_and_restore_readback_rejects_wrong_files(self):
+    def test_bundle_verification_rejects_changed_files_and_foreign_index(self):
         with tempfile.TemporaryDirectory() as name:
             expected, received = Path(name) / 'expected', Path(name) / 'received'
             expected.mkdir()
             received.mkdir()
-            names = set(readback.INSTALL) | {'smartphone_integrator.original', 'btstack.original',
-                                           'carplay_hook.jar.original', 'carplay_hook.jar.alternate.original'}
-            names |= set(readback.VIDEOS) | {n + '.original' for n in readback.PFS + readback.VIDEOS}
+            names = ('si_loader_launcher', 'libsi_wireless.so', 'carplay_hook.jar')
             for n in names:
                 (expected / n).write_bytes(('private-fixture:' + n).encode())
-            index = ''.join(hashlib.sha256((expected / n).read_bytes()).hexdigest() + '  ' + n + '\n' for n in sorted(names))
+            index = ''.join(hashlib.sha256((expected / n).read_bytes()).hexdigest() + '  ' + n + '\n'
+                            for n in sorted(names))
             (expected / 'SHA256SUMS').write_text(index)
-            # Install/restore download only installed-file copies, not the bundle.
-            for n in readback.INSTALL + readback.VIDEOS:
-                (received / ('readback.' + n)).write_bytes((expected / n).read_bytes())
-            for n, original in (('smartphone_integrator.stock', 'smartphone_integrator.original'),
-                                ('btstack.stock', 'btstack.original'),
-                                ('carplay_hook.jar.before-native-si', 'carplay_hook.jar.alternate.original')):
-                (received / ('readback.' + n)).write_bytes((expected / original).read_bytes())
-            readback.verify(received, 'install', expected)
-            missing = received / 'readback.si_wireless.enabled'
-            missing.unlink()
-            with self.assertRaisesRegex(ValueError, 'Missing/nonregular file'):
-                readback.verify(received, 'install', expected)
-            missing.write_bytes((expected / 'si_wireless.enabled').read_bytes())
-            local = expected / 'si_wireless.enabled'
-            local.write_bytes(b'changed local authority')
-            with self.assertRaisesRegex(ValueError, 'Bundle SHA-256 mismatch'):
-                readback.verify(received, 'install', expected)
-            local.write_bytes(missing.read_bytes())
-            for n in readback.VIDEOS:
-                installed = received / ('readback.' + n)
-                installed.write_bytes(b'wrong installed video')
-                with self.assertRaisesRegex(ValueError, 'Installed full-file mismatch: ' + n):
-                    readback.verify(received, 'install', expected)
-                installed.write_bytes((expected / n).read_bytes())
-            bad = received / 'readback.libsi_wireless.so'
-            bad.write_bytes(b'wrong installed library')
-            with self.assertRaisesRegex(ValueError, 'Installed full-file mismatch'):
-                readback.verify(received, 'install', expected)
-            for n in ('smartphone_integrator.original', 'btstack.original') + tuple(n + '.original' for n in readback.PFS + readback.VIDEOS):
-                (received / ('readback.' + n)).write_bytes((expected / n).read_bytes())
-            restored = received / 'readback.carplay_hook.jar.restored'
-            restored.write_bytes((expected / 'carplay_hook.jar.alternate.original').read_bytes())
-            readback.verify(received, 'restore', expected)
-            for n in readback.VIDEOS:
-                original = received / ('readback.' + n + '.original')
-                original.write_bytes(b'wrong restored video')
-                with self.assertRaisesRegex(ValueError, 'Installed full-file mismatch: ' + n):
-                    readback.verify(received, 'restore', expected)
-                original.write_bytes((expected / (n + '.original')).read_bytes())
-            restored.write_bytes((expected / 'carplay_hook.jar.original').read_bytes())
-            with self.assertRaisesRegex(ValueError, 'actual pre-native backup'):
-                readback.verify(received, 'restore', expected)
             for p in expected.iterdir():
                 (received / p.name).write_bytes(p.read_bytes())
+            bundle.verify(received, expected)
+            changed = received / 'libsi_wireless.so'
+            changed.write_bytes(b'changed bytes')
+            with self.assertRaisesRegex(ValueError, 'Bundle SHA-256 mismatch'):
+                bundle.verify(received, expected)
+            changed.unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing/nonregular file'):
+                bundle.verify(received, expected)
+            changed.write_bytes((expected / 'libsi_wireless.so').read_bytes())
             (received / 'SHA256SUMS').write_text('foreign index\n')
             with self.assertRaisesRegex(ValueError, 'Checksum index differs'):
-                readback.verify(received, None, expected)
+                bundle.verify(received, expected)
 
     def test_java_cleanup_preserves_independent_classes_and_target(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -156,7 +122,7 @@ class BundleTest(unittest.TestCase):
         # manual factory restore.
         self.assertEqual(sorted(uploads), ['scp -O -r build/native-wireless-recovery mmi:/mnt/app/root/hooks/',
                                            'scp -O -r build/p5092-native-wireless mmi:/mnt/app/root/hooks/'])
-        self.assertEqual(len(commands), 4)  # two uploads; one grouped readback per install/restore
+        self.assertEqual(len(commands), 2)  # uploads only; the installer verifies on the unit
         self.assertTrue(all(' -r ' in command for command in commands))
         self.assertTrue(all('mmi:/tmp/' not in command for command in commands))
 

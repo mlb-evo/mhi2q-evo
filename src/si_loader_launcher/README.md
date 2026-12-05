@@ -18,7 +18,7 @@ therefore perform no hook work.
 
 The independent `--cksum FILE` mode outputs POSIX CRC and size for installer
 verification. It starts no worker and writes no log. Installation uses full
-files, an exclusive lock, verified staging and installed readback. Hardware
+files, an exclusive lock, verified staging and installed-target checks. Hardware
 validation of the launcher/loader/cache behavior is still required.
 
 

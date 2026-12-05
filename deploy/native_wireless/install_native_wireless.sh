@@ -7,8 +7,7 @@
 # A missing copy is created only from the unchanged factory file.
 # check only classifies the installed files against this bundle; it changes nothing.
 # The bundle may run from its app-partition staging directory (SSH upload) or
-# from an M.I.B. SD card. Readback links exist only in app-partition staging;
-# FAT cannot hold them, so both write the readback.report checksum list.
+# from an M.I.B. SD card. Both write the readback.report checksum list.
 set -eu
 LD_LIBRARY_PATH=/eso/lib:/mnt/app/usr/lib:/mnt/app/armle/lib:/mnt/app/armle/lib/dll:/mnt/app/armle/usr/lib
 export LD_LIBRARY_PATH
@@ -259,23 +258,7 @@ while IFS='|' read -r name target permissions factory; do
         case "$target" in /mnt/system/etc/pf*.conf) "$PFCTL" -n -R -f "$path" || fail "PF syntax: $name";; esac
     fi
 done < "$B/profile-targets.txt"
-# Prepare grouped SCP paths while the transaction can still stop without
-# replacing firmware. Legacy SCP dereferences these links on the sender.
-# The host hashes the installed bytes it receives, and the installer verifies
-# the actual target separately while holding the install locks.
 rm -f "$B/readback.report"
-case "$B" in
-    "$H"/*)
-        while IFS='|' read -r name target permissions factory; do
-            proof=$B/readback.$name
-            rm -f "$proof" "$proof.absent"
-            if leaves_absent "$factory"; then
-                echo absent > "$proof.absent" || fail "Cannot stage absence proof: $name"
-            else
-                ln -s "$target" "$proof" && [ -L "$proof" ] || fail "Cannot stage readback link: $name"
-            fi
-        done < "$B/profile-targets.txt";;
-esac
 # Verify the captured target state again after all staging, before any replacement.
 while IFS='|' read -r expected target; do
     if [ "$expected" = absent ]; then absent "$target" || fail "Target appeared: $target";

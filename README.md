@@ -83,7 +83,7 @@ Questions, feedback and news: Telegram channel **[@mhi2qevo](https://t.me/mhi2qe
 **Safe installation**
 
 - One reproducible package, with complete-file replacements, pinned hashes,
-  installer locks, readback verification and full restore to the reviewed base.
+  installer locks, on-unit verification and full restore to the reviewed base.
   Firmware boot scripts and the stock framework configuration are never modified.
 
 ## How it differs from other solutions

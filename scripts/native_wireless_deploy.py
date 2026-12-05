@@ -9,9 +9,10 @@ import shlex
 import shutil
 import sys
 import subprocess
+import time
 
 from hu_deploy_transport import main as transport, capture as transport_capture
-from verify_native_wireless_readback import verify
+from verify_native_wireless_bundle import verify
 import unified_manager_bundle as unified_bundle
 import single_profile_bundle as single
 
@@ -115,11 +116,8 @@ def prepare_install(root=ROOT):
         raise ValueError('Previous update is unfinished; recover with --session ' + str(pending[0]))
     previous = load(installed[0]) if installed else None
     if previous:
+        # The previous installer finished without error; its bundle is the authority.
         old_session, old_state, old_bundle = previous
-        proof = Path(old_state['readback']).resolve()
-        if proof.parent != old_session:
-            raise ValueError('Previous installation proof is outside its retained session')
-        verify(proof, 'install', expected=old_bundle)
         source = root / 'build/p5092-native-wireless'
         verify(source, expected=source)
         single.validate_update_contract(old_bundle, source)
@@ -128,7 +126,7 @@ def prepare_install(root=ROOT):
                 raise ValueError('Previous installation contract differs: ' + name)
     session, state, bundle = new_session(root)
     if previous:
-        # Accept only the exact payloads of the locally verified previous build.
+        # Accept only the exact payloads of the previous installed build.
         # No installed originals/PF policies are captured or fetched from the HU.
         # Targets the previous build did not install are expected absent.
         for name, _, _ in single.TARGETS:
@@ -143,7 +141,7 @@ def prepare_install(root=ROOT):
         state['previous_session'] = str(old_session)
         save(session, state)
         verify(bundle, expected=bundle)
-        print('Update over verified build: ' + str(old_session), flush=True)
+        print('Update over installed build: ' + str(old_session), flush=True)
     return session, state, bundle
 
 
@@ -154,7 +152,7 @@ def supersede_previous(session, state):
     if old_state['phase'] == 'superseded' and old_state.get('superseded_by') == str(session):
         return
     if old_state['phase'] != 'installed':
-        raise ValueError('Previous session changed; new installation proof retained: ' + str(session))
+        raise ValueError('Previous session changed; new installation session retained: ' + str(session))
     old_state['phase'] = 'superseded'
     old_state['superseded_by'] = str(session)
     save(previous, old_state)
@@ -194,23 +192,9 @@ def upload(bundle, action='install'):
     run('scp', '-r', str(upload_source), 'mmi:/mnt/app/root/hooks/')
 
 
-def readback(session, bundle, mode):
-    destination = session / ('readback-' + mode + '.' + secrets.token_hex(8))
-    destination.mkdir(mode=0o700)
-    print('Download installed-file verification only (readback.*): ' + str(destination), flush=True)
-    run('scp', '-r', 'mmi:' + remote_path(bundle) + '/readback.*', str(destination))
-    verify(destination, mode, expected=bundle)
-    return str(destination)
-
-
 def cleanup_restored(session, state, bundle):
     if state['phase'] != 'restored':
-        raise ValueError('Cleanup requires verified restore')
-    # Re-check the retained proof before deletion, including on a cleanup retry.
-    proof = Path(state['readback']).resolve()
-    if proof.parent != session.resolve():
-        raise ValueError('Restore readback is outside the retained session')
-    verify(proof, 'restore', expected=bundle)
+        raise ValueError('Cleanup requires a completed restore')
     if state.get('remote_cleanup') == 'complete':
         return
     state['remote_cleanup'] = 'started'
@@ -226,29 +210,25 @@ def cleanup_restored(session, state, bundle):
     try:
         run('ssh', 'mmi', command)
     except RuntimeError as exc:
-        raise RuntimeError('Restore readback verified, but staging cleanup failed or is unknown. '
+        raise RuntimeError('Restore completed, but staging cleanup failed or is unknown. '
                            'Repeat restore with this same --session to retry cleanup only; '
-                           'local bundle and readback retained. ' + str(exc)) from exc
+                           'local bundle retained. ' + str(exc)) from exc
     state['remote_cleanup'] = 'complete'
     save(session, state)
     print('Removed restored session staging bundle: ' + remote_path(bundle), flush=True)
 
 
 def cleanup_installed(session, state, bundle):
-    """Reclaim verified payloads, retaining the token/directory used by collect."""
+    """Reclaim installed payloads, retaining the token/directory used by collect."""
     if state['phase'] not in ('installed', 'superseded'):
-        raise ValueError('Cleanup requires verified installation')
-    proof = Path(state['readback']).resolve()
-    if proof.parent != session.resolve():
-        raise ValueError('Install readback is outside the retained session')
-    verify(proof, 'install', expected=bundle)
+        raise ValueError('Cleanup requires a completed installation')
     if state.get('remote_install_cleanup') == 'complete':
         return
     state['remote_install_cleanup'] = 'started'
     save(session, state)
     remote = remote_path(bundle)
     q = shlex.quote(remote)
-    # Delete only known uploaded files and verified readbacks. Keep captures,
+    # Delete only known uploaded files and the installer report. Keep captures,
     # unknown files and the marker; no remote glob may select sibling bundles.
     files = ' '.join(shlex.quote(remote + '/' + path.name)
                      for path in sorted(bundle.iterdir()) if path.name != 'transaction-token')
@@ -262,9 +242,9 @@ def cleanup_installed(session, state, bundle):
     try:
         run('ssh', 'mmi', command)
     except RuntimeError as exc:
-        raise RuntimeError('Installation readback verified, but staging cleanup failed or is unknown. '
+        raise RuntimeError('Installation completed, but staging cleanup failed or is unknown. '
                            'Run collect with this same --session to retry cleanup without reinstalling; '
-                           'local bundle and readback retained. ' + str(exc)) from exc
+                           'local bundle retained. ' + str(exc)) from exc
     state['remote_install_cleanup'] = 'complete'
     save(session, state)
     print('Removed installed staging payloads (collection marker retained): ' + remote, flush=True)
@@ -290,11 +270,13 @@ def stale_remote(current):
         state = json.loads(path.read_text())
         if state.get('kind') == SESSION_KIND:
             states.append((path.parent.resolve(), state, path.stat().st_mtime))
-    # The newest verified install/restore proof makes older interrupted
-    # attempts obsolete: recovery always uploads the complete local bundle.
-    proofs = [Path(state['readback']).stat().st_mtime for _, state, _ in states
-              if state.get('readback') and Path(state['readback']).is_dir()]
-    newest = max(proofs, default=None)
+    # The newest completed install/restore makes older interrupted attempts
+    # obsolete: recovery always uploads the complete local bundle.
+    # Sessions from builds with host readback record completion as their proof directory.
+    completed = [state['completed_at'] if 'completed_at' in state else Path(state['readback']).stat().st_mtime
+                 for _, state, _ in states
+                 if 'completed_at' in state or (state.get('readback') and Path(state['readback']).is_dir())]
+    newest = max(completed, default=None)
     rows = []
     for session, state, changed in states:
         if session == current.resolve() or state.get('remote_reclaim') == 'complete':
@@ -343,7 +325,7 @@ def reclaim_stale(current):
 def replace(action, session, state, bundle):
     if action == 'restore' and state['phase'] == 'restored':
         cleanup_restored(session, state, bundle)
-        print('Restore already verified; local session retained: ' + str(session))
+        print('Restore already completed; local session retained: ' + str(session))
         return
     state['phase'] = action + '_started'
     save(session, state)  # Persist before the first remote operation, including ambiguous failure.
@@ -357,12 +339,13 @@ def replace(action, session, state, bundle):
         command += 'resume=; if [ -f /tmp/carplay_video_auto.install-lock ] && [ -f /mnt/app/eso/bin/apps/btstack.loader-lock ] && '
         command += '[ "$(cat /tmp/carplay_video_auto.install-lock)" = {t} ] && [ "$(cat /mnt/app/eso/bin/apps/btstack.loader-lock)" = {t} ]; then resume=--resume; fi; '.format(t=shlex.quote(state['token']))
         resume = ' $resume'
-    # Discard only staging verification copies, never originals or captures.
-    # This also prevents old install readbacks joining a retained-session restore.
+    # Discard only a previous installer report or readback files left by older
+    # builds, never originals or captures.
     command += 'rm -f {q}/readback.*; sh {q}/install_native_wireless.sh {action}{resume}'.format(q=q, action=action, resume=resume)
+    # The installer verifies every target under its locks; success completes the transaction.
     run('ssh', 'mmi', command)
-    state['readback'] = readback(session, bundle, action)
     state['phase'] = 'installed' if action == 'install' else 'restored'
+    state['completed_at'] = time.time()
     save(session, state)
     supersede_previous(session, state)
     if action == 'restore':
@@ -370,14 +353,14 @@ def replace(action, session, state, bundle):
     else:
         cleanup_installed(session, state, bundle)
         cleanup_superseded(session)
-    print('Verified %s. Restart MMI normally with USB disconnected. HU validation still required.' % action)
+    print('Completed %s. Restart MMI normally with USB disconnected. HU validation still required.' % action)
     print('Session: ' + str(session))
 
 
 def manager_fallback_capture_command(destination):
     target = shlex.quote(destination)
     # PID files are exclusive, boot-local diagnostics. Keep collection in the
-    # same recursive readback as the other logs; never follow symlinks.
+    # same recursive SCP as the other logs; never follow symlinks.
     return ('rm -f {target}; (umask 077; set -C; : > {target}); '
             'for manager_log in /tmp/carplay-manager.log.[0-9]*; do '
             'if [ -f "$manager_log" ] && [ ! -L "$manager_log" ]; then '
