@@ -145,6 +145,16 @@ python3 tools/firmware/compare_exit_junction.py $N/libPathfinderApp.so \
   $N/resources/app/au/eu/exitview/validityrules.xml /tmp/exit_identifier_dump
 ```
 
+`navigation/exit_junction.*` fills the junction lane data from a CarPlay lane
+panel, in place of the map lane connections the stock navigation core
+supplies. Directions use the core's 22.5-degree sectors (`0x1416F18`): an iAP2
+angle `a` maps to `((a + 180) * 100 + 1125) / 2250 & 15`, so straight ahead is
+8. Each lane connects to the sector of every arrow. Native lane 0 is the
+rightmost lane, and exit lanes are counted per direction in that order.
+Adapter policy, not stock data: the phone's recommended lanes become the forced
+lanes of the route direction. `tests/exit_junction_test.c` checks sample panels
+through the stock identifier construction.
+
 Keep implementation inside its owning library. Add a utility at this level only
 when multiple components need it. Both transports can share code within
 [carplay_manager](../carplay_manager/README.md).
