@@ -318,7 +318,6 @@ def package(baseline, migration_capture=None):
             p.chmod(0o600)
             crc = subprocess.check_output(['cksum'], input=p.read_bytes())
             (stage / (p.name + '.cksum')).write_bytes(crc)
-        single.write_luka_base(stage, ROOT, lambda data: subprocess.check_output(['cksum'], input=data))
         for name, target, permissions in single.TARGETS:
             if name not in single.RETIRED:
                 (stage / name).chmod(int(permissions, 8))

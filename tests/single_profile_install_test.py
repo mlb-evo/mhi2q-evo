@@ -18,9 +18,6 @@ def crc(path):
 
 class SingleProfileTest(unittest.TestCase):
     FACTORY = ('si_loader_launcher', 'bt_loader_launcher', 'smartphone_integrator.json', 'dsistartup.json')
-    LUKA = ('carplay_hook.jar', 'carplay_hook.jar.bak', 'smartphone_integrator.json', 'maneuver_render',
-            'libcarplay_hook.so', 'flag_atlas.rgba', 'carplay_startup.sh', 'carplay_processes.sh',
-            'carplay_cleanup.sh')
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -35,7 +32,7 @@ class SingleProfileTest(unittest.TestCase):
         self.targets = []
         # Factory state: restore returns these files and removes every other target.
         self.originals = {}
-        # A luka-dev unit before the first installation.
+        # The unit before the first installation: the factory state.
         self.initial = {}
         for name, target, permissions in single.TARGETS:
             path = self.root / target.lstrip('/')
@@ -52,10 +49,6 @@ class SingleProfileTest(unittest.TestCase):
                 self.initial[name] = data
             else:
                 (self.bundle / (name + '.absent')).write_bytes(b'absent\n')
-            if name in self.LUKA or name.startswith('pf.'):
-                data = ('luka-dev:' + name).encode()
-                (self.bundle / (name + single.LUKA_BASE)).write_bytes(subprocess.check_output(['cksum'], input=data))
-                self.initial[name] = data
             if name in self.initial:
                 path.write_bytes(self.initial[name])
         verifier = self.bundle / 'si_loader_launcher'
@@ -94,7 +87,7 @@ class SingleProfileTest(unittest.TestCase):
         self.script = self.bundle / 'install_native_wireless.sh'
         self.script.write_text(source.replace('set -eu\n', 'set -eu\nmount() { :; }\n', 1))
 
-    def test_augment_restores_factory_files_and_retires_luka_dev_files(self):
+    def test_augment_restores_factory_files_and_retires_unused_files(self):
         base = self.root / 'build/native-wireless-recovery'
         base.mkdir(parents=True)
         factory = {}
@@ -102,19 +95,14 @@ class SingleProfileTest(unittest.TestCase):
             if name in ('smartphone_integrator.json', 'dsistartup.json') or name.startswith('pf.'):
                 (base / name).write_bytes(b'factory ' + name.encode())
                 factory[target] = name
-        luka = {'/mnt/app/root/hooks/flag_atlas.rgba': 'flag_atlas.rgba.luka-base'}
-        (base / 'flag_atlas.rgba.luka-base').write_bytes(b'luka-dev artwork')
         sources = {
             'smartphone_integrator.original': base / 'smartphone_integrator',
             'btstack.original': base / 'btstack',
             'carplay_hook.jar.original': base / 'luka-dev jar',
-            'flag_atlas.rgba': base / 'flag_atlas.rgba.luka-base',
+            'flag_atlas.rgba': base / 'luka-dev artwork',
         }
-        with patch('native_wireless_recovery.verify', return_value={'targets': factory, 'luka_base': luka}):
+        with patch('native_wireless_recovery.verify', return_value={'targets': factory}):
             single.augment(sources, self.root)
-            stage = self.root / 'stage'
-            stage.mkdir()
-            single.write_luka_base(stage, self.root, lambda data: b'crc:' + data)
         for name in single.RETIRED:
             self.assertNotIn(name, sources)
             self.assertIn(name + '.retired', sources)
@@ -123,8 +111,6 @@ class SingleProfileTest(unittest.TestCase):
         self.assertIn('carplay_hook.jar.absent', sources)
         self.assertEqual(sources['smartphone_integrator.json.original'], base / 'smartphone_integrator.json')
         self.assertEqual(sources['pf.conf.original'], base / 'pf.conf')
-        self.assertEqual([p.name for p in stage.iterdir()], ['flag_atlas.rgba' + single.LUKA_BASE])
-        self.assertEqual((stage / ('flag_atlas.rgba' + single.LUKA_BASE)).read_bytes(), b'crc:luka-dev artwork')
         for name in single.RETIRED:
             (self.bundle / name).unlink(missing_ok=True)
         single.write_contract(self.bundle)
@@ -134,27 +120,33 @@ class SingleProfileTest(unittest.TestCase):
         self.assertIn('carplay_hook.jar.absent\t/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar\t'
                       'remove file absent from the factory state', rows)
 
-    def test_luka_dev_unit_installs_and_restores_the_factory_state(self):
+    def test_luka_dev_unit_is_rejected_before_any_change(self):
+        # Only the factory state, this payload or a verified previous build is accepted.
+        for name in ('carplay_hook.jar', 'carplay_startup.sh'):
+            target = dict((n, t) for n, t, _ in self.targets)[name]
+            target.write_bytes(b'luka-dev ' + name.encode())
+            self.initial[name] = b'luka-dev ' + name.encode()
+        result = self.run_action('install', False)
+        self.assertIn('Unknown target', result.stderr)
         self.assert_initial()
+
+    def test_factory_unit_installs_and_restores_the_factory_state(self):
         self.run_action('install')
         self.assert_installed()
         self.verify_readback('install')
         self.run_action('restore')
         self.assert_base()
         self.assertFalse((self.root / 'mnt/app/eso/hmi/lsd/jars/carplay_hook.jar').exists())
-        self.assertFalse((self.hooks / 'libcarplay_hook.so').exists())
         self.verify_readback('restore')
-        # Restore never returns the luka-dev files; a second restore is a no-op.
-        self.run_action('restore')
-        self.assert_base()
 
-    def test_factory_unit_installs_and_restores(self):
-        for name, target, _ in self.targets:
-            if name in self.originals:
-                target.write_bytes(self.originals[name])
-            elif target.exists():
-                target.unlink()
+    def test_update_removes_luka_dev_files_an_earlier_build_kept(self):
+        self.prepare_update()
+        # Earlier builds installed the luka-dev wrapper bytes unchanged.
+        wrapper = self.hooks / 'carplay_startup.sh'
+        wrapper.write_bytes(b'luka-dev wrapper kept by the previous build')
+        (self.bundle / 'carplay_startup.sh.previous.cksum').write_bytes(crc(wrapper))
         self.run_action('install')
+        self.assertFalse(wrapper.exists())
         self.assert_installed()
         self.run_action('restore')
         self.assert_base()
@@ -168,20 +160,12 @@ class SingleProfileTest(unittest.TestCase):
             (old / 'libcarplay_hook.so.retired').write_bytes(b'absent\n')
             (old / 'carplay_manager').write_bytes(b'old manager')
             self.assertEqual(single.previous_cksum(old, 'libcarplay_hook.so', crc), b'absent\n')
-            self.assertEqual(single.previous_cksum(old, 'carplay_hook.jar.bak', crc), b'absent\n')
             self.assertEqual(single.previous_cksum(old, 'carplay_manager', lambda data: data), b'old manager')
             (self.bundle / 'profile-targets.txt').write_bytes(single.contract_bytes(single.TARGETS))
             single.validate_update_contract(old, self.bundle)
-        (self.bundle / 'carplay_hook.jar.bak.absent').unlink()
-        with self.assertRaisesRegex(ValueError, 'Added target baseline must be absent: carplay_hook.jar.bak'):
+        (self.bundle / 'libcarplay_hook.so.absent').unlink()
+        with self.assertRaisesRegex(ValueError, 'Added target baseline must be absent: libcarplay_hook.so'):
             single.validate_update_contract(old, self.bundle)
-
-    def test_foreign_luka_dev_file_rejected_before_any_change(self):
-        (self.hooks / 'carplay_startup.sh').write_bytes(b'edited luka-dev wrapper')
-        result = self.run_action('install', False)
-        self.assertIn('Unknown target', result.stderr)
-        self.initial['carplay_startup.sh'] = b'edited luka-dev wrapper'
-        self.assert_initial()
 
     ENTRY = ('si_loader_launcher', 'bt_loader_launcher', 'carplay_hook.jar',
              'smartphone_integrator.json', 'dsistartup.json')

@@ -30,10 +30,9 @@ New installs always upload full recovery bytes. Compact upload projections and
 their cross-session recovery maps are removed. No installed staging directory
 from another experiment is an installation dependency.
 
-`native_wireless_recovery.py` supplies pinned factory originals and the accepted
-luka-dev `app.img` state to the full native rebuild and final package. It has no
-transport or standalone reset/cleanup entry point. Complete factory configs live
-under `deploy/native_wireless/factory/`, the luka-dev configs under
-`deploy/native_wireless/luka-base/` and `deploy/wireless/firewall/*.original`.
+`native_wireless_recovery.py` supplies pinned factory originals to the full
+native rebuild and final package. It has no transport or standalone
+reset/cleanup entry point. Complete factory configs live under
+`deploy/native_wireless/factory/`.
 The completed one-time reset sources/captures are archived locally; retained
 frozen deployment sessions still contain their own complete restore payloads.

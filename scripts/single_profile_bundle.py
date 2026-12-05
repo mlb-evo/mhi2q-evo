@@ -25,14 +25,11 @@ PRE_FACTORY_TARGETS = (
 )) + tuple((name, '/mnt/system/etc/' + name, '644') for name in
           ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'))
 RETIRED_DIO = ('libcarplay_hook.so', HOOK_TARGET + 'libcarplay_hook.so', '755')
-JAR_BACKUP = ('carplay_hook.jar.bak', '/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar.bak', '644')
-TARGETS = PRE_FACTORY_TARGETS[:-4] + (RETIRED_DIO, JAR_BACKUP) + PRE_FACTORY_TARGETS[-4:]
+TARGETS = PRE_FACTORY_TARGETS[:-4] + (RETIRED_DIO,) + PRE_FACTORY_TARGETS[-4:]
 # luka-dev files the profile does not use. Install and restore both remove them:
 # the bundle carries NAME.retired instead of a payload, and NAME.absent.
-RETIRED = ('carplay_hook.jar.bak', 'libcarplay_hook.so', 'carplay_startup.sh',
-           'carplay_processes.sh', 'carplay_cleanup.sh', 'flag_atlas.rgba')
-# NAME.luka-base.cksum: luka-dev app.img bytes accepted at a target before installation.
-LUKA_BASE = '.luka-base.cksum'
+RETIRED = ('libcarplay_hook.so', 'carplay_startup.sh', 'carplay_processes.sh',
+           'carplay_cleanup.sh', 'flag_atlas.rgba')
 # Earlier contracts; an installed build may still carry one of them. They also
 # listed the enable files and the retired DIO library libcarplay_hook.so.
 ENABLE_FILES = (('si_wireless.enabled', HOOK_TARGET + 'si_wireless.enabled', '444'),
@@ -64,7 +61,7 @@ def validate_update_contract(previous, current):
     if old_targets == new_targets:
         return
     # An update may only drop the enable files and add targets the factory
-    # state lacks: the audio service and the luka-dev files it removes.
+    # state lacks: the audio service and the retired DIO library it removes.
     if new_targets != TARGETS:
         raise ValueError('Previous installation contract differs: profile-targets.txt')
     for name, _, _ in set(new_targets) - set(old_targets):
@@ -123,16 +120,6 @@ def augment(sources, root):
                 'smartphone_integrator.json.stock', 'usb-migration.json'):
             sources.pop(name)
     return sources
-
-
-def write_luka_base(stage, root, crc):
-    """Checksums of the luka-dev app.img files: accepted before installation, never restored."""
-    import native_wireless_recovery as recovery
-    base = root / 'build/native-wireless-recovery'
-    luka = recovery.verify(base)['luka_base']
-    for name, target, permissions in TARGETS:
-        if target in luka:
-            (stage / (name + LUKA_BASE)).write_bytes(crc((base / luka[target]).read_bytes()))
 
 
 def write_contract(stage):

@@ -15,7 +15,8 @@ unchanged from the MU1329 `MHI2Q_ER_AUG22_P5092` update package (`MMX2QC`):
 
 The factory `smartphone_integrator.json` launches `dio_manager` directly. The
 stock PF profiles have no SSH (port 22) or SDIS allowances; those come from the
-luka-dev package (`../../wireless/firewall/*.original`). The factory app image
+luka-dev package; our installed profiles extend that policy
+(`../../wireless/firewall/*.original`). The factory app image
 has no `/mnt/app/root/hooks` files and no `carplay_hook.jar`; its
 `smartphone_integrator` and `btstack` match the pinned hashes in
 `scripts/native_wireless_recovery.py`.

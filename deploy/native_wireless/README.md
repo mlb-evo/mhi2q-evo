@@ -13,13 +13,14 @@ or dbg, so after a restore and reboot the unit is no longer reachable by SSH on
 those interfaces. Installation keeps SSH: its PF profiles extend the luka-dev
 policy.
 
-Units start from the luka-dev `app.img`. The installer accepts its files
-before installation (`NAME.luka-base.cksum`, sources in
-[`luka-base/`](luka-base/README.md)) but never restores them. The luka-dev files
-the profile does not use (`carplay_startup.sh`, `carplay_processes.sh`,
-`carplay_cleanup.sh`, `flag_atlas.rgba`, `libcarplay_hook.so` and
-`carplay_hook.jar.bak`) have no payload: the bundle carries `NAME.retired`, and
-install and restore both remove them. No preinstalled auto-video or old HU staging is
+Install accepts only the factory state, its own payload or the verified
+previous build recorded in `NAME.previous.cksum`. A unit still on the luka-dev
+`app.img` is rejected before any change. The luka-dev files earlier builds left
+in place and the profile does not use (`carplay_startup.sh`,
+`carplay_processes.sh`, `carplay_cleanup.sh`, `flag_atlas.rgba` and
+`libcarplay_hook.so`) have no payload: the bundle carries `NAME.retired`, and
+install and restore both remove them. `carplay_hook.jar.bak` from the luka-dev
+image is not a target and stays on the unit. No preinstalled auto-video or old HU staging is
 required. Only the human user executes the installer/transport.
 
 Source lists and installed destinations are owned by `scripts/single_profile_bundle.py`.

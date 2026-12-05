@@ -32,7 +32,7 @@ or firmware update package and place them at these paths:
 
 | Path | Contents |
 | --- | --- |
-| `../carplay-nav/MU1329-MHI2Q_ER_AUG22_P5092-JTB-07407.02.17119309C5/advanced/` | P5092 firmware update package; `MU1329-FW-images/MMX2/app/70/default/app.img` (with the luka-dev package) supplies the stock SI/BT executables and the accepted luka-dev files |
+| `../carplay-nav/MU1329-MHI2Q_ER_AUG22_P5092-JTB-07407.02.17119309C5/advanced/` | P5092 firmware update package; `MU1329-FW-images/MMX2/app/70/default/app.img` supplies the stock SI/BT executables (identical to the factory image) |
 | `local_logs/p5092-analysis/P5092-lsd.jar` | HMI `lsd.jxe` converted to a JAR, including the OSGi classes |
 | `local_logs/wireless-mediaconnector/files/eso/bin/apps/smartphone_integrator` | Stock `smartphone_integrator` |
 | `local_logs/wireless-btstack/files/eso/bin/apps/btstack` | Stock `btstack` |
@@ -77,6 +77,10 @@ fails the build.
 ./scripts/deploy.sh install
 ```
 
+The first install needs a unit in the factory state for every file the profile
+manages. A unit still on the luka-dev `app.img` (its `carplay_hook.jar`,
+`carplay_startup.sh` and other hook files) is rejected before any change.
+
 Before uploading, the script prints every replacement file with its destination
 path and purpose (`build/p5092-native-wireless/replacement-files.tsv`; the
 reverse list is `restore-files.tsv`). Disconnect USB/CarPlay and end any calls
@@ -96,7 +100,7 @@ Each run creates a frozen session under `local_logs/native-si-deploy.ID`. Keep i
 Run the same command for a newer build. No restore or intermediate restart is
 needed. The wrapper finds the one verified installed session and records the
 checksums of its replacement files in the new session. On the unit, the installer
-accepts only base bytes, the new bytes or those exact previous bytes. Any other
+accepts only factory bytes, the new bytes or those exact previous bytes. Any other
 file content stops the installation. After success, the previous session is
 marked `superseded` but kept.
 

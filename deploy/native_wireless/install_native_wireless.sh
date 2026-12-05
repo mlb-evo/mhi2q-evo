@@ -1,7 +1,7 @@
 #!/bin/sh
 # One native wireless SI profile; restore returns the factory state.
-# Units start from the luka-dev app.img: its files are accepted before install
-# (NAME.luka-base.cksum) and removed by both install and restore (NAME.retired).
+# Unused luka-dev files left by earlier builds are removed by both install and
+# restore (NAME.retired).
 set -eu
 LD_LIBRARY_PATH=/eso/lib:/mnt/app/usr/lib:/mnt/app/armle/lib:/mnt/app/armle/lib/dll:/mnt/app/armle/usr/lib
 export LD_LIBRARY_PATH
@@ -74,12 +74,11 @@ app_mounted=0
 original_matches() {
     if regular "$B/$1.original"; then verify "$2" "$B/$1.original.cksum"; else absent "$2"; fi
 }
-# Accepted target states: factory, this payload, the luka-dev app.img and, on
-# update, the previous build. An earlier build that lacked a target recorded it as absent.
+# Accepted target states: factory, this payload and, on update, the previous
+# build. An earlier build that lacked or removed a target recorded it as absent.
 known() {
     original_matches "$1" "$2" ||
         verify "$2" "$B/$1.cksum" ||
-        { regular "$B/$1.luka-base.cksum" && verify "$2" "$B/$1.luka-base.cksum"; } ||
         { [ "$previous" = 1 ] &&
             { verify "$2" "$B/$1.previous.cksum" ||
                 { [ "$(cat "$B/$1.previous.cksum")" = absent ] && absent "$2"; }; }; }
