@@ -85,9 +85,10 @@ def verify_package(stage_count=9):
     # The bundle carries factory checksums only; install keeps TARGET.original on the unit.
     if single.factory_cksums(package) != single.factory(ROOT):
         raise ValueError('Restore differs from the factory state')
-    carried = sorted(path.name for path in package.iterdir() if path.name.endswith(single.ORIGINAL_SUFFIX))
+    carried = sorted(path.name for path in package.iterdir()
+                     if path.name.endswith((single.ORIGINAL_SUFFIX, '.absent', '.retired')))
     if carried:
-        raise ValueError('Bundle carries factory files: ' + ', '.join(carried))
+        raise ValueError('Bundle carries factory files or markers: ' + ', '.join(carried))
     if 'carplay_hook.jar' not in absent:
         raise ValueError('Factory state has no carplay_hook.jar')
     artifacts = {
