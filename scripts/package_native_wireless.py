@@ -104,7 +104,7 @@ def build_id(token):
     return '%s%s %s build %s' % (commit, '-dirty' if dirty else '', stamp, token[:8])
 
 
-def package(baseline, migration_capture=None):
+def package(baseline):
     require(baseline is not None, 'Reviewed baseline is required')
     build = ROOT / 'build'
     native = build / 'si-wireless'
@@ -214,7 +214,7 @@ def package(baseline, migration_capture=None):
     require(wm.get('iap2_media_remote') == 'reference-hid-start-after-subscriptions-v1',
             'Current iAP2 HID startup missing')
     hook = (wireless / 'libbt_wireless.so').read_bytes()
-    managed_sources = unified_bundle.sources(ROOT, baseline, (native / 'libsi_wireless.so').read_bytes(), migration_capture)
+    managed_sources = unified_bundle.sources(ROOT, baseline, (native / 'libsi_wireless.so').read_bytes())
     core = managed_sources['carplay_manager'].read_bytes()
     require(b'connection_diagnostics=bounded-channel-history-v1' in core,
             'Embedded receiver connection diagnostics missing')

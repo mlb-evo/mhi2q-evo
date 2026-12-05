@@ -189,8 +189,7 @@ def augment(sources, root):
     sources.update({name: root / 'deploy/mib' / name for name in MENU_SCRIPTS})
     sources.pop('btstack.hook-host', None)
     for name in list(sources):
-        if name.endswith((ORIGINAL_SUFFIX, '.absent')) or name.startswith('dependency.') or name in (
-                'smartphone_integrator.json.stock', 'usb-migration.json'):
+        if name.endswith((ORIGINAL_SUFFIX, '.absent')) or name.startswith('dependency.'):
             sources.pop(name)
     return sources
 

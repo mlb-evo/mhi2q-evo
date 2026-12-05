@@ -1,9 +1,8 @@
-"""Host-only configuration/provenance tests. No head-unit transport."""
+"""Host-only manager artifact provenance tests. No head-unit transport."""
 import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import shutil
 import tempfile
 import unittest
 
@@ -18,7 +17,6 @@ class BundleTest(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        shutil.copytree(ROOT / 'deploy/carplay_manager', self.root / 'deploy/carplay_manager')
         self.artifacts = self.root / 'build/carplay-manager'
         self.artifacts.mkdir(parents=True)
         source = self.root / 'src/carplay_manager/carplay_manager.c'
@@ -31,20 +29,6 @@ class BundleTest(unittest.TestCase):
             (self.artifacts / name).write_bytes(data)
             manifest[name] = hashlib.sha256(data).hexdigest()
         (self.artifacts / 'manifest.json').write_text(json.dumps(manifest))
-
-    def test_unrelated_config_change_refused(self):
-        path = self.root / 'deploy/carplay_manager/smartphone_integrator.json'
-        text = path.read_text().replace('"watchdogTimeout":4000', '"watchdogTimeout":5000')
-        path.write_text(text)
-        with self.assertRaisesRegex(ValueError, 'Only CarPlay'):
-            package.validate_config(self.root / 'deploy/carplay_manager')
-        self.assertFalse((self.root / 'build/p5092-carplay-manager-review').exists())
-
-    def test_original_change_refused(self):
-        path = self.root / 'deploy/carplay_manager/smartphone_integrator.json.original'
-        path.write_bytes(path.read_bytes() + b'\n')
-        with self.assertRaisesRegex(ValueError, 'Captured SI'):
-            package.validate_config(self.root / 'deploy/carplay_manager')
 
     def test_changed_source_refused(self):
         (self.root / 'src/carplay_manager/carplay_manager.c').write_text('changed\n')

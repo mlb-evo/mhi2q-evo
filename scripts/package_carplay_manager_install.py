@@ -10,13 +10,11 @@ FRAMEWORK_SHA256 = '5c503205aaea54cbc021b153f42266a8e5f5d496763fbee0fa16f87815bd
 
 
 def validate_baseline(directory):
-    review.require(review.digest(directory / 'smartphone_integrator.json.original') ==
-                   review.CAPTURE_SHA256, 'Current captured SI config differs from reviewed original')
     for name, expected in (('smartphone_integrator.stock', SI_SHA256), ('btstack.stock', BT_SHA256)):
         review.require(review.digest(directory / name) == expected, 'Expected stock executable: ' + name)
     review.require(review.digest(directory / 'framework.json.stock') == FRAMEWORK_SHA256,
                    'Expected unchanged stock framework configuration')
-    selected = ['smartphone_integrator.stock', 'btstack.stock', 'framework.json.stock', 'smartphone_integrator.json.original']
+    selected = ['smartphone_integrator.stock', 'btstack.stock', 'framework.json.stock']
     for name in review.EXECUTABLES:
         original = directory / (name + '.original')
         absent = directory / (name + '.absent')

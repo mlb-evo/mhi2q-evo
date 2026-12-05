@@ -1,6 +1,4 @@
 """Full-file unified SI/manager package contract; all inputs are local."""
-import json
-
 import package_carplay_manager as manager
 from package_carplay_manager_install import validate_baseline
 
@@ -10,72 +8,50 @@ MANAGER_MARKERS = (b'--si-session', b'carplay_manager=unified_runtime transport=
                    b'connection_diagnostics=bounded-channel-history-v1')
 
 
-def validate_config(directory):
-    original = directory / (manager.CONFIG + '.original')
-    manager.require(manager.digest(original) == manager.CAPTURE_SHA256,
-                    'Captured unified SI configuration changed')
-    expected = manager.load_config(original)
-    child = expected['children']['carplay']
-    child['exec'] = 'carplay_manager'
-    child['cleanupScript'] = ''
-    child['params'] = '--si-session /tmp/carplay-manager-session.sock'
+FACTORY_CONFIG = 'deploy/native_wireless/factory/' + manager.CONFIG
+# The reviewed profile is the factory configuration with only these fields of
+# the CarPlay child changed: SI launches the manager directly instead of dio_manager.
+CARPLAY_CHILD = {
+    'exec': 'carplay_manager',
+    'path': manager.HOOKS.rstrip('/'),
+    'params': '--si-session /tmp/carplay-manager-session.sock',
+    'stopTimeout': 8000,
+    'restartDelay': 3000,
+    'cleanupScript': '',
+}
+
+
+def validate_config(directory, factory):
+    """directory holds the reviewed profile; factory is the factory configuration file."""
+    expected = manager.load_config(factory)
+    expected['children']['carplay'].update(CARPLAY_CHILD)
     manager.require(manager.load_config(directory / manager.CONFIG) == expected,
-                    'Unified profile may only change CarPlay exec, cleanup and SI session params')
+                    'Unified profile may only change the reviewed CarPlay child fields')
     manager.require((directory / 'unified-manager.profile').read_bytes() == PROFILE,
                     'Unsupported unified installer profile')
 
 
-def validate_binding(configuration, hook, executable):
-    validate_config(configuration)
+def validate_binding(configuration, factory, hook, executable):
+    validate_config(configuration, factory)
     manager.require((configuration / manager.CONFIG).read_bytes() in hook,
                     'SI hook does not embed the complete reviewed managed profile')
     manager.require(all(marker in executable for marker in MANAGER_MARKERS),
                     'Unified manager or embedded wireless core missing')
 
 
-def migration_sources(root, capture):
-    configuration = root / 'deploy/unified_manager'
-    pinned = json.loads((configuration / 'usb-migration.json').read_text())
-    manager.require(pinned.get('profile') == 'p5092-usb-control-20261014' and
-                    set(pinned.get('files', {})) == set(MANAGED),
-                    'Unsupported USB migration baseline')
-    result = {}
-    for name in MANAGED:
-        path = capture / ('migration.' + name)
-        manager.require(path.is_file() and not path.is_symlink(), 'Full migration capture required: ' + name)
-        manager.require(manager.digest(path) == pinned['files'][name],
-                        'USB migration capture differs from reviewed bytes: ' + name)
-        if name == manager.CONFIG:
-            reviewed = configuration / (name + '.usb-original')
-            manager.require(path.read_bytes() == reviewed.read_bytes(), 'USB configuration original differs')
-            result[name + '.original'] = reviewed
-        else:
-            result[name + '.original'] = path
-    result['usb-migration.json'] = configuration / 'usb-migration.json'
-    result[manager.CONFIG + '.stock'] = configuration / (manager.CONFIG + '.original')
-    return result
-
-
-def sources(root, baseline, si_hook, migration_capture=None):
+def sources(root, baseline, si_hook):
     manager.require(baseline is not None, 'Unified package requires full captured manager baseline')
     originals = validate_baseline(baseline)
     configuration = root / 'deploy/unified_manager'
     artifacts = manager.validate_artifacts(root)
-    validate_binding(configuration, si_hook, (artifacts / 'carplay_manager').read_bytes())
+    validate_binding(configuration, root / FACTORY_CONFIG, si_hook, (artifacts / 'carplay_manager').read_bytes())
     result = {name: artifacts / name for name in manager.EXECUTABLES}
     result.update({name: baseline / name for name in originals
                    if name not in ('smartphone_integrator.stock', 'btstack.stock')})
-    # The full versioned original is authoritative; baseline validation pins identical bytes.
-    result[manager.CONFIG + '.original'] = configuration / (manager.CONFIG + '.original')
     result.update({manager.CONFIG: configuration / manager.CONFIG,
                    'unified-manager.profile': configuration / 'unified-manager.profile',
                    'manager-manifest.json': artifacts / 'manifest.json',
                    'unified-manager.md': configuration / 'README.md'})
-    if migration_capture is not None:
-        recovery = migration_sources(root, migration_capture)
-        for name in MANAGED:
-            result.pop(name + '.absent', None)
-        result.update(recovery)
     return result
 
 

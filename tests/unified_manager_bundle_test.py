@@ -25,6 +25,9 @@ class BundleTest(unittest.TestCase):
         shutil.copytree(ROOT / 'deploy/unified_manager', self.configuration)
         self.executable = b'fixture ARM body ' + b' '.join(bundle.MANAGER_MARKERS)
         self.hook = b'fixture SI hook ' + (self.configuration / bundle.manager.CONFIG).read_bytes()
+        self.factory = self.root / bundle.FACTORY_CONFIG
+        self.factory.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / bundle.FACTORY_CONFIG, self.factory)
 
     def test_package_requires_baseline_before_reading_artifacts(self):
         with patch.object(Path, 'read_text', side_effect=AssertionError('artifact read before baseline validation')):
@@ -32,46 +35,39 @@ class BundleTest(unittest.TestCase):
                 package.package(None)
 
     def test_complete_reviewed_config_binding(self):
-        bundle.validate_binding(self.configuration, self.hook, self.executable)
+        bundle.validate_binding(self.configuration, self.factory, self.hook, self.executable)
         for raw in (b'legacy-hook', self.hook[:-1]):
             with self.assertRaisesRegex(ValueError, 'complete reviewed'):
-                bundle.validate_binding(self.configuration, raw, self.executable)
+                bundle.validate_binding(self.configuration, self.factory, raw, self.executable)
         with self.assertRaisesRegex(ValueError, 'embedded wireless core'):
-            bundle.validate_binding(self.configuration, self.hook, b'legacy-manager')
+            bundle.validate_binding(self.configuration, self.factory, self.hook, b'legacy-manager')
         config = self.configuration / bundle.manager.CONFIG
         reviewed = config.read_bytes()
         config.write_bytes(reviewed.replace(b'"exec": "carplay_manager"',
                                             b'"exec": "carplay_startup.sh"'))
         with self.assertRaisesRegex(ValueError, 'may only change'):
-            bundle.validate_config(self.configuration)
+            bundle.validate_config(self.configuration, self.factory)
         config.write_bytes(reviewed)
         config.write_bytes(config.read_bytes().replace(b'--si-session', b'--no-session'))
         with self.assertRaisesRegex(ValueError, 'may only change'):
-            bundle.validate_config(self.configuration)
+            bundle.validate_config(self.configuration, self.factory)
+        config.write_bytes(reviewed)
+        config.write_bytes(reviewed.replace(b'"watchdogTimeout":4000', b'"watchdogTimeout":5000', 1))
+        self.assertNotEqual(config.read_bytes(), reviewed)
+        with self.assertRaisesRegex(ValueError, 'may only change'):
+            bundle.validate_config(self.configuration, self.factory)
 
-    def test_migration_capture_is_exact_and_preserves_current_config(self):
-        capture = self.root / 'capture'
-        capture.mkdir()
-        pins = {'profile': 'p5092-usb-control-20261014', 'files': {}}
-        for name in bundle.MANAGED:
-            data = ((self.configuration / 'smartphone_integrator.json.usb-original').read_bytes()
-                    if name == 'smartphone_integrator.json' else ('complete old ' + name).encode())
-            (capture / ('migration.' + name)).write_bytes(data)
-            pins['files'][name] = hashlib.sha256(data).hexdigest()
-        (self.configuration / 'usb-migration.json').write_text(json.dumps(pins))
-        sources = bundle.migration_sources(self.root, capture)
-        self.assertEqual(sources['smartphone_integrator.json.original'],
-                         self.configuration / 'smartphone_integrator.json.usb-original')
-        self.assertEqual(sources['smartphone_integrator.json.stock'],
-                         self.configuration / 'smartphone_integrator.json.original')
-        self.assertTrue(all(name + '.original' in sources for name in bundle.MANAGED))
-        (capture / 'migration.carplay_manager').write_bytes(b'unknown binary')
-        with self.assertRaisesRegex(ValueError, 'reviewed bytes'):
-            bundle.migration_sources(self.root, capture)
-        (capture / 'migration.carplay_manager').unlink()
-        (capture / 'migration.carplay_manager').symlink_to(capture / 'migration.identity_provider')
-        with self.assertRaisesRegex(ValueError, 'Full migration capture required'):
-            bundle.migration_sources(self.root, capture)
+    def test_profile_is_the_factory_config_with_the_reviewed_carplay_child(self):
+        factory = bundle.manager.load_config(self.factory)
+        profile = bundle.manager.load_config(self.configuration / bundle.manager.CONFIG)
+        child = profile['children'].pop('carplay')
+        stock = factory['children'].pop('carplay')
+        self.assertEqual(profile, factory)
+        self.assertEqual(stock['exec'], 'dio_manager')
+        self.assertEqual({key for key in child if child[key] != stock.get(key)}, set(bundle.CARPLAY_CHILD))
+        self.assertEqual(child['exec'], 'carplay_manager')
+        self.assertEqual(child['params'], '--si-session /tmp/carplay-manager-session.sock')
+        self.assertFalse(any(value.startswith('LD_PRELOAD=') for value in child['envs']))
 
     def test_installer_profile_and_target_map(self):
         self.assertFalse(bundle.is_unified(self.root))
@@ -106,12 +102,13 @@ class BundleTest(unittest.TestCase):
         # Existing baseline validator has its own capture tests. Mock that boundary
         # here; actual source-hash/ELF/config binding checks remain active.
         originals = ['smartphone_integrator.stock', 'btstack.stock', 'framework.json.stock',
-                     'smartphone_integrator.json.original', 'carplay_manager.absent']
+                     'carplay_manager.absent']
         with patch.object(bundle, 'validate_baseline', return_value=originals):
             sources = bundle.sources(self.root, self.root / 'baseline', self.hook)
             self.assertEqual(sources['carplay_manager'], build / 'carplay_manager')
-            self.assertEqual(sources['smartphone_integrator.json.original'],
-                             self.configuration / 'smartphone_integrator.json.original')
+            self.assertEqual(sources['smartphone_integrator.json'],
+                             self.configuration / 'smartphone_integrator.json')
+            self.assertNotIn('smartphone_integrator.json.original', sources)
             self.assertNotIn('btstack.stock', sources)
             source.write_bytes(b'changed after build')
             with self.assertRaisesRegex(ValueError, 'Source changed since compilation'):
