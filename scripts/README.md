@@ -14,7 +14,7 @@ SSH). Old retained sessions keep their original full-file recovery contract.
 
 `build_java.sh`, `build_renderers.sh`, `build_airplay_video.sh`,
 `build_carplay_manager.sh`, `build_si_hook.sh`, and the wireless/audio/helper
-builders are components of the one target. The DIO hook build is retired; its saved image original is recovery-only.
+builders are components of the one target.
 Host builders and `test_*.sh` run
 regressions locally. Protocol, media, input, Java, QNX and lifecycle tests remain
 relevant even when their historical filenames mention an old probe.

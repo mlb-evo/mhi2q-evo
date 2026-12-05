@@ -78,8 +78,7 @@ fails the build.
 ```
 
 The first install needs a unit in the factory state for every file the profile
-manages. A unit still on the luka-dev `app.img` (its `carplay_hook.jar`,
-`carplay_startup.sh` and other hook files) is rejected before any change.
+manages. A unit still on the luka-dev `app.img` is rejected before any change.
 
 Before uploading, the script prints every replacement file with its destination
 path and purpose (`build/p5092-native-wireless/replacement-files.tsv`; the
