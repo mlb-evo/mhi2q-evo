@@ -1,6 +1,10 @@
 # Factory P5092 restore sources
 
-Complete stock files that native-SI restore installs. They were extracted
+Complete stock files of the factory state. The build takes their checksums
+into `profile-targets.txt`; the bundle does not carry them, and restore uses
+the copies install keeps on the unit. They are also the source of the
+[manual factory restore](../../../docs/installation.md#manual-factory-restore).
+They were extracted
 unchanged from the MU1329 `MHI2Q_ER_AUG22_P5092` update package (`MMX2QC`):
 `efs-sys/10/default/system.img`, paths `etc/eso/production/` and `etc/`.
 

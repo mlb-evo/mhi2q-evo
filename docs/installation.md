@@ -6,9 +6,10 @@ units running firmware **P5092** (`MU1329-MHI2Q_ER_AUG22_P5092`). Stock binaries
 are pinned by SHA-256, so other firmware versions are refused by the build and
 by the installer.
 
-> **Warning.** Installation replaces firmware files on the head unit. Keep the
-> local session directories the deploy script creates: they hold the complete
-> originals needed for recovery.
+> **Warning.** Installation replaces firmware files on the head unit. Before a
+> factory file is replaced for the first time, the installer keeps a verified
+> copy next to it (`TARGET.original`); restore uses these copies. If they are
+> lost, follow [manual factory restore](#manual-factory-restore).
 
 ## Prerequisites
 
@@ -34,8 +35,6 @@ or firmware update package and place them at these paths:
 | --- | --- |
 | `../carplay-nav/MU1329-MHI2Q_ER_AUG22_P5092-JTB-07407.02.17119309C5/advanced/` | P5092 firmware update package; `MU1329-FW-images/MMX2/app/70/default/app.img` supplies the stock SI/BT executables (identical to the factory image) |
 | `local_logs/p5092-analysis/P5092-lsd.jar` | HMI `lsd.jxe` converted to a JAR, including the OSGi classes |
-| `local_logs/wireless-mediaconnector/files/eso/bin/apps/smartphone_integrator` | Stock `smartphone_integrator` |
-| `local_logs/wireless-btstack/files/eso/bin/apps/btstack` | Stock `btstack` |
 | `local_logs/p5092-comm-libraries.hg55x9j0/files/lib/` | Stock `libcomm.so`, `libutil.so` and related libraries |
 | `local_logs/carplay-manager-baseline/p5092-carplay-manager-capture/` | Captured baseline of the files the package manages |
 
@@ -170,16 +169,70 @@ collect logs in the same way as step 1–3.
 ./scripts/deploy.sh restore --session /absolute/path/to/local_logs/native-si-deploy.ID
 ```
 
-Restore returns the unit to the factory state: the bundle contains the complete
-factory files (stock SI and BT executables, SI and DSI startup configuration,
-PF profiles) and removes every other file it manages, including the RGI Java
-patch. The stock PF profiles do not allow SSH on ppp,
+Restore returns the unit to the factory state: it copies the factory files
+(stock SI and BT executables, SI and DSI startup configuration, PF profiles)
+back from the `TARGET.original` copies the first install kept on the unit,
+removes every other file it manages, including the RGI Java patch, and then
+removes the copies. The bundle itself carries no factory files. The stock PF profiles do not allow SSH on ppp,
 wlan or dbg: after a restore and reboot, SSH on those interfaces stops working.
 Restore does not depend on old staging on the unit. A failure before commit
 leaves the installed build in place. A failure after replacement has started
 rolls back to the factory state, which also ends SSH access after reboot. If the rollback does not finish, it keeps
 its locks, and the wrapper resumes it automatically on the next restore.
 Persistent accessory identity is retained. Restart the MMI after restore.
+
+## Manual factory restore
+
+Needed only when install or restore stops with `No factory copy of TARGET` or
+`Factory copy differs`: a factory file was replaced and its `TARGET.original`
+copy on the unit is missing or damaged. The factory files come from the
+firmware, not from the unit: a full build extracts them into
+`build/native-wireless-recovery/` (stock `smartphone_integrator` and `btstack`
+from `app.img`, the configuration files from
+[`deploy/native_wireless/factory/`](../deploy/native_wireless/factory/README.md)).
+
+1. On the unit, remount both partitions:
+
+   ```sh
+   mount -uw /net/mmx/mnt/app
+   mount -uw /net/mmx/mnt/system
+   ```
+
+2. On the host, upload the folder with one recursive SCP:
+
+```sh
+scp -O -r build/native-wireless-recovery mmi:/mnt/app/root/hooks/
+```
+
+3. On the unit, put each factory file back through a staged copy and remove
+   the damaged factory copies:
+
+   ```sh
+   R=/mnt/app/root/hooks/native-wireless-recovery
+   for f in smartphone_integrator btstack; do
+       cp $R/$f /mnt/app/eso/bin/apps/$f.factory-new && chmod 755 /mnt/app/eso/bin/apps/$f.factory-new &&
+           mv /mnt/app/eso/bin/apps/$f.factory-new /mnt/app/eso/bin/apps/$f
+   done
+   for f in smartphone_integrator.json dsistartup.json; do
+       cp $R/$f /mnt/system/etc/eso/production/$f.factory-new && chmod 644 /mnt/system/etc/eso/production/$f.factory-new &&
+           mv /mnt/system/etc/eso/production/$f.factory-new /mnt/system/etc/eso/production/$f
+   done
+   for f in pf.conf pf.ecm0.conf pf.mlan0.conf pf.ppp0.conf; do
+       cp $R/$f /mnt/system/etc/$f.factory-new && chmod 644 /mnt/system/etc/$f.factory-new &&
+           mv /mnt/system/etc/$f.factory-new /mnt/system/etc/$f
+   done
+   rm -f /mnt/app/eso/bin/apps/smartphone_integrator.original /mnt/app/eso/bin/apps/btstack.original
+   rm -f /mnt/system/etc/eso/production/smartphone_integrator.json.original /mnt/system/etc/eso/production/dsistartup.json.original
+   rm -f /mnt/system/etc/pf.conf.original /mnt/system/etc/pf.ecm0.conf.original /mnt/system/etc/pf.mlan0.conf.original /mnt/system/etc/pf.ppp0.conf.original
+   rm -rf $R
+   ```
+
+4. Run `./scripts/deploy.sh restore` (or the GEM restore entry). It checks
+   every factory file against the bundle's checksums and removes the remaining
+   profile files. A following install keeps new copies.
+
+The stock PF profiles have no SSH allowances: after the next reboot SSH on ppp,
+wlan and dbg stops working until the profile is installed again.
 
 ## Manual installation
 

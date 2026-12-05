@@ -2,8 +2,16 @@
 
 The only new installation profile is `single-profile` (`native-si-app-image-base-v1`,
 a historical identifier). `install_native_wireless.sh` handles install and
-complete factory-state restore. All video/startup dependencies and full factory
-originals are packaged together.
+complete factory-state restore. All video/startup dependencies are packaged
+together. The bundle carries no factory files, only their checksums: before a
+factory file is replaced for the first time, install keeps a verified copy at
+`TARGET.original` on the unit (for example
+`/mnt/system/etc/pf.conf.original`). An existing copy is never replaced; a copy
+is made only from the unchanged factory file. Rollback and restore copy the
+factory files back from these copies, and a successful restore removes them.
+If a copy is missing and the file is no longer the factory one, install and
+restore stop before any change; restore that file from the firmware first
+([manual factory restore](../../docs/installation.md#manual-factory-restore)).
 
 Restore returns the factory P5092 state: stock `smartphone_integrator`,
 `btstack`, `smartphone_integrator.json`, `dsistartup.json` and the stock PF
@@ -22,8 +30,10 @@ earlier builds left. No preinstalled auto-video or old HU staging is required. O
 Source lists and installed destinations are owned by `scripts/single_profile_bundle.py`.
 `profile-targets.txt` is generated locally and is the only list of targets in
 the bundle. Each `profile-targets.txt` row is
-`name|destination|mode|factory`: `factory` is `original` (the bundle carries
-`NAME.original`) or `absent` (restore removes the target). The file is covered
+`name|destination|mode|factory`: `factory` is the factory file's `cksum`
+output (`CRC SIZE`, from the firmware images via
+`scripts/native_wireless_recovery.py`) or `absent` (restore removes the
+target). The file is covered
 by its checksum, and the installer stops before any change when the bundle
 contradicts it. There are no `NAME.retired` or `NAME.absent` marker files and
 no separate `.tsv` listings. Contracts of earlier builds, with their marker
@@ -32,7 +42,7 @@ recovery of installed builds; the build never uses them. The firmware JSON files
 none are assembled or edited in fragments on MMI. Framework and firmware startup
 are unchanged. PF originals come only from the common reviewed repository copies.
 
-The transaction validates all payloads/originals, checks the unchanged framework
+The transaction validates all payloads and factory copies, checks the unchanged framework
 and quiescent native owner, takes common video/BT/manager locks, stages complete
 files and PF syntax-checks them, rechecks the targets, then commits and verifies
 each target. There are no enable files: the launchers start the hooks whenever
@@ -42,7 +52,7 @@ after every other target, and restore and rollback return them to the factory st
 first, so a partial set never runs. The enable files of earlier builds are
 removed before the commit, which also stops earlier launchers from loading a
 mixed set during an update. Failure restores the complete factory
-files and absence. An incomplete rollback retains locks for explicit same-bundle
+files (from the copies on the unit) and absence. An incomplete rollback retains locks for explicit same-bundle
 `restore --resume`. The host freezes and retains the bundle and verifies grouped
 readback automatically. Persistent receiver identity is retained on restore.
 

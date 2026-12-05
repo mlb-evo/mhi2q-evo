@@ -2,10 +2,10 @@
 
 An installed earlier build is updated or restored with its retained bundle.
 Those bundles have a three-column profile-targets.txt and mark targets with
-files: NAME.absent (the factory state lacks it) and NAME.retired (install
-removed it).
+files: NAME.original (the restore bytes), NAME.absent (the factory state
+lacks it) and NAME.retired (install removed it).
 """
-from single_profile_bundle import CONFIG_TARGET, HOOK_TARGET, MENU_TARGETS, FACTORY_ABSENT, FACTORY_ORIGINAL
+from single_profile_bundle import CONFIG_TARGET, HOOK_TARGET, MENU_TARGETS, FACTORY_ABSENT, cksum
 
 # Contract of the enable-file removal build, before restore became factory state.
 PRE_FACTORY_TARGETS = (
@@ -54,8 +54,9 @@ def targets(bundle):
 
 
 def rows(bundle):
-    """(name, target, permissions, factory) from the marker files."""
-    return [row + (FACTORY_ABSENT if (bundle / (row[0] + '.absent')).is_file() else FACTORY_ORIGINAL,)
+    """(name, target, permissions, factory cksum) from the bundle's NAME.original files."""
+    return [row + (FACTORY_ABSENT if (bundle / (row[0] + '.absent')).is_file()
+                   else cksum((bundle / (row[0] + '.original')).read_bytes()),)
             for row in targets(bundle)]
 
 

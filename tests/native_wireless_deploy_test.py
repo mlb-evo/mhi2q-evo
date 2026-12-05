@@ -397,9 +397,11 @@ class DeployTest(unittest.TestCase):
             self.assertIn('rm -f ' + deploy.remote_path(bundle) + '/readback.*; sh ', commands)
 
     def current_contract(self):
-        # Factory state: the targets the fixture has complete originals for.
+        # Factory checksums of the targets the fixture has factory bytes for; the
+        # fake unit restores them from these fixture files.
         return deploy.single.contract_bytes({
-            name for name, _, _ in deploy.single.TARGETS if not (self.source / (name + '.original')).is_file()})
+            name: deploy.single.cksum((self.source / (name + '.original')).read_bytes())
+            for name, _, _ in deploy.single.TARGETS if (self.source / (name + '.original')).is_file()})
 
     def unified_source(self):
         (self.source / 'unified-manager.profile').write_bytes(deploy.unified_bundle.PROFILE)

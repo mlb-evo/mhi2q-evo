@@ -265,10 +265,9 @@ class ContractTest(unittest.TestCase):
             old.mkdir()
             new.mkdir()
             (old / 'profile-targets.txt').write_bytes(history.contract_bytes(history.FACTORY_TARGETS))
-            menu = {name for name, _, _ in single.MENU_TARGETS}
-            (new / 'profile-targets.txt').write_bytes(single.contract_bytes(menu))
+            (new / 'profile-targets.txt').write_bytes(single.contract_bytes({}))
             single.validate_update_contract(old, new)
-            (new / 'profile-targets.txt').write_bytes(single.contract_bytes(menu - {'mhi2q_evo.esd'}))
+            (new / 'profile-targets.txt').write_bytes(single.contract_bytes({'mhi2q_evo.esd': '1 1'}))
             with self.assertRaisesRegex(ValueError, 'must be absent'):
                 single.validate_update_contract(old, new)
 

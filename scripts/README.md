@@ -32,8 +32,9 @@ New installs always upload full recovery bytes. Compact upload projections and
 their cross-session recovery maps are removed. No installed staging directory
 from another experiment is an installation dependency.
 
-`native_wireless_recovery.py` supplies pinned factory originals to the full
-native rebuild and final package. It has no transport or standalone
+`native_wireless_recovery.py` extracts the pinned factory files from the
+firmware images for the full native rebuild: the stock SI/BT inputs and the
+factory checksums of the contract. The bundle carries no factory files. It has no transport or standalone
 reset/cleanup entry point. Complete factory configs live under
 `deploy/native_wireless/factory/`.
 The completed one-time reset sources/captures are archived locally; retained

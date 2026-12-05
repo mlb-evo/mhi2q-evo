@@ -1,6 +1,10 @@
 #!/bin/sh
 # One native wireless SI profile; restore returns the factory state.
-# profile-targets.txt says per target what restore returns it to (original or absent).
+# profile-targets.txt gives per target the factory file's cksum, or 'absent'.
+# The bundle carries no factory files: before replacing a factory file for
+# the first time, install keeps a verified copy at TARGET.original on the
+# unit. Rollback and restore use these copies; restore removes them at the end.
+# A missing copy is created only from the unchanged factory file.
 # check only classifies the installed files against this bundle; it changes nothing.
 # The bundle may run from its app-partition staging directory (SSH upload) or
 # from an M.I.B. SD card. Readback links exist only in app-partition staging;
@@ -31,6 +35,25 @@ absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 leaves_absent() { [ "$mode" = restore ] && [ "$1" = absent ]; }
 checksum() { "$B/si_loader_launcher" --cksum "$1"; }
 verify() { regular "$1" && regular "$2" && [ "$(checksum "$1")" = "$(cat "$2")" ]; }
+# matches_factory PATH FACTORY: PATH holds the factory file, or is absent when the factory has none.
+matches_factory() {
+    if [ "$2" = absent ]; then absent "$1"; else regular "$1" && [ "$(checksum "$1")" = "$2" ]; fi
+}
+factory_of() {
+    while IFS='|' read -r n t p f; do [ "$n" = "$1" ] && { echo "$f"; return 0; }; done < "$B/profile-targets.txt"
+    return 1
+}
+# The factory copy of TARGET is usable, or TARGET itself is still the factory file.
+factory_ready() {
+    [ "$3" != absent ] || return 0
+    copy=$2.original
+    if regular "$copy"; then
+        [ "$(checksum "$copy")" = "$3" ] || fail "Factory copy differs: $copy"
+    else
+        absent "$copy" || fail "Nonregular factory copy: $copy"
+        matches_factory "$2" "$3" || fail "No factory copy of $2; restore the factory file from the firmware first (docs/installation.md)"
+    fi
+}
 [ -d "$H" ] && [ ! -L "$H" ] || fail 'Invalid hooks directory'
 regular "$B/transaction-token" || fail 'Missing token'
 token=$(cat "$B/transaction-token")
@@ -46,17 +69,17 @@ fi
 if [ "$mode" != check ]; then
     for path in /dev/eso/dio_manager /tmp/wcp-dsicarplay-provider.lock; do absent "$path" || fail "Active CarPlay owner: $path"; done
 fi
-# Validate complete payloads/originals before mounting or acquiring any lock.
+# Validate complete payloads and the factory copies before mounting or acquiring any lock.
 while IFS='|' read -r name target permissions factory; do
     verify "$B/$name" "$B/$name.cksum" || fail "Payload differs: $name"
-    # The covered contract says whether the factory state has the file; the
-    # bundle must agree with it.
     case "$factory" in
-        original) verify "$B/$name.original" "$B/$name.original.cksum" || fail "Original differs: $name";;
-        absent) absent "$B/$name.original" || fail "Unexpected original: $name";;
+        absent) ;;
+        *[!0-9\ ]*|' '*|*' '|*'  '*) fail "Invalid factory state: $name";;
+        *' '*) ;;
         *) fail "Invalid factory state: $name";;
     esac
     regular "$target" || absent "$target" || fail "Nonregular target: $target"
+    [ "$mode" = check ] || factory_ready "$name" "$target" "$factory"
 done < "$B/profile-targets.txt"
 previous=0
 if ! absent "$B/previous-profile"; then
@@ -88,24 +111,22 @@ replacing=0
 success=0
 system_mounted=0
 app_mounted=0
-original_matches() {
-    if regular "$B/$1.original"; then verify "$2" "$B/$1.original.cksum"; else absent "$2"; fi
-}
 # Accepted target states: factory, this payload and, on update, the previous
 # build or one known build. An earlier build that lacked or removed a target
 # recorded it as absent: an expected checksum file holds cksum output or 'absent'.
 expected_matches() {
     if [ "$(cat "$1")" = absent ]; then absent "$2"; else verify "$2" "$1"; fi
 }
+# known NAME TARGET FACTORY
 known() {
-    original_matches "$1" "$2" ||
+    matches_factory "$2" "$3" ||
         verify "$2" "$B/$1.cksum" ||
         { [ "$previous" = 1 ] && expected_matches "$B/$1.previous.cksum" "$2"; } ||
         { [ -n "$selected" ] && expected_matches "$B/$1.known.$selected.cksum" "$2"; }
 }
 all_known() {
     while IFS='|' read -r name target permissions factory; do
-        known "$name" "$target" || return 1
+        known "$name" "$target" "$factory" || return 1
     done < "$B/profile-targets.txt"
 }
 # Accept one earlier build as a whole, never a mix of files from several builds.
@@ -126,14 +147,15 @@ all_installed() {
 }
 all_original() {
     while IFS='|' read -r name target permissions factory; do
-        original_matches "$name" "$target" || return 1
+        matches_factory "$target" "$factory" || return 1
     done < "$B/profile-targets.txt"
     for path in $LEGACY_ENABLE; do absent "$path" || return 1; done
 }
 active_views_known() {
-    known si_loader_launcher /eso/bin/apps/smartphone_integrator &&
-        known bt_loader_launcher /eso/bin/apps/btstack &&
-        known smartphone_integrator.json /etc/eso/production/smartphone_integrator.json || fail 'Active firmware view differs'
+    known si_loader_launcher /eso/bin/apps/smartphone_integrator "$(factory_of si_loader_launcher)" &&
+        known bt_loader_launcher /eso/bin/apps/btstack "$(factory_of bt_loader_launcher)" &&
+        known smartphone_integrator.json /etc/eso/production/smartphone_integrator.json \
+            "$(factory_of smartphone_integrator.json)" || fail 'Active firmware view differs'
 }
 rollback() {
     rollback_ok=1
@@ -141,13 +163,15 @@ rollback() {
     for phase in entry other; do
     while IFS='|' read -r name target permissions factory; do
         if entry "$name"; then [ "$phase" = entry ] || continue; else [ "$phase" = other ] || continue; fi
-        if ! known "$name" "$target"; then rollback_ok=0; continue; fi
-        if regular "$B/$name.original"; then
+        if ! known "$name" "$target" "$factory"; then rollback_ok=0; continue; fi
+        if matches_factory "$target" "$factory"; then continue; fi
+        if [ "$factory" != absent ]; then
             recovery=$target.native-recovery.$token
             if ! absent "$recovery"; then rollback_ok=0; continue; fi
-            if ! (set -C; : > "$recovery") || ! cp "$B/$name.original" "$recovery" ||
-                ! verify "$recovery" "$B/$name.original.cksum" || ! chmod "$permissions" "$recovery" ||
-                ! mv -f "$recovery" "$target" || ! original_matches "$name" "$target"; then rollback_ok=0; fi
+            if ! matches_factory "$target.original" "$factory" ||
+                ! (set -C; : > "$recovery") || ! cp "$target.original" "$recovery" ||
+                ! matches_factory "$recovery" "$factory" || ! chmod "$permissions" "$recovery" ||
+                ! mv -f "$recovery" "$target" || ! matches_factory "$target" "$factory"; then rollback_ok=0; fi
         else
             rm -f "$target" || rollback_ok=0
             absent "$target" || rollback_ok=0
@@ -177,6 +201,8 @@ finish() {
             if regular "$path"; then rm -f "$path" || result=1; fi
             recovery=$target.native-recovery.$token
             if regular "$recovery"; then rm -f "$recovery" || result=1; fi
+            copy=$target.original.native-new.$token
+            if regular "$copy"; then rm -f "$copy" || result=1; fi
         done < "$B/profile-targets.txt"
         for lock in $owned; do
             if regular "$lock" && [ "$(cat "$lock")" = "$token" ]; then rm -f "$lock" || result=1; fi
@@ -200,20 +226,36 @@ select_known_build || :
 active_views_known
 : > "$B/target-before.txt"
 while IFS='|' read -r name target permissions factory; do
-    known "$name" "$target" || fail "Unknown target; reset/recover the previous installation first: $target"
+    known "$name" "$target" "$factory" || fail "Unknown target; reset/recover the previous installation first: $target"
+    factory_ready "$name" "$target" "$factory"
     if absent "$target"; then echo "absent|$target"; else echo "$(checksum "$target")|$target"; fi
 done < "$B/profile-targets.txt" > "$B/target-before.txt"
 mount -uw /net/mmx/mnt/system || fail 'Cannot remount system'
 system_mounted=1
+if [ "$mode" = install ]; then
+    # Keep the factory file before its first replacement; an existing copy is never replaced.
+    while IFS='|' read -r name target permissions factory; do
+        [ "$factory" != absent ] && absent "$target.original" || continue
+        stage=$target.original.native-new.$token
+        absent "$stage" && (set -C; : > "$stage") || fail "Cannot claim factory copy: $target"
+        cp "$target" "$stage" && chmod "$permissions" "$stage" && matches_factory "$stage" "$factory" &&
+            mv "$stage" "$target.original" && matches_factory "$target.original" "$factory" ||
+            fail "Cannot keep factory copy: $target"
+    done < "$B/profile-targets.txt"
+fi
 while IFS='|' read -r name target permissions factory; do
     path=$target.native-new.$token
     if [ "$mode" = restore ] && regular "$path"; then rm -f "$path"; fi
     absent "$path" || fail "Existing transaction stage: $target"
-    source=$B/$name
-    [ "$mode" = install ] || source=$B/$name.original
-    if regular "$source"; then
+    if [ "$mode" = install ]; then
         (set -C; : > "$path") || fail "Cannot claim target stage: $target"
-        cp "$source" "$path" && chmod "$permissions" "$path" && verify "$path" "$source.cksum" || fail "Stage differs: $name"
+        cp "$B/$name" "$path" && chmod "$permissions" "$path" && verify "$path" "$B/$name.cksum" || fail "Stage differs: $name"
+    elif [ "$factory" != absent ] && regular "$target.original"; then
+        (set -C; : > "$path") || fail "Cannot claim target stage: $target"
+        cp "$target.original" "$path" && chmod "$permissions" "$path" && matches_factory "$path" "$factory" ||
+            fail "Stage differs: $name"
+    fi
+    if regular "$path"; then
         case "$target" in /mnt/system/etc/pf*.conf) "$PFCTL" -n -R -f "$path" || fail "PF syntax: $name";; esac
     fi
 done < "$B/profile-targets.txt"
@@ -251,23 +293,37 @@ commit() {
         if leaves_absent "$factory"; then
             rm -f "$target"
             absent "$target" || fail "Absence differs: $name"
-        else
+        elif [ "$mode" = install ]; then
             mv -f "$target.native-new.$token" "$target"
-            suffix=
-            [ "$mode" = install ] || suffix=.original
-            verify "$target" "$B/$name$suffix.cksum" || fail "Installed target differs: $name"
+            verify "$target" "$B/$name.cksum" || fail "Installed target differs: $name"
+        else
+            # A target that is still the factory file has no restore stage.
+            if regular "$target.native-new.$token"; then mv -f "$target.native-new.$token" "$target"; fi
+            matches_factory "$target" "$factory" || fail "Restored target differs: $name"
         fi
     done < "$B/profile-targets.txt"
 }
 if [ "$mode" = install ]; then commit other; commit entry; else commit entry; commit other; fi
 for path in $LEGACY_ENABLE; do absent "$path" || fail "Earlier enable file present: $path"; done
-suffix=
-[ "$mode" = install ] || suffix=.original
-verify /eso/bin/apps/smartphone_integrator "$B/si_loader_launcher$suffix.cksum" &&
-    verify /eso/bin/apps/btstack "$B/bt_loader_launcher$suffix.cksum" &&
-    verify /etc/eso/production/smartphone_integrator.json "$B/smartphone_integrator.json$suffix.cksum" || fail 'Installed active firmware view differs'
+if [ "$mode" = install ]; then
+    verify /eso/bin/apps/smartphone_integrator "$B/si_loader_launcher.cksum" &&
+        verify /eso/bin/apps/btstack "$B/bt_loader_launcher.cksum" &&
+        verify /etc/eso/production/smartphone_integrator.json "$B/smartphone_integrator.json.cksum"
+else
+    matches_factory /eso/bin/apps/smartphone_integrator "$(factory_of si_loader_launcher)" &&
+        matches_factory /eso/bin/apps/btstack "$(factory_of bt_loader_launcher)" &&
+        matches_factory /etc/eso/production/smartphone_integrator.json "$(factory_of smartphone_integrator.json)"
+fi || fail 'Installed active firmware view differs'
 sync
 success=1
+if [ "$mode" = restore ]; then
+    # The unit holds the factory files again; their copies are no longer needed.
+    while IFS='|' read -r name target permissions factory; do
+        [ "$factory" = absent ] || rm -f "$target.original" ||
+            echo "WARNING: cannot remove factory copy $target.original" >&2
+    done < "$B/profile-targets.txt"
+    sync
+fi
 # The verified result is committed; the report is evidence for the host only.
 if ! { echo mhi2q-evo-report-v1; echo "mode|$mode"; echo "token|$token"
         while IFS='|' read -r name target permissions factory; do

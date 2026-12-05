@@ -82,10 +82,12 @@ def verify_package(stage_count=9):
     if not single.is_single(package):
         raise ValueError('Full factory rollback contract missing')
     absent = single.factory_absent(package)
-    factory = recovery.verify(ROOT / 'build/native-wireless-recovery')
-    restored = {target for name, target, _ in single.TARGETS if (package / (name + '.original')).is_file()}
-    if restored != set(factory['targets']):
+    # The bundle carries factory checksums only; install keeps TARGET.original on the unit.
+    if single.factory_cksums(package) != single.factory(ROOT):
         raise ValueError('Restore differs from the factory state')
+    carried = sorted(path.name for path in package.iterdir() if path.name.endswith(single.ORIGINAL_SUFFIX))
+    if carried:
+        raise ValueError('Bundle carries factory files: ' + ', '.join(carried))
     if 'carplay_hook.jar' not in absent:
         raise ValueError('Factory state has no carplay_hook.jar')
     artifacts = {

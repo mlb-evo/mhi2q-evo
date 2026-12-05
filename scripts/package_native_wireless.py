@@ -251,10 +251,9 @@ def package(baseline, migration_capture=None):
         'libbt_loader_probe.so': wireless / 'libbt_wireless.so',
         'bt_loader_launcher': wireless / 'bt_loader_launcher',
         'carplay_hook.jar': build / 'carplay_hook.jar',
-        'carplay_hook.jar.original': native / 'rollback-inputs/carplay_hook.jar.car-test-original',
-        'carplay_hook.jar.alternate.original': native / 'rollback-inputs/carplay_hook.jar.before-native',
-        'smartphone_integrator.original': ROOT / 'local_logs/wireless-mediaconnector/files/eso/bin/apps/smartphone_integrator',
-        'btstack.original': ROOT / 'local_logs/wireless-btstack/files/eso/bin/apps/btstack',
+        # Stock SI and btstack come from the firmware app.img (native_wireless_recovery).
+        'smartphone_integrator.original': ROOT / 'build/native-wireless-recovery/smartphone_integrator',
+        'btstack.original': ROOT / 'build/native-wireless-recovery/btstack',
         'install_native_wireless.sh': ROOT / 'deploy/native_wireless/install_native_wireless.sh',
         'OPUS-COPYING': wireless / 'OPUS-COPYING',
         'FDK-AAC-NOTICE': wireless / 'FDK-AAC-NOTICE',
@@ -271,15 +270,13 @@ def package(baseline, migration_capture=None):
     require(sources['smartphone_integrator.hook-host'].read_bytes() ==
             prepare(sources['smartphone_integrator.original'].read_bytes()), 'Prepared SI host differs from reviewed transformation')
     for name in PFS:
-        for suffix in ('', '.original'):
-            sources[name + suffix] = ROOT / 'deploy/wireless/firewall' / (name + suffix)
+        sources[name] = ROOT / 'deploy/wireless/firewall' / name
     baseline = build / 'car-test-20261004/p5092-airplay-auto'
     video_replacements = ('carplay_video_service', 'carplay_video_decoder', 'wireless_video_decoder')
     for name in video_replacements:
         source = build / 'native-si-video' / name
         arm(source)
         sources[name] = source
-        sources[name + '.original'] = baseline / name
     main_presentation = validate_main_presentation(
         sources['carplay_video_service'].read_bytes(),
         sources['wireless_video_decoder'].read_bytes())
@@ -310,7 +307,7 @@ def package(baseline, migration_capture=None):
         token = secrets.token_hex(16)
         (stage / 'transaction-token').write_text(token + '\n')
         (stage / single.BUILD_ID).write_text(build_id(token) + '\n')
-        single.write_contract(stage)
+        single.write_contract(stage, single.factory(ROOT))
         (stage / 'bundle-manifest.json').write_text(json.dumps({
             'status': 'EXPERIMENTAL_READY_FOR_MANUAL_HU_VALIDATION',
             'ownership': 'si-unified-manager-v1',

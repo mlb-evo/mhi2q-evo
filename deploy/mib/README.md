@@ -42,8 +42,8 @@ appears after the next MMI restart.
 From the GEM menu it finds the bundle in `mod/mhi2q-evo` on SD1, then SD2. It
 runs `install_native_wireless.sh` from the card and keeps each log and the
 installer's `readback.report` in `mod/mhi2q-evo-logs/`. Back is ignored while
-install or restore runs. Restore always needs the card: the full factory
-originals are only in the bundle.
+install or restore runs. Restore needs the card for the installer; the factory
+files come from the `TARGET.original` copies install keeps on the unit.
 
 The installer creates readback symlinks only when the bundle is staged in
 `/mnt/app/root/hooks` (SSH upload); FAT cannot hold them. In both cases it

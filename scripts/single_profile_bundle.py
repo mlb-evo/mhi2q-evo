@@ -32,38 +32,69 @@ TARGETS = (
           ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf')) + MENU_TARGETS
 REPORT = 'readback.report'
 REPORT_FORMAT = 'mhi2q-evo-report-v1'
-# profile-targets.txt column 4: what restore returns the target to.
-FACTORY_ORIGINAL = 'original'
+# profile-targets.txt column 4: the factory file's cksum output ('CRC SIZE'),
+# or FACTORY_ABSENT when the factory state has no file there. The bundle
+# carries no factory files: install keeps TARGET.original on the unit.
 FACTORY_ABSENT = 'absent'
+ORIGINAL_SUFFIX = '.original'
 
 
-def contract_bytes(factory_absent):
-    """profile-targets.txt for TARGETS; factory_absent names the targets the factory state lacks."""
-    return ''.join('|'.join(row + (FACTORY_ABSENT if row[0] in factory_absent else FACTORY_ORIGINAL,)) + '\n'
-                   for row in TARGETS).encode()
+def cksum(data):
+    import subprocess
+    return subprocess.check_output(['cksum'], input=data).decode().strip()
+
+
+def contract_bytes(factory):
+    """profile-targets.txt for TARGETS; factory maps a name to its factory cksum."""
+    return ''.join('|'.join(row + (factory.get(row[0], FACTORY_ABSENT),)) + '\n' for row in TARGETS).encode()
+
+
+def valid_factory(value):
+    crc, _, size = value.partition(' ')
+    return value == FACTORY_ABSENT or (crc.isdigit() and size.isdigit())
+
+
+def current_rows(bundle):
+    """(name, target, permissions, factory) of a current bundle; None for an earlier build."""
+    contract = (bundle / 'profile-targets.txt').read_bytes()
+    rows = [tuple(line.split('|')) for line in contract.decode().splitlines()]
+    if not rows or any(len(row) != 4 for row in rows):
+        return None
+    if tuple(row[:3] for row in rows) != TARGETS or not all(valid_factory(row[3]) for row in rows):
+        raise ValueError('Unsupported native SI target contract')
+    return rows
 
 
 def contract_rows(bundle):
     """(name, target, permissions, factory) of this bundle or of an earlier build."""
-    contract = (bundle / 'profile-targets.txt').read_bytes()
-    rows = [tuple(line.split('|')) for line in contract.decode().splitlines()]
-    if rows and all(len(row) == 4 for row in rows):
-        absent = {row[0] for row in rows if row[3] == FACTORY_ABSENT}
-        if contract != contract_bytes(absent):
-            raise ValueError('Unsupported native SI target contract')
+    rows = current_rows(bundle)
+    if rows is not None:
         return rows
     import single_profile_history as history
     return history.rows(bundle)
 
 
+def factory_cksums(bundle):
+    """Factory cksum per name the factory state has."""
+    return {row[0]: row[3] for row in contract_rows(bundle) if row[3] != FACTORY_ABSENT}
+
+
 def retained_targets(bundle):
     """Targets of this bundle, or of an installed earlier build for updates and recovery."""
-    return tuple(row[:3] for row in contract_rows(bundle))
+    rows = current_rows(bundle)
+    if rows is not None:
+        return tuple(row[:3] for row in rows)
+    import single_profile_history as history
+    return history.targets(bundle)
 
 
 def factory_absent(bundle):
     """Names the factory state lacks: restore removes them."""
-    return {row[0] for row in contract_rows(bundle) if row[3] == FACTORY_ABSENT}
+    rows = current_rows(bundle)
+    if rows is None:
+        import single_profile_history as history
+        return {name for name, _, _ in history.targets(bundle) if (bundle / (name + '.absent')).is_file()}
+    return {row[0] for row in rows if row[3] == FACTORY_ABSENT}
 
 
 def removed_on_install(bundle):
@@ -120,8 +151,10 @@ def verify_report(path, mode, expected, crc):
             raise ValueError('Report target differs: ' + target)
         if name in removed:
             wanted = 'absent'
+        elif mode == 'restore':
+            wanted = factory_cksums(expected)[name]
         else:
-            wanted = crc((expected / (name + ('.original' if mode == 'restore' else ''))).read_bytes()).strip()
+            wanted = crc((expected / name).read_bytes()).strip()
         if value != wanted:
             raise ValueError('Reported installed file differs: ' + name)
 
@@ -131,13 +164,17 @@ def is_single(bundle):
     return marker.is_file() and not marker.is_symlink() and marker.read_bytes() == PROFILE
 
 
-def augment(sources, root):
-    """Add all prerequisites and exact factory/absence rollback bytes."""
+def factory(root):
+    """Factory cksum per target name, from the firmware images (build/native-wireless-recovery)."""
     import native_wireless_recovery as recovery
     base = root / 'build/native-wireless-recovery'
     manifest = recovery.verify(base)
-    # Restore returns the factory state: its files, or the absence of every other target.
-    factory = {target: base / name for target, name in manifest['targets'].items()}
+    files = {target: base / name for target, name in manifest['targets'].items()}
+    return {name: cksum(files[target].read_bytes()) for name, target, _ in TARGETS if target in files}
+
+
+def augment(sources, root):
+    """Add all prerequisites; the bundle carries no factory files."""
     sources.update({
         'maneuver_render': root / 'build/maneuver_render',
         'carplay_video_supervisor.sh': root / 'deploy/servicemgr/carplay_video_supervisor.sh',
@@ -151,21 +188,15 @@ def augment(sources, root):
     })
     sources.update({name: root / 'deploy/mib' / name for name in MENU_SCRIPTS})
     sources.pop('btstack.hook-host', None)
-    for name, target, mode in TARGETS:
-        sources.pop(name + '.original', None)
-        if target in factory:
-            sources[name + '.original'] = factory[target]
     for name in list(sources):
-        if name.startswith('dependency.') or name in (
-                'carplay_hook.jar.alternate.original', 'smartphone_integrator.original',
+        if name.endswith(ORIGINAL_SUFFIX) or name.startswith('dependency.') or name in (
                 'smartphone_integrator.json.stock', 'usb-migration.json'):
             sources.pop(name)
     return sources
 
 
-def write_contract(stage):
-    (stage / 'profile-targets.txt').write_bytes(contract_bytes({
-        name for name, _, _ in TARGETS if not (stage / (name + '.original')).is_file()}))
+def write_contract(stage, factory):
+    (stage / 'profile-targets.txt').write_bytes(contract_bytes(factory))
 
 
 def verify_readback(folder, mode, expected, sha):
@@ -177,10 +208,13 @@ def verify_readback(folder, mode, expected, sha):
                 raise ValueError('Missing native SI absence readback: ' + name)
             if (folder / ('readback.' + name)).exists():
                 raise ValueError('Conflicting native SI readback: ' + name)
-        else:
-            source = name + '.original' if mode == 'restore' else name
-            if sha(folder / ('readback.' + name)) != sha(expected / source):
+        elif mode == 'restore':
+            proof = folder / ('readback.' + name)
+            sha(proof)  # regular file, not a link
+            if cksum(proof.read_bytes()) != factory_cksums(expected)[name]:
                 raise ValueError('Single-profile installed readback differs: ' + name)
+        elif sha(folder / ('readback.' + name)) != sha(expected / name):
+            raise ValueError('Single-profile installed readback differs: ' + name)
     report = folder / REPORT
     if report.is_file() and not report.is_symlink():
         import subprocess
