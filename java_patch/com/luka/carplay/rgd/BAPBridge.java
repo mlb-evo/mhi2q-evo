@@ -1555,7 +1555,8 @@ public class BAPBridge {
         if(!initialized || !bapSessionStarted || s==null) return -1L;
         ManeuverPresentation p=ManeuverPresentation.resolve(s,true);
         HudDescriptor desired=hudDescriptor(s,p);
-        boolean live=p.slot>=0 && s.managerScene.current(s.routeGeneration,s.mVer[p.slot],System.currentTimeMillis())!=null;
+        long expiry=p.slot>=0?s.managerScene.expiresIn(s.routeGeneration,s.mVer[p.slot],System.currentTimeMillis()):-1L;
+        boolean live=expiry>=0L;
         boolean livenessChanged=live!=managerSceneLive;
         managerSceneLive=live;
         boolean descriptorChanged=(s.dirtyMask & RouteGuidance.State.DIRTY_HUD_GEOMETRY)!=0 ||
@@ -1566,7 +1567,9 @@ public class BAPBridge {
             s.markDirty(descriptorChanged?RouteGuidance.State.DIRTY_HUD_GEOMETRY:RouteGuidance.State.DIRTY_NAVIGATION);
             if(update(s)) s.clearDirty();else return HudMapGeometry.EXPIRY_POLL_MS;
         }
-        return HudMapGeometry.EXPIRY_POLL_MS;
+        // Wake only for the live scene's own expiry; a new manager scene
+        // arrives as a state change and wakes this worker by itself.
+        return expiry;
     }
     private void sendManeuvers(RouteGuidance.State s, ManeuverPresentation maneuver) throws Exception {
         int idx = maneuver.slot;

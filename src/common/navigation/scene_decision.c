@@ -163,7 +163,7 @@ size_t cp_scene_encode(const cp_scene_decision_t *s, unsigned char *p, size_t ca
                 if (!axis_angle(&m->roads[i].axis, &angle)) {
                     valid = 0;
                 }
-                put32(p + CP_SCENE_HUD_SIDES + sides++ * 4, (uint32_t)angle);
+                put32(p + CP_SCENE_HUD_SIDES + sides++ * CP_SCENE_WORD_BYTES, (uint32_t)angle);
             }
         }
         if (valid) {
@@ -171,7 +171,8 @@ size_t cp_scene_encode(const cp_scene_decision_t *s, unsigned char *p, size_t ca
             put32(p + H_FLAGS, get32(p + H_FLAGS) | CP_SCENE_HUD);
         } else {
             memset(p + CP_SCENE_HUD_EXIT, 0,
-                   CP_SCENE_HUD_SIDES + CP_SCENE_HUD_MAX_SIDES * 4 - CP_SCENE_HUD_EXIT);
+                   CP_SCENE_HUD_SIDES + CP_SCENE_HUD_MAX_SIDES * CP_SCENE_WORD_BYTES -
+                       CP_SCENE_HUD_EXIT);
         }
     }
     for (size_t i = 0; i < m->count; ++i) {
@@ -180,14 +181,14 @@ size_t cp_scene_encode(const cp_scene_decision_t *s, unsigned char *p, size_t ca
             cap - n < CP_SCENE_ROAD_HEADER_BYTES + r->axis.count * CP_SCENE_POINT_BYTES) {
             return 0;
         }
-        put32(p + n, r->road_class);
-        put32(p + n + 4, r->lane_count);
-        put32(p + n + 8, (uint32_t)r->axis.count);
+        put32(p + n + CP_SCENE_ROAD_CLASS, r->road_class);
+        put32(p + n + CP_SCENE_ROAD_LANES, r->lane_count);
+        put32(p + n + CP_SCENE_ROAD_POINTS, (uint32_t)r->axis.count);
         n += CP_SCENE_ROAD_HEADER_BYTES;
         for (size_t j = 0; j < r->axis.count; ++j) {
-            putfloat(p + n, r->axis.points[j].x);
-            putfloat(p + n + 4, r->axis.points[j].y);
-            putfloat(p + n + 8, r->axis.points[j].z);
+            putfloat(p + n + CP_SCENE_POINT_X, r->axis.points[j].x);
+            putfloat(p + n + CP_SCENE_POINT_Y, r->axis.points[j].y);
+            putfloat(p + n + CP_SCENE_POINT_Z, r->axis.points[j].z);
             n += CP_SCENE_POINT_BYTES;
         }
     }
@@ -324,7 +325,7 @@ int cp_scene_decode(const unsigned char *p, size_t n, cp_scene_decision_t *out) 
             return 0;
         }
         for (unsigned i = 0; i < sides; ++i) {
-            int32_t a = (int32_t)get32(p + CP_SCENE_HUD_SIDES + i * 4);
+            int32_t a = (int32_t)get32(p + CP_SCENE_HUD_SIDES + i * CP_SCENE_WORD_BYTES);
             if ((phone &&
                  a != (int32_t)get32(p + CP_SCENE_DIAGRAM_SIDES + i * CP_SCENE_WORD_BYTES) *
                           CR_HUD_MAP_ANGLE_SCALE) ||
@@ -342,8 +343,8 @@ int cp_scene_decode(const unsigned char *p, size_t n, cp_scene_decision_t *out) 
         if (n - at < CP_SCENE_ROAD_HEADER_BYTES) {
             return 0;
         }
-        unsigned points = get32(p + at + 8);
-        if (get32(p + at) >= CR_STOCK_KDK_ROAD_CLASSES || points < 2 ||
+        unsigned points = get32(p + at + CP_SCENE_ROAD_POINTS);
+        if (get32(p + at + CP_SCENE_ROAD_CLASS) >= CR_STOCK_KDK_ROAD_CLASSES || points < 2 ||
             points > CR_STOCK_KDK_MAX_POINTS) {
             return 0;
         }
@@ -351,8 +352,8 @@ int cp_scene_decode(const unsigned char *p, size_t n, cp_scene_decision_t *out) 
         if (n - at < points * CP_SCENE_POINT_BYTES) {
             return 0;
         }
-        for (unsigned j = 0; j < points * 3; ++j) {
-            if (!isfinite(getfloat(p + at + j * 4))) {
+        for (unsigned j = 0; j < points * CP_SCENE_POINT_BYTES; j += CP_SCENE_WORD_BYTES) {
+            if (!isfinite(getfloat(p + at + j))) {
                 return 0;
             }
         }
@@ -393,7 +394,7 @@ int cp_scene_decode(const unsigned char *p, size_t n, cp_scene_decision_t *out) 
     for (unsigned i = 0; i < lane_count; ++i) {
         const unsigned char *l = p + CP_SCENE_HEADER_BYTES + i * CP_SCENE_LANE_BYTES;
         cr_lane_record_t *dst = out->lanes.lanes + i;
-        dst->position = (uint16_t)get32(l);
+        dst->position = (uint16_t)get32(l + CP_SCENE_LANE_POSITION);
         dst->status = (uint8_t)get32(l + CP_SCENE_LANE_STATUS);
         dst->primary = (int16_t)get32(l + CP_SCENE_LANE_PRIMARY);
         dst->angle_count = (uint8_t)get32(l + CP_SCENE_LANE_ANGLES);
@@ -415,14 +416,14 @@ int cp_scene_decode(const unsigned char *p, size_t n, cp_scene_decision_t *out) 
     at = lane_end;
     for (unsigned i = 0; i < count; ++i) {
         cr_stock_kdk_road_t *r = m->roads + i;
-        r->road_class = get32(p + at);
-        r->lane_count = get32(p + at + 4);
-        r->axis.count = get32(p + at + 8);
+        r->road_class = get32(p + at + CP_SCENE_ROAD_CLASS);
+        r->lane_count = get32(p + at + CP_SCENE_ROAD_LANES);
+        r->axis.count = get32(p + at + CP_SCENE_ROAD_POINTS);
         at += CP_SCENE_ROAD_HEADER_BYTES;
         for (size_t j = 0; j < r->axis.count; ++j) {
-            r->axis.points[j].x = getfloat(p + at);
-            r->axis.points[j].y = getfloat(p + at + 4);
-            r->axis.points[j].z = getfloat(p + at + 8);
+            r->axis.points[j].x = getfloat(p + at + CP_SCENE_POINT_X);
+            r->axis.points[j].y = getfloat(p + at + CP_SCENE_POINT_Y);
+            r->axis.points[j].z = getfloat(p + at + CP_SCENE_POINT_Z);
             at += CP_SCENE_POINT_BYTES;
         }
     }

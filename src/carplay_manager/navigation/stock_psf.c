@@ -1308,6 +1308,7 @@ typedef struct {
 } psf_catalog_map_t;
 struct cr_stock_psf_catalog {
     size_t count;
+    unsigned truncated; /* CR_STOCK_PSF_CATALOG_* reasons; found regions remain usable */
     psf_catalog_map_t maps[PSF_CATALOG_MAPS];
 };
 
@@ -1334,9 +1335,14 @@ static int catalog_add(cr_stock_psf_catalog_t *catalog, const char *path, const 
         return 1; /* Unsupported format or index. */
     }
     struct stat opened;
-    if (fstat(fileno(p->file), &opened) || !same_map_file(st, &opened) ||
-        catalog->count == PSF_CATALOG_MAPS) {
+    if (fstat(fileno(p->file), &opened) || !same_map_file(st, &opened)) {
         cr_stock_psf_close(p);
+        catalog->truncated |= CR_STOCK_PSF_CATALOG_CHANGED;
+        return 1; /* Replaced during discovery; the next scan sees the new file. */
+    }
+    if (catalog->count == PSF_CATALOG_MAPS) {
+        cr_stock_psf_close(p);
+        catalog->truncated |= CR_STOCK_PSF_CATALOG_FULL;
         return 0;
     }
     psf_catalog_map_t *map = catalog->maps + catalog->count++;
@@ -1369,10 +1375,14 @@ static int scan_catalog(cr_stock_psf_catalog_t *catalog, const char *path, unsig
                         unsigned *entries) {
     struct stat st;
     if (depth > PSF_SEARCH_DEPTH) {
+        catalog->truncated |= CR_STOCK_PSF_CATALOG_DEPTH_LIMIT;
         return 1;
     }
     if (lstat(path, &st)) {
-        return errno == ENOENT || errno == ENOTDIR;
+        if (errno != ENOENT && errno != ENOTDIR) {
+            catalog->truncated |= CR_STOCK_PSF_CATALOG_UNREADABLE;
+        }
+        return 1;
     }
     if (S_ISREG(st.st_mode)) {
         return catalog_add(catalog, path, &st);
@@ -1382,7 +1392,9 @@ static int scan_catalog(cr_stock_psf_catalog_t *catalog, const char *path, unsig
     }
     DIR *dir = opendir(path);
     if (!dir) {
-        return 0;
+        /* An unreadable subtree cannot hide the readable regions. */
+        catalog->truncated |= CR_STOCK_PSF_CATALOG_UNREADABLE;
+        return 1;
     }
     int complete = 1;
     struct dirent *entry;
@@ -1390,7 +1402,9 @@ static int scan_catalog(cr_stock_psf_catalog_t *catalog, const char *path, unsig
         errno = 0;
         entry = readdir(dir);
         if (!entry) {
-            complete = errno == 0;
+            if (errno) {
+                catalog->truncated |= CR_STOCK_PSF_CATALOG_UNREADABLE;
+            }
             break;
         }
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) {
@@ -1398,8 +1412,16 @@ static int scan_catalog(cr_stock_psf_catalog_t *catalog, const char *path, unsig
         }
         char name[PSF_PATH_BYTES];
         int n = snprintf(name, sizeof(name), "%s/%s", path, entry->d_name);
-        if (++*entries > PSF_SEARCH_ENTRIES || n < 0 || (size_t)n >= sizeof(name) ||
-            !scan_catalog(catalog, name, depth + 1, entries)) {
+        if (++*entries > PSF_SEARCH_ENTRIES) {
+            catalog->truncated |= CR_STOCK_PSF_CATALOG_ENTRY_LIMIT;
+            complete = 0;
+            break;
+        }
+        if (n < 0 || (size_t)n >= sizeof(name)) {
+            catalog->truncated |= CR_STOCK_PSF_CATALOG_UNREADABLE;
+            continue;
+        }
+        if (!scan_catalog(catalog, name, depth + 1, entries)) {
             complete = 0;
             break;
         }
@@ -1413,10 +1435,15 @@ cr_stock_psf_catalog_t *cr_stock_psf_catalog_scan(const char *const *roots, size
         return NULL;
     }
     unsigned entries = 0;
+    /* Discovery limits stop the walk but keep every validated region found.
+     * The caller reports truncated() so incomplete coverage is visible. */
     for (size_t i = 0; i < count; ++i) {
-        if (strlen(roots[i]) >= PSF_PATH_BYTES || !scan_catalog(catalog, roots[i], 0, &entries)) {
-            free(catalog);
-            return NULL;
+        if (strlen(roots[i]) >= PSF_PATH_BYTES) {
+            catalog->truncated |= CR_STOCK_PSF_CATALOG_UNREADABLE;
+            continue;
+        }
+        if (!scan_catalog(catalog, roots[i], 0, &entries)) {
+            break;
         }
     }
     if (!catalog->count) {
@@ -1434,6 +1461,9 @@ void cr_stock_psf_catalog_free(cr_stock_psf_catalog_t *catalog) {
 }
 size_t cr_stock_psf_catalog_count(const cr_stock_psf_catalog_t *catalog) {
     return catalog ? catalog->count : 0;
+}
+unsigned cr_stock_psf_catalog_truncated(const cr_stock_psf_catalog_t *catalog) {
+    return catalog ? catalog->truncated : 0;
 }
 int cr_stock_psf_catalog_current(const cr_stock_psf_catalog_t *catalog, size_t index) {
     if (index >= cr_stock_psf_catalog_count(catalog)) {

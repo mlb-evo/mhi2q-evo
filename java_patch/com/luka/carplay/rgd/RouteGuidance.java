@@ -669,6 +669,13 @@ public class RouteGuidance implements CarplayBus.Listener {
         return wait > 0L ? wait : 0L;
     }
 
+    private void wakePresentationWorker() {
+        synchronized (presentationLock) {
+            presentationWake = true;
+            presentationLock.notifyAll();
+        }
+    }
+
     private void wakePositionScroll() {
         synchronized (presentationLock) {
             presentationWake = true;
@@ -867,8 +874,12 @@ public class RouteGuidance implements CarplayBus.Listener {
                 state.markAllDirtyForReplay();
             }
         }
-        if(d.has(GuidanceScene.KEY) && state.managerScene.accept(d.str(GuidanceScene.KEY,null),System.currentTimeMillis())) {
-            state.markDirty(State.DIRTY_HUD_GEOMETRY | State.DIRTY_NAVIGATION);
+        if(d.has(GuidanceScene.KEY)) {
+            if(state.managerScene.accept(d.str(GuidanceScene.KEY,null),System.currentTimeMillis())) {
+                state.markDirty(State.DIRTY_HUD_GEOMETRY | State.DIRTY_NAVIGATION);
+            }
+            // The HUD worker sleeps without a live scene; re-arm its expiry wait.
+            wakePresentationWorker();
         }
         int navigationFields=0;
         for(int field=0;field<NavigationSnapshot.EVIDENCE_KEYS.length;++field) {

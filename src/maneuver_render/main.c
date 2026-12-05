@@ -244,7 +244,6 @@ static void prepare_engine_scenes(void) {
         cr_nav_context_map(&g_engine.current_navigation, &g_engine.current);
     const cr_stock_psf_scene_t *next_map =
         g_engine.has_next ? cr_nav_context_map(&g_engine.next_navigation, &g_engine.next) : NULL;
-    int retained_current = current_map != NULL;
     int have_current = current_map != NULL, have_next = next_map != NULL;
     if (g_engine.phase == ENGINE_MATCHING) {
         if (have_current && have_next &&
@@ -276,13 +275,10 @@ static void prepare_engine_scenes(void) {
             g_engine.map_transition = 0;
         }
         use_current = g_engine.map_transition;
-    } else if (g_engine.phase == ENGINE_MATCHING) {
+    } else if (g_engine.phase == ENGINE_MATCHING || g_engine.phase == ENGINE_IDLE) {
+        /* cr_nav_context_map already binds the map to this slot's maneuver
+         * identity and geometry. */
         use_current = have_current;
-    } else if (g_engine.phase == ENGINE_IDLE) {
-        use_current =
-            have_current && (retained_current ||
-                             (current_map->route_generation == g_nav_snapshot.owner_route &&
-                              current_map->maneuver_generation == g_nav_snapshot.owner_maneuver));
     }
     prepare_engine_scene(g_engine.current_scene, &g_engine.current,
                          use_current ? current_map : NULL);

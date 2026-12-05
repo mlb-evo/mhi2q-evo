@@ -9,7 +9,9 @@ final class GuidanceScene {
         MAX_LANES=8, MAX_DIAGRAM_SIDES=18, DIAGRAM_EXIT=196, DIAGRAM_COUNT=200, DIAGRAM_SIDES=204,
         EXIT_SECONDARY=DIAGRAM_SIDES+MAX_DIAGRAM_SIDES*WORD_BYTES,
         HEADER=EXIT_SECONDARY+MAX_LANES*WORD_BYTES,
-        ROAD_HEADER=3*WORD_BYTES, POINT_BYTES=3*WORD_BYTES,
+        ROAD_CLASS=0, ROAD_LANES=ROAD_CLASS+WORD_BYTES, ROAD_POINTS=ROAD_LANES+WORD_BYTES,
+        ROAD_HEADER=ROAD_POINTS+WORD_BYTES, POINT_BYTES=3*WORD_BYTES,
+        STYLE_CLASS=40, ROAD_CLASSES=7, ICON_COUNT=10,
         MAX_VIEW=8, MAX_ROADS=20, MAX_POINTS=128,
         MAX_LANE_ANGLES=16,
         LANE_POSSIBLE=1, LANE_RECOMMENDED=2,
@@ -47,13 +49,13 @@ final class GuidanceScene {
         if((flags&~ALL_FLAGS)!=0||count<0||count>MAX_ROADS||view<0||view>MAX_VIEW)return false;
         if((flags&ACTIVE)!=0 && (u64(p,ROUTE)<=0L||u64(p,MANEUVER)<=0L))return false;
         if((flags&(MAP|STYLE|HUD))!=0 && (flags&ACTIVE)==0)return false;
-        if(u32(p,MAP_ICON)<0||u32(p,MAP_ICON)>=10)return false;
+        if(u32(p,MAP_ICON)<0||u32(p,MAP_ICON)>=ICON_COUNT)return false;
 
         if((flags&MAP)!=0) {
             if(u64(p,MAP_KEY)==0L||count<2||u32(p,ENTRY)<0||u32(p,ENTRY)>=count||
                u32(p,EXIT)<0||u32(p,EXIT)>=count||u32(p,ENTRY)==u32(p,EXIT))return false;
         } else if(count!=0||u64(p,MAP_KEY)!=0L||p.length!=HEADER+u32(p,LANE_COUNT)*LANE_BYTES)return false;
-        if((flags&STYLE)!=0 && (u32(p,40)<0||u32(p,40)>=7))return false;
+        if((flags&STYLE)!=0 && (u32(p,STYLE_CLASS)<0||u32(p,STYLE_CLASS)>=ROAD_CLASSES))return false;
         int lanes=u32(p,LANE_COUNT),available=u32(p,AVAILABLE);
         if(lanes<0||lanes>MAX_LANES||u32(p,LANE_SHOWING)<0||u32(p,LANE_SHOWING)>1||u32(p,LANE_COMPLETE)<0||u32(p,LANE_COMPLETE)>1||
             (available & ~((1<<(MAX_VIEW+1))-2))!=0 || (view!=0 && (available&(1<<view))==0))return false;
@@ -118,12 +120,12 @@ final class GuidanceScene {
         }
         for(int i=0;i<count;i++) {
             if(p.length-at<ROAD_HEADER)return false;
-            int points=u32(p,at+8),roadClass=u32(p,at);
-            if(points<2||points>MAX_POINTS||roadClass<0||roadClass>=7)return false;
+            int points=u32(p,at+ROAD_POINTS),roadClass=u32(p,at+ROAD_CLASS);
+            if(points<2||points>MAX_POINTS||roadClass<0||roadClass>=ROAD_CLASSES)return false;
             at+=ROAD_HEADER;
             if(p.length-at<points*POINT_BYTES)return false;
-            for(int j=0;j<points*3;j++) {
-                float f=Float.intBitsToFloat(u32(p,at+j*4));
+            for(int j=0;j<points*POINT_BYTES;j+=WORD_BYTES) {
+                float f=Float.intBitsToFloat(u32(p,at+j));
                 if(Float.isNaN(f)||Float.isInfinite(f))return false;
             }
             at+=points*POINT_BYTES;
@@ -150,11 +152,16 @@ final class GuidanceScene {
            (u32(bytes,FLAGS)&ACTIVE)==0 || u64(bytes,ROUTE)!=route || u64(bytes,MANEUVER)!=maneuver)return null;
         return bytes;
     }
+    /** Milliseconds until the live scene expires, or -1 when none is live. */
+    long expiresIn(long route,long maneuver,long now) {
+        if(current(route,maneuver,now)==null)return -1L;
+        return Math.max(0L,receivedAt+LIVE_MS-now);
+    }
     HudMapGeometry.Result hud(long route,long maneuver,long now) {
         byte[] p=current(route,maneuver,now);
         if(p==null||(u32(p,FLAGS)&HUD)==0)return null;
         int[] sides=new int[u32(p,HUD_COUNT)];
-        for(int i=0;i<sides.length;i++)sides[i]=u32(p,HUD_SIDES+i*4);
+        for(int i=0;i<sides.length;i++)sides[i]=u32(p,HUD_SIDES+i*WORD_BYTES);
         return new HudMapGeometry.Result(u32(p,HUD_EXIT),sides);
     }
     static byte[] withdrawn() {

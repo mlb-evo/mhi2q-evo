@@ -1,3 +1,4 @@
+#define _DARWIN_C_SOURCE
 /* The worker and publication code are production source. Only the filesystem
  * discovery boundary selects a user-provided local fixture in this test. */
 #include "../src/maneuver_render/stock_psf.h"
@@ -5,6 +6,10 @@
 #include <pthread.h>
 #include <stdarg.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 static const char *fixture;
 static unsigned opens, queries;
 static pthread_mutex_t query_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -141,9 +146,24 @@ static void verify_regions(int overlap) {
     }
     cr_stock_psf_provider_destroy(provider);
 }
+/* An unreadable subtree is reported but cannot hide readable regions. */
+static void verify_partial_discovery(void) {
+    char root[] = "/tmp/psf-catalog.XXXXXX", locked[sizeof(root) + sizeof("/locked")];
+    assert(mkdtemp(root));
+    snprintf(locked, sizeof(locked), "%s/locked", root);
+    assert(!mkdir(locked, 0));
+    const char *roots[] = {root, fixture};
+    cr_stock_psf_catalog_t *catalog = cr_stock_psf_catalog_scan(roots, 2);
+    assert(cr_stock_psf_catalog_count(catalog) >= 1u);
+    assert(geteuid() == 0 ||
+           (cr_stock_psf_catalog_truncated(catalog) & CR_STOCK_PSF_CATALOG_UNREADABLE));
+    cr_stock_psf_catalog_free(catalog);
+    assert(!rmdir(locked) && !rmdir(root));
+}
 int main(int argc, char **argv) {
     assert(argc == 2 || argc == 3);
     fixture = argv[1];
+    verify_partial_discovery();
     if (argc == 3) {
         verify_regions(!strcmp(argv[2], "overlap"));
         puts("PSF regions: discovery, selection, cache switch, or overlap refusal passed");

@@ -43,6 +43,16 @@ cr_stock_psf_catalog_t *cr_stock_psf_catalog_scan(const char *const *, size_t);
 cr_stock_psf_catalog_t *cr_stock_psf_catalog_scan_stock(void);
 void cr_stock_psf_catalog_free(cr_stock_psf_catalog_t *);
 size_t cr_stock_psf_catalog_count(const cr_stock_psf_catalog_t *);
+/* Discovery is best effort: these bits report what was skipped while every
+ * validated region found remains usable. */
+enum {
+    CR_STOCK_PSF_CATALOG_UNREADABLE = 1u << 0,
+    CR_STOCK_PSF_CATALOG_ENTRY_LIMIT = 1u << 1,
+    CR_STOCK_PSF_CATALOG_DEPTH_LIMIT = 1u << 2,
+    CR_STOCK_PSF_CATALOG_FULL = 1u << 3,
+    CR_STOCK_PSF_CATALOG_CHANGED = 1u << 4
+};
+unsigned cr_stock_psf_catalog_truncated(const cr_stock_psf_catalog_t *);
 int cr_stock_psf_catalog_covers(const cr_stock_psf_catalog_t *, size_t, const struct cp_nav_fix *,
                                 double distance_m);
 int cr_stock_psf_catalog_current(const cr_stock_psf_catalog_t *, size_t);

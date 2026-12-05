@@ -258,9 +258,10 @@ static void *worker(void *context) {
                 refresh = 0;
                 retry = now + (catalog ? MAP_CATALOG_RETRY_MS : MAP_SOURCE_RETRY_MS);
                 log_road_stage("open", &source, sequence, catalog ? "ready" : "unavailable", "", 0);
-                cp_log_printf("map: catalog regions=%u discovery_ms=%llu\n",
+                cp_log_printf("map: catalog regions=%u discovery_ms=%llu truncated=0x%x\n",
                               (unsigned)cr_stock_psf_catalog_count(catalog),
-                              (unsigned long long)(now - start));
+                              (unsigned long long)(now - start),
+                              cr_stock_psf_catalog_truncated(catalog));
                 int state = catalog != NULL;
                 if (state != reported) {
                     cp_log_puts(state ? "map: compatible PSF database ready"

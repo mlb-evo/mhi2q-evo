@@ -8,12 +8,14 @@
 #include <stdlib.h>
 
 enum { GUIDANCE_HEARTBEAT_MS = 1000 };
+enum { SCENE_PUBLISHED, SCENE_OVER_CAPACITY, SCENE_ENCODE_REFUSED };
 struct carplay_rgd {
     struct rgd_state state;
     cp_guidance_t *guidance;
     carplay_rgd_publish_fn publish;
     void *context;
     size_t base_n, encoded_n;
+    unsigned scene_refused;
     uint64_t published_at;
     unsigned char encoded[CP_SCENE_MAX_BYTES], previous[CP_SCENE_MAX_BYTES];
     char base[RGD_TEXT_CAPACITY_BYTES], output[CPHB_MAX_PAYLOAD_BYTES];
@@ -25,17 +27,34 @@ static uint64_t monotonic_ms(void) {
                : (uint64_t)t.tv_sec * 1000u + (unsigned)t.tv_nsec / 1000000u;
 }
 static void publish_guidance(struct carplay_rgd *r, uint64_t now, int force) {
+    /* The manager scene is optional evidence. It must never suppress the
+     * ordinary RGI snapshot: an unusable scene is published as withdrawn. */
+    static const cp_scene_decision_t withdrawn;
+    static const char prefix[] = CP_SCENE_TEXT_KEY ":s:";
     const cp_scene_decision_t *decision = cp_guidance_update(r->guidance, &r->state, now);
     size_t n = decision ? cp_scene_encode(decision, r->encoded, sizeof(r->encoded)) : 0;
+    unsigned refused = SCENE_PUBLISHED;
+    if (n && r->base_n + sizeof(prefix) - 1 + n * 2 + 1 > sizeof(r->output)) {
+        refused = SCENE_OVER_CAPACITY;
+        n = 0;
+    } else if (decision && !n) {
+        refused = SCENE_ENCODE_REFUSED;
+    }
+    if (refused != r->scene_refused) {
+        cp_log_puts(
+            refused == SCENE_OVER_CAPACITY ? "guidance: scene exceeds transport capacity; withdrawn"
+            : refused == SCENE_ENCODE_REFUSED ? "guidance: scene encoding refused; withdrawn"
+                                              : "guidance: scene publication restored");
+        r->scene_refused = refused;
+    }
+    if (!n) {
+        decision = &withdrawn;
+        n = cp_scene_encode(decision, r->encoded, sizeof(r->encoded));
+    }
     if (!r->base_n || !n ||
         (!force && n == r->encoded_n && !memcmp(r->encoded, r->previous, n) &&
          (!decision->active ||
           (now >= r->published_at && now - r->published_at < GUIDANCE_HEARTBEAT_MS)))) {
-        return;
-    }
-    static const char prefix[] = CP_SCENE_TEXT_KEY ":s:";
-    if (r->base_n + sizeof(prefix) - 1 + n * 2 + 1 > sizeof(r->output)) {
-        cp_log_puts("guidance: complete snapshot exceeds transport capacity");
         return;
     }
     memcpy(r->output, r->base, r->base_n);
