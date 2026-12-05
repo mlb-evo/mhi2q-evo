@@ -21,6 +21,7 @@
 
 /* Must match Java RouteGuidance.MAX_MANEUVERS. */
 #define RGD_SLOT_COUNT 32u
+#define RGD_VERSION_MODULUS 65535u
 /* Snapshot text bound; a full 32-slot route stays well below it. */
 #define RGD_TEXT_CAPACITY_BYTES (64u * 1024u)
 /* Non-reroute route_state=0 is held this long before Java sees it. Reroute

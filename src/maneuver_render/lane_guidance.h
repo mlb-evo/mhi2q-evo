@@ -2,18 +2,7 @@
 #define CR_LANE_GUIDANCE_H
 #include "protocol.h"
 #include <string.h>
-#define CR_LANE_CAPACITY 8
-#define CR_LANE_ANGLE_CAPACITY 16
-typedef struct {
-    uint16_t position;
-    uint8_t status, angle_count;
-    int16_t primary, angles[CR_LANE_ANGLE_CAPACITY];
-} cr_lane_record_t;
-typedef struct {
-    int32_t event_index;
-    uint8_t count, showing, complete;
-    cr_lane_record_t lanes[CR_LANE_CAPACITY];
-} cr_lane_guidance_t;
+#include "../common/navigation/lane_guidance.h"
 typedef struct {
     cr_lane_guidance_t staged;
     uint32_t token;

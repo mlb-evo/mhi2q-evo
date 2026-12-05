@@ -87,9 +87,8 @@ public class RendererServer {
     private static final byte MAN_FLAG_REFRESH = 0x08;
     private static final byte MAN_FLAG_SNAP_TO_ROAD = 0x10;
 
-    private int navigationToken;
-    private final NavigationSnapshot.Diagnostic navigationDiagnostic = new NavigationSnapshot.Diagnostic();
-    private final HudMapGeometry hudMap=new HudMapGeometry();
+    private int sceneToken;
+    private byte[] lastScene;
     private final Object lock = new Object();
     private final Object writeLock = new Object();
     private ServerSocket server;
@@ -336,9 +335,7 @@ public class RendererServer {
                     if (n < 0) throw new IOException("EOF");
                     total += n;
                 }
-                if(buf[0]==HudMapGeometry.EVENT) {
-                    handleHudGeometryEvent(owned,buf);
-                } else handleRendererEvent(owned, buf[0]);
+                handleRendererEvent(owned, buf[0]);
             }
         } catch (IOException e) {
             if (running) {
@@ -366,12 +363,6 @@ public class RendererServer {
         } catch (Throwable t) {
             Log.w(TAG, "state listener failed: " + t.getMessage());
         }
-    }
-
-    private void handleHudGeometryEvent(Socket owned,byte[] packet) {
-        boolean changed;
-        synchronized(lock) {changed=sock==owned && hudMap.receive(packet,System.currentTimeMillis());}
-        if(changed) notifyStateChanged("hud-map");
     }
 
     private void handleRendererEvent(Socket owned, byte event) {
@@ -467,7 +458,7 @@ public class RendererServer {
             sock = null;
         }
         connectionGeneration++;
-        hudMap.reset();
+        lastScene=null;
         clearWriteQueue();
         rendererReady = false;
         frameReady = false;
@@ -534,36 +525,16 @@ public class RendererServer {
         return sendPacket(NavigationSnapshot.ownManeuver(maneuverSnapshot(icon,direction,exitAngle,
             drivingSide,angles,level,mode,true,refresh,snap,progressState,distance,span),route,maneuver));
     }
-    boolean sendNavigation(NavigationSnapshot fix,long route,long maneuver,int distance,
-            boolean active,int icon,boolean hasExit,int exit,int[] sides) {
+    boolean sendScene(byte[] bytes) {
         synchronized(lock) {
-            byte[] desired=NavigationSnapshot.encode(HudMapGeometry.TEMPLATE_TOKEN,route,maneuver,distance,active,icon,hasExit,exit,sides,fix);
-            String diagnostic=fix.diagnosticSummary()+" active="+active;
-            if(hudMap.sameInput(desired)) {
-                navigationDiagnostic.report("stage=java-renderer-queue", "result=accepted "+diagnostic);
-                return true;
-            }
-            if(++navigationToken==0) ++navigationToken;
-            if(!sendPacket(NavigationSnapshot.encode(navigationToken,route,maneuver,distance,
-                active,icon,hasExit,exit,sides,fix))) {
-                navigationDiagnostic.report("stage=java-renderer-queue", "result=rejected "+diagnostic);
-                return false;
-            }
-            // Accepted means queued or retained, not acknowledged by the renderer.
-            navigationDiagnostic.report("stage=java-renderer-queue", "result=accepted "+diagnostic);
-            hudMap.sent(desired,navigationToken,System.currentTimeMillis());
-            return true;
+            if(bytes==null)bytes=GuidanceScene.withdrawn();
+            if(HudMapGeometry.equal(bytes,lastScene))return true;
+            if(++sceneToken==0)++sceneToken;
+            if(!sendPacket(GuidanceScene.packets(bytes,sceneToken)))return false;
+            lastScene=bytes;return true;
         }
     }
 
-    HudMapGeometry.Result hudGeometry(NavigationSnapshot fix,long route,long maneuver,int distance,
-            boolean active,int icon,boolean hasExit,int exit,int[] sides) {
-        synchronized(lock) {
-            if(sock==null) return null;
-            return hudMap.current(NavigationSnapshot.encode(HudMapGeometry.TEMPLATE_TOKEN,route,maneuver,distance,active,icon,hasExit,exit,sides,fix),System.currentTimeMillis());
-        }
-    }
-    long hudGeometryWait(long now) {synchronized(lock) {return hudMap.waitMillis(now);}}
 
     /** Raw lane guidance is an independent snapshot, never maneuver geometry. */
     boolean sendLaneGuidance(LaneGuidanceSnapshot lanes) {
@@ -719,7 +690,7 @@ public class RendererServer {
 
     private boolean sendPacket(byte[] pkt, boolean beginClear) {
         synchronized (lock) {
-            if(pkt.length>0 && (pkt[0]==CMD_CLEAR || pkt[0]==CMD_MANEUVER)) hudMap.reset();
+            if(pkt.length>0 && (pkt[0]==CMD_CLEAR || pkt[0]==CMD_MANEUVER)) { lastScene=null; }
             if (!running || out == null) return false;
             synchronized (writeLock) {
                 PendingWrite pending = new PendingWrite();
@@ -730,7 +701,7 @@ public class RendererServer {
                 // In particular, a lane hide must survive progress traffic.
                 // Replacing an older snapshot across CLEAR is safe: the new
                 // snapshot stays after that barrier at its original TCP order.
-                if (pkt[0] == CMD_VISIBLE_AREA || pkt[0] == CMD_LANES_BEGIN || pkt[0] == NavigationSnapshot.BEGIN) {
+                if (pkt[0] == CMD_VISIBLE_AREA || pkt[0] == CMD_LANES_BEGIN || pkt[0] == NavigationSnapshot.BEGIN || pkt[0] == GuidanceScene.BEGIN) {
                     for (int n = 0; n < writeCount; n++) {
                         if (writeQueue[(writeHead + n) % WRITE_QUEUE_CAPACITY].packet[0] != pkt[0])
                             continue;

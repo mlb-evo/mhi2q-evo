@@ -38,6 +38,7 @@ typedef struct {
     unsigned road_class_verified, road_class;
     float camera_x, camera_y, bounds[4];
     float route_elevation;
+    float arrow_scale;
     float entry_road_reach, exit_road_reach;
     int framed;
     uint32_t mesh_hash;

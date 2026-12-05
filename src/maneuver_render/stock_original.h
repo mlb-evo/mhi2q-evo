@@ -6,6 +6,17 @@ extern "C" {
 #endif
 /* Render-thread-only immutable original XML, valid until shutdown. */
 const cr_stock_kdk_t *cr_stock_original_kdk(void);
+const cr_stock_kdk_t *cr_stock_original_exitview(void);
+typedef struct {
+    const unsigned char *layout_xml;
+    size_t layout_bytes;
+    int x, y, width, height;
+    struct {
+        const unsigned char *bytes;
+        size_t size;
+    } textures[3];
+} cr_stock_exitview_resource_t;
+const cr_stock_exitview_resource_t *cr_stock_original_exitview_resources(void);
 int cr_stock_original_specular(cr_stock_material_t *out);
 int cr_stock_original_texture(cr_stock_material_t *out);
 /* Complete original BitmapStacker artwork; sign of maneuver direction selects

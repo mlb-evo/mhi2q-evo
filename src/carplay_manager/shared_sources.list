@@ -43,4 +43,12 @@ src/carplay_manager/native_session.c
 src/carplay_manager/telephony/phone_lists.c
 src/carplay_manager/cluster/carplay_cluster.c
 src/carplay_manager/telephony/carplay_phone.c
+src/carplay_manager/navigation/map_match.c
+src/carplay_manager/navigation/stock_psf.c
+src/carplay_manager/navigation/stock_psf_scene.c
+src/carplay_manager/navigation/stock_psf_provider.c
+third_party/lzma/LzmaDec.c
+src/carplay_manager/navigation/guidance.c
+src/common/navigation/scene_decision.c
+src/carplay_manager/navigation/view_selection.c
 src/common/wireless_audio/buffered_audio.c

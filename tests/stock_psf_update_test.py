@@ -47,7 +47,7 @@ def verify(path):
         subprocess.run(['cc', '-D_POSIX_C_SOURCE=200809L', '-std=c99',
                         '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
                         '-g', str(ROOT / 'tools/maneuver/query_stock_psf.c'),
-                        str(ROOT / 'src/maneuver_render/stock_psf.c'),
+                        str(ROOT / 'src/carplay_manager/navigation/stock_psf.c'),
                         str(ROOT / 'third_party/lzma/LzmaDec.c'), '-lm',
                         '-o', str(query)], check=True)
         for distance in (30, 110):

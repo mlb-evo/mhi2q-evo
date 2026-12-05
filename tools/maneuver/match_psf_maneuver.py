@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 def build_adapter(output):
     subprocess.run(['cc', '-std=c99', '-Wall', '-Wextra', '-Werror', '-g',
                     '-fsanitize=address,undefined', str(ROOT / 'tools/maneuver/match_psf_maneuver.c'),
-                    str(ROOT / 'src/maneuver_render/map_match.c'), '-lm', '-o', str(output)], check=True)
+                    str(ROOT / 'src/carplay_manager/navigation/map_match.c'), '-lm', '-o', str(output)], check=True)
 
 
 def match_candidate(area, snapshot, adapter):

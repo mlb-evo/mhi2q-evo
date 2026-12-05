@@ -18,6 +18,7 @@ static const GLenum tex_types[] = {GL_FLOAT_VEC3, GL_FLOAT_VEC2, GL_FLOAT,
                                    GL_FLOAT,      GL_FLOAT_MAT4, GL_SAMPLER_2D};
 static int creates, deletes, loads, writes, draws, uv_missing, use_fail, sampler_missing;
 static GLuint current;
+static int native_quad, native_mesh;
 static GLenum error;
 static float color[4], mvp[2][16], light[2][3], ambient[2][2], specular_direction[3];
 static const float *position, *normal;
@@ -168,7 +169,12 @@ void glVertexAttribPointer(GLuint i, GLint size, GLenum type, GLboolean normaliz
         assert(size == 3);
     } else {
         const float *uv = data;
-        assert(i == 11 && size == 2 && uv[0] == 0 && uv[2] == 1 && uv[11] == 1);
+        assert(i == 11 && size == 2 && uv[0] == 0);
+        if (native_mesh) {
+            assert(uv[2] == 0 && uv[7] == 7);
+        } else {
+            assert(uv[2] == 1 && uv[11] == (native_quad ? 7 : 1));
+        }
     }
 }
 void glDrawArrays(GLenum mode, GLint first, GLsizei n) {
@@ -178,6 +184,8 @@ void glDrawArrays(GLenum mode, GLint first, GLsizei n) {
         assert(n == 3 && stride == 24 && position[0] == scale && position[1] == 3 * scale &&
                position[2] == 2 * scale);
         assert(normal[0] == 0 && normal[1] == 0 && normal[2] == 1);
+    } else if (native_quad) {
+        assert(current == 74 && n == 6 && stride == 12 && position[0] == 0 && position[2] == .05f);
     } else {
         assert(current == 74 && n == 6 && stride == 12 && fabsf(position[0] + scale) < 1e-5f &&
                fabsf(position[1] + 2 * scale) < 1e-5f);
@@ -185,11 +193,11 @@ void glDrawArrays(GLenum mode, GLint first, GLsizei n) {
     ++draws;
 }
 void glDrawElements(GLenum mode, GLsizei n, GLenum type, const GLvoid *p) {
-    (void)mode;
-    (void)n;
-    (void)type;
-    (void)p;
-    assert(0);
+    const unsigned short expected[] = {0, 2, 1, 2, 3, 1, 4, 6, 5, 6, 7, 5};
+    assert(native_mesh && current == 74 && mode == GL_TRIANGLES && n == 6 * native_mesh &&
+           type == GL_UNSIGNED_SHORT && !memcmp(p, expected, (size_t)n * sizeof(expected[0])));
+    assert(stride == 12 && position[2] == 0 && (enabled & (1u << 3)));
+    ++draws;
 }
 int main(void) {
     const float identity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -236,6 +244,56 @@ int main(void) {
         assert(!memcmp(old_specular, specular_direction, sizeof(old_specular)));
         assert(cr_stock_runtime_road(501, 1, 2));
         assert(!memcmp(old_diffuse, light[1], sizeof(old_diffuse)));
+    }
+    {
+        float points[18] = {0};
+        for (unsigned i = 2; i < 18; i += 3) {
+            points[i] = .05f;
+        }
+        float uv[12] = {0, 0, 1, 0, 1, 7, 0, 0, 1, 7, 0, 7};
+        cr_stock_road_properties_t props = {{0, 0, -1}, 400, 750};
+        native_quad = 1;
+        assert(cr_stock_runtime_native_road(501, points, uv, &props, identity) && !enabled);
+        before = writes;
+        uv[11] = NAN;
+        assert(!cr_stock_runtime_native_road(501, points, uv, &props, identity) &&
+               before == writes);
+        native_quad = 0;
+    }
+    {
+        const float points[] = {0, 0, 0, 0, 70, 0, 5, 0, 0, 5, 70, 0};
+        float uv[] = {0, 0, 0, 7, 1, 0, 1, 7};
+        unsigned short indices[] = {0, 2, 1, 2, 3, 1};
+        cr_stock_road_properties_t props = {{0, 0, -1}, 400, 750};
+        native_mesh = 1;
+        assert(cr_stock_runtime_native_road_mesh(501, points, uv, 4, indices, 6, &props, identity));
+        assert(!enabled);
+        before = writes;
+        indices[5] = 4;
+        assert(
+            !cr_stock_runtime_native_road_mesh(501, points, uv, 4, indices, 6, &props, identity));
+        indices[5] = 1;
+        uv[7] = NAN;
+        assert(
+            !cr_stock_runtime_native_road_mesh(501, points, uv, 4, indices, 6, &props, identity));
+        assert(
+            !cr_stock_runtime_native_road_mesh(501, points, uv, 4, indices, 5, &props, identity));
+        assert(!cr_stock_runtime_native_road_mesh(501, points, uv, 4, NULL, 6, &props, identity));
+        assert(before == writes);
+        native_mesh = 2;
+        const float batch_points[] = {0,  0, 0, 0,  70, 0, 5,  0, 0, 5,  70, 0,
+                                      10, 0, 0, 10, 70, 0, 15, 0, 0, 15, 70, 0};
+        const float batch_uv[] = {0, 0, 0, 7, 1, 0, 1, 7, 0, 0, 0, 7, 1, 0, 1, 7};
+        unsigned short batch_indices[] = {0, 2, 1, 2, 3, 1, 4, 6, 5, 6, 7, 5};
+        assert(cr_stock_runtime_native_road_mesh(501, batch_points, batch_uv, 8, batch_indices, 12,
+                                                 &props, identity) &&
+               !enabled);
+        before = writes;
+        batch_indices[11] = 8;
+        assert(!cr_stock_runtime_native_road_mesh(501, batch_points, batch_uv, 8, batch_indices, 12,
+                                                  &props, identity) &&
+               before == writes);
+        native_mesh = 0;
     }
     use_fail = 1;
     before = writes;

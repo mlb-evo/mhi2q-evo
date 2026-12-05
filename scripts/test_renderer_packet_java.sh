@@ -10,11 +10,9 @@ docker run --rm --network none -v "$PWD":/src:ro eclipse-temurin:8-jdk-jammy sh 
         /src/java_patch/com/luka/carplay/rgd/LaneGuidanceSnapshot.java \
         /src/java_patch/com/luka/carplay/rgd/NavigationSnapshot.java \
         /src/java_patch/com/luka/carplay/rgd/HudMapGeometry.java \
+        /src/java_patch/com/luka/carplay/bus/CarplayBus.java \
+        /src/java_patch/com/luka/carplay/rgd/GuidanceScene.java \
         /src/java_patch/com/luka/carplay/rgd/RendererServer.java \
-        /src/tests/RendererManeuverPacketTest.java \
-        /src/tests/HudMapGeometryTest.java \
-        /src/tests/HudRendererOwnershipTest.java
+        /src/tests/RendererManeuverPacketTest.java
     java -cp /tmp/renderer-packet-test com.luka.carplay.rgd.RendererManeuverPacketTest
-    java -cp /tmp/renderer-packet-test com.luka.carplay.rgd.HudMapGeometryTest
-    java -cp /tmp/renderer-packet-test com.luka.carplay.rgd.HudRendererOwnershipTest
 '

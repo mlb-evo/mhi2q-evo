@@ -12,7 +12,7 @@
 #include <stdint.h>
 
 /* Client policy (not protocol): reconnect pacing and queued-byte bound. */
-#define CLUSTER_BUS_SNAPSHOT_COUNT 3u
+#define CLUSTER_BUS_SNAPSHOT_COUNT 4u
 #define CLUSTER_BUS_RETRY_MS 1000u
 #define CLUSTER_BUS_QUEUE_BYTES (256u * 1024u)
 
@@ -42,9 +42,13 @@ int cluster_bus_phone_command(struct cluster_bus *, uint64_t now, unsigned char 
 void cluster_bus_session_reset(struct cluster_bus *);
 void cluster_bus_phone_clear_commands(struct cluster_bus *);
 void cluster_bus_close(struct cluster_bus *);
-/* Copies a text payload; replaces the sticky snapshot and queues it when
- * connected. Returns 0 only when the payload cannot be stored. */
-int cluster_bus_publish(struct cluster_bus *, unsigned type, const char *text, size_t n);
+/* Copies a snapshot payload (text, or binary for the guidance scene);
+ * replaces the sticky snapshot and queues it when connected. Returns 0 only
+ * when the payload cannot be stored. */
+int cluster_bus_publish(struct cluster_bus *, unsigned type, const void *payload, size_t n);
+/* Queues a non-sticky binary signal (guidance liveness) when connected. Never
+ * replayed: a lost signal is superseded by the next one or by a snapshot. */
+int cluster_bus_signal(struct cluster_bus *, unsigned type, const void *payload, size_t n);
 /* Connect, read commands and flush queued frames without blocking. */
 void cluster_bus_tick(struct cluster_bus *, uint64_t now_ms);
 /* Best-effort non-blocking write of whatever is queued (teardown). */

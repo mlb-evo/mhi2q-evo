@@ -305,9 +305,9 @@ static int colors(const char *text, uint32_t *out, size_t *count) {
     return *count != 0;
 }
 static int setting(const tag_t *t, cr_stock_kdk_entry_t *entry) {
-    static const char *types[] = {"size",       "float",     "number",     "bool",
-                                  "color",      "sizeArray", "floatArray", "varFloatArray",
-                                  "colorArray", "position",  "points2D"};
+    static const char *types[] = {
+        "size",          "float",      "number",   "bool",     "color",   "sizeArray", "floatArray",
+        "varFloatArray", "colorArray", "position", "points2D", "texture", "visibility"};
     const char *name = attr(t, "name");
     size_t type, i;
     if (!t->empty || t->close || !name || !*name || strlen(name) >= sizeof(entry->name)) {
@@ -351,13 +351,23 @@ static int setting(const tag_t *t, cr_stock_kdk_entry_t *entry) {
         }
         return entry->type != CR_STOCK_COLOR || entry->count == 1;
     }
+    if (entry->type == CR_STOCK_TEXTURE) {
+        const char *value = attr(t, "value");
+        if (strlen(value) >= sizeof(entry->texture)) {
+            return 0;
+        }
+        strcpy(entry->texture, value);
+        entry->count = 1;
+        return 1;
+    }
     if (!numbers(attr(t, "value"), entry->numbers, &entry->count)) {
         return 0;
     }
-    if (entry->type <= CR_STOCK_BOOL && entry->count != 1) {
+    if ((entry->type <= CR_STOCK_BOOL || entry->type == CR_STOCK_VISIBILITY) && entry->count != 1) {
         return 0;
     }
-    if (entry->type == CR_STOCK_BOOL && entry->numbers[0] != 0 && entry->numbers[0] != 1) {
+    if ((entry->type == CR_STOCK_BOOL || entry->type == CR_STOCK_VISIBILITY) &&
+        entry->numbers[0] != 0 && entry->numbers[0] != 1) {
         return 0;
     }
     if (entry->type == CR_STOCK_NUMBER && floorf(entry->numbers[0]) != entry->numbers[0]) {
@@ -394,6 +404,9 @@ int cr_stock_kdk_parse(const void *xml, size_t bytes, cr_stock_kdk_t **out) {
     }
     c.p = xml;
     c.end = c.p + bytes;
+    if (bytes >= 3 && !memcmp(c.p, "\xef\xbb\xbf", 3)) {
+        c.p += 3;
+    }
     doc = calloc(1, sizeof(*doc));
     t = malloc(sizeof(*t));
     if (!doc || !t) {

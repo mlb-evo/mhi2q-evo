@@ -25,7 +25,7 @@ int cr_stock_scene_prepare(const cr_stock_kdk_t *doc, const cr_stock_kdk_road_t 
     }
     if (!cr_stock_kdk_prepare(doc, roads, count, prepared) ||
         !cr_stock_kdk_build(doc, prepared, &out->road) ||
-        !cr_stock_kdk_arrow_build(doc, roads, count, entrance, exit, &out->arrow) ||
+        !cr_stock_kdk_arrow_build(doc, 1, roads, count, entrance, exit, &out->arrow) ||
         !cr_stock_kdk_camera_build(doc, up, width, height, &out->camera) ||
         !cr_stock_road_properties_from_kdk(doc, &out->road_properties) ||
         !cr_stock_specular_properties_from_kdk(doc, &arrow_properties)) {
