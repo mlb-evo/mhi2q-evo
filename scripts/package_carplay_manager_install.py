@@ -6,17 +6,12 @@ import package_carplay_manager as review
 SI_SHA256 = 'ac614c59f9b022b55151f2fef7983dca65631a2223830aa8ac83199305069239'
 BT_SHA256 = 'bd0068b7323859637154d7d1badeadcd388bafd9e1011cfe640cd7b19cf43255'
 DEPENDENCIES = ('carplay_startup.sh', 'carplay_cleanup.sh', 'carplay_processes.sh')
-FRAMEWORK_SHA256 = '5c503205aaea54cbc021b153f42266a8e5f5d496763fbee0fa16f87815bd9796'
 
 
 def validate_baseline(directory):
-    review.require(review.digest(directory / 'smartphone_integrator.json.original') ==
-                   review.CAPTURE_SHA256, 'Current captured SI config differs from reviewed original')
     for name, expected in (('smartphone_integrator.stock', SI_SHA256), ('btstack.stock', BT_SHA256)):
         review.require(review.digest(directory / name) == expected, 'Expected stock executable: ' + name)
-    review.require(review.digest(directory / 'framework.json.stock') == FRAMEWORK_SHA256,
-                   'Expected unchanged stock framework configuration')
-    selected = ['smartphone_integrator.stock', 'btstack.stock', 'framework.json.stock', 'smartphone_integrator.json.original']
+    selected = ['smartphone_integrator.stock', 'btstack.stock']
     for name in review.EXECUTABLES:
         original = directory / (name + '.original')
         absent = directory / (name + '.absent')

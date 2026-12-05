@@ -211,7 +211,7 @@ example, the unit has no `printf`, `mkdir` or `cksum`.
 | [`src/maneuver_render/`](src/maneuver_render/README.md) | GLES maneuver and junction renderer for the cluster |
 | [`src/common/`](src/common/README.md) | Cross-process IPC contracts, crypto, iAP2 and QNX Screen helpers |
 | `java_patch/` | Patches to the stock HMI (Java): cluster contexts, BAP route guidance, phone tab, keys |
-| [`deploy/`](deploy/README.md) | Reviewed replacement files with their captured originals, and installer |
+| [`deploy/`](deploy/README.md) | Reviewed replacement files, factory files they are checked against, and installer |
 | [`scripts/`](scripts/README.md) | Build, test, packaging and deployment entry points |
 | `tests/` | Host regression tests and firmware stubs |
 | [`tools/`](tools/firmware/README.md) | Host tools: firmware inspection and ARM emulation, maneuver preview, wireless replay |

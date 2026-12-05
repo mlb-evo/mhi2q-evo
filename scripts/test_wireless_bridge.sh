@@ -47,7 +47,6 @@ python3 tests/wifi_config_test.py
 python3 tests/prepare_wireless_receiver_test.py
 python3 tests/bt_wifi_config_test.py
 python3 tests/bt_wifi_query_test.py
-python3 tests/btstack_deploy_test.py
 python3 tests/wireless_firewall_test.py
 python3 tests/wireless_control_test.py
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a complete LOCAL experimental replacement bundle. No HU transport."""
 import argparse
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -13,19 +14,21 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-import wireless_receiver_probe as receiver
+import wireless_firewall as firewall
 import wireless_video_bundle as video
 import main_video_profile
 from bt_bootstrap_bundle import validate_unified, validate_sources
 import unified_manager_bundle as unified_bundle
 import single_profile_bundle as single
+import video_servicemgr
+import stock_framework
 from prepare_si_hook_host import prepare
 from prepare_bt_hook_host import prepare as prepare_bt
 from generate_si_intercepts_fingerprint import RANGES as SI_INTERCEPT_RANGES
 
 SI_SHA = 'ac614c59f9b022b55151f2fef7983dca65631a2223830aa8ac83199305069239'
 BT_SHA = 'bd0068b7323859637154d7d1badeadcd388bafd9e1011cfe640cd7b19cf43255'
-PFS = ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf')
+PFS = firewall.PROFILES
 RETIRED = ('PhoneHistory', 'IapHistory', 'WirelessDeviceInventory', 'WirelessConnectionManager', 'WirelessConnectionState', 'WirelessManagerState',
            'WirelessUsbIdentity', 'WirelessDeviceMetadata', 'WirelessUsbMetadata', 'PatchWirelessManager', 'WirelessKnobBridge', 'WirelessKnobTransport', 'MainMenuBridge', 'MainMenuController')
 
@@ -74,6 +77,21 @@ def validate_no_network_observer(hook, manifest):
             'Retired automatic network observer present; rebuild the wireless bundle')
 
 
+def validate_handoff_profile(build, manifest):
+    handoff = manifest.get('bluetooth_handoff')
+    if handoff is not None:
+        require(handoff == 'p5092-native-comm-experimental-v1', 'Unsupported Bluetooth handoff profile')
+        hook = (build / 'libbt_wireless.so').read_bytes()
+        for name in ('bluetooth_handoff_helper', 'handoff-framework.json'):
+            data = (build / name).read_bytes()
+            require(hashlib.sha256(data).hexdigest() == manifest.get(name),
+                    'Bluetooth handoff dependency mismatch: ' + name)
+            require(data in hook, 'Bluetooth handoff dependency absent from hook: ' + name)
+        require((build / 'handoff-framework.json').read_bytes() ==
+                (ROOT / 'deploy/wireless/handoff/framework.json').read_bytes(),
+                'Bluetooth handoff configuration differs from reviewed source')
+
+
 def validate_java(path):
     with zipfile.ZipFile(path) as jar:
         names = jar.namelist()
@@ -94,7 +112,16 @@ def validate_runtime_entry_proof(integration):
     require(integration.get(key) == 'PASS', 'Current SI intercept coverage proof missing: ' + key)
 
 
-def package(baseline, migration_capture=None):
+def build_id(token):
+    """Human-readable build identity shown by the GEM menu: commit, date and token prefix."""
+    commit = subprocess.run(['git', 'rev-parse', '--short=10', 'HEAD'], cwd=ROOT,
+                            capture_output=True, text=True).stdout.strip() or 'unknown'
+    dirty = subprocess.run(['git', 'diff', '--quiet', 'HEAD'], cwd=ROOT).returncode != 0
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+    return '%s%s %s build %s' % (commit, '-dirty' if dirty else '', stamp, token[:8])
+
+
+def package(baseline):
     require(baseline is not None, 'Reviewed baseline is required')
     build = ROOT / 'build'
     native = build / 'si-wireless'
@@ -199,12 +226,13 @@ def package(baseline, migration_capture=None):
             'Current media refill recovery missing')
     for name in ('OPUS-COPYING', 'FDK-AAC-NOTICE', 'fdk-aac-2.0.3-source.tar.gz'):
         require(sha(wireless / name) == wm[name], 'Decoder redistribution artifact mismatch: ' + name)
-    receiver.validate_handoff_profile(wireless, wm)
+    validate_handoff_profile(wireless, wm)
+    require(wm.get('wireless_ports.h') == sha(firewall.PORTS), 'Firewall/receiver port policy mismatch')
     video.validate(wireless, wm)
     require(wm.get('iap2_media_remote') == 'reference-hid-start-after-subscriptions-v1',
             'Current iAP2 HID startup missing')
     hook = (wireless / 'libbt_wireless.so').read_bytes()
-    managed_sources = unified_bundle.sources(ROOT, baseline, (native / 'libsi_wireless.so').read_bytes(), migration_capture)
+    managed_sources = unified_bundle.sources(ROOT, baseline, (native / 'libsi_wireless.so').read_bytes())
     core = managed_sources['carplay_manager'].read_bytes()
     require(b'connection_diagnostics=bounded-channel-history-v1' in core,
             'Embedded receiver connection diagnostics missing')
@@ -241,10 +269,9 @@ def package(baseline, migration_capture=None):
         'libbt_loader_probe.so': wireless / 'libbt_wireless.so',
         'bt_loader_launcher': wireless / 'bt_loader_launcher',
         'carplay_hook.jar': build / 'carplay_hook.jar',
-        'carplay_hook.jar.original': native / 'rollback-inputs/carplay_hook.jar.car-test-original',
-        'carplay_hook.jar.alternate.original': native / 'rollback-inputs/carplay_hook.jar.before-native',
-        'smartphone_integrator.original': ROOT / 'local_logs/wireless-mediaconnector/files/eso/bin/apps/smartphone_integrator',
-        'btstack.original': ROOT / 'local_logs/wireless-btstack/files/eso/bin/apps/btstack',
+        # Stock SI and btstack come from the firmware app.img (native_wireless_recovery).
+        'smartphone_integrator.original': ROOT / 'build/native-wireless-recovery/smartphone_integrator',
+        'btstack.original': ROOT / 'build/native-wireless-recovery/btstack',
         'install_native_wireless.sh': ROOT / 'deploy/native_wireless/install_native_wireless.sh',
         'OPUS-COPYING': wireless / 'OPUS-COPYING',
         'FDK-AAC-NOTICE': wireless / 'FDK-AAC-NOTICE',
@@ -252,8 +279,6 @@ def package(baseline, migration_capture=None):
         'pc.stock.cksum': wireless / 'pc.stock.cksum',
         'uaputl.stock.cksum': wireless / 'uaputl.stock.cksum',
         'carplay_audio_service': wireless / 'carplay_audio_service',
-        'receiver-manifest.json': wireless / 'bundle-manifest.json',
-        'si-manifest.json': native / 'manifest.json',
     }
     sources.update(managed_sources)
     # Codec sources remain in the host wireless/audio build for redistribution.
@@ -262,16 +287,15 @@ def package(baseline, migration_capture=None):
             sha(sources['btstack.original']) == BT_SHA, 'Saved stock originals differ')
     require(sources['smartphone_integrator.hook-host'].read_bytes() ==
             prepare(sources['smartphone_integrator.original'].read_bytes()), 'Prepared SI host differs from reviewed transformation')
+    firewall.validate_profiles()
     for name in PFS:
-        for suffix in ('', '.original'):
-            sources[name + suffix] = ROOT / 'deploy/wireless/firewall' / (name + suffix)
+        sources[name] = firewall.CONFIG_DIR / name
     baseline = build / 'car-test-20261004/p5092-airplay-auto'
     video_replacements = ('carplay_video_service', 'carplay_video_decoder', 'wireless_video_decoder')
     for name in video_replacements:
         source = build / 'native-si-video' / name
         arm(source)
         sources[name] = source
-        sources[name + '.original'] = baseline / name
     main_presentation = validate_main_presentation(
         sources['carplay_video_service'].read_bytes(),
         sources['wireless_video_decoder'].read_bytes())
@@ -284,13 +308,15 @@ def package(baseline, migration_capture=None):
         expected = subprocess.check_output(['cksum'], input=source.read_bytes()).decode().strip()
         require(expected == (baseline / (name + '.cksum')).read_text().strip(), 'Sealed video dependency differs: ' + name)
         sources['dependency.' + name] = source
-    for name in proofs:
-        sources[name] = build / name
     bt_host = wireless / 'btstack.hook-host'
     require(bt_host.read_bytes() == prepare_bt(sources['btstack.original'].read_bytes()),
             'Prepared BT callback host differs from reviewed transformation')
     sources['btstack.hook-host'] = bt_host
     single.augment(sources, ROOT)
+    require(sources['dsistartup.json'] == video_servicemgr.validate(ROOT / video_servicemgr.REVIEWED),
+            'Packaged dsistartup.json is not the reviewed file')
+    # The installer only compares the unit's framework with this checksum.
+    framework_cksum = (stock_framework.CKSUM + '\n').encode()
     destination = build / 'p5092-native-wireless'
     stage = build / ('native-wireless-stage.' + secrets.token_hex(8))
     stage.mkdir(mode=0o700)
@@ -301,7 +327,8 @@ def package(baseline, migration_capture=None):
             require(sha(stage / name) == source_hashes[name], "Source changed during package copy: " + name)
         token = secrets.token_hex(16)
         (stage / 'transaction-token').write_text(token + '\n')
-        single.write_contract(stage)
+        (stage / single.BUILD_ID).write_text(build_id(token) + '\n')
+        single.write_contract(stage, single.factory(ROOT))
         (stage / 'bundle-manifest.json').write_text(json.dumps({
             'status': 'EXPERIMENTAL_READY_FOR_MANUAL_HU_VALIDATION',
             'ownership': 'si-unified-manager-v1',
@@ -309,18 +336,21 @@ def package(baseline, migration_capture=None):
             'main_video_recovery': 'static-main-bounded-idr-omx-trace-v1',
             'java_main_presentation': 'native-si-legacy-fallback-removed-v1',
             'main_presentation': main_presentation,
-            'limitations': ['No HU validation', 'Prepared SI PF_W loader mapping is experimental pending HU validation', 'Exact USB/wireless serial match physically confirmed only for Pavel',
+            'build_proofs': {name: sha(build / name) for name in proofs},
+            'limitations': ['No HU validation', 'Prepared SI PF_W loader mapping is experimental pending HU validation',
                             'Self-contained native SI profile; restore returns the factory state, including stock PF without SSH',
                             'Type102 media uses supervised AAC/QNX output; physical route, audible music and continuity require manual HU validation', 'Legacy type100/101 PCM remains diagnostic discard; PCM telephone input is unsupported; type103 supports buffered AAC stereo; Opus16 clock needs phone validation', 'Ambiguous retired same-type HMI ACK requires a new client proxy'],
             'files': {p.name: sha(p) for p in sorted(stage.iterdir())},
         }, indent=2) + '\n')
         for p in list(stage.iterdir()):
             p.chmod(0o600)
+            if p.name.endswith('.cksum'):
+                continue  # already a checksum (pc.stock.cksum, uaputl.stock.cksum)
             crc = subprocess.check_output(['cksum'], input=p.read_bytes())
             (stage / (p.name + '.cksum')).write_bytes(crc)
+        (stage / 'framework.json.stock.cksum').write_bytes(framework_cksum)
         for name, target, permissions in single.TARGETS:
-            if name not in single.RETIRED:
-                (stage / name).chmod(int(permissions, 8))
+            (stage / name).chmod(int(permissions, 8))
         (stage / 'install_native_wireless.sh').chmod(0o755)
         (stage / 'SHA256SUMS').write_text(''.join(sha(p) + '  ' + p.name + '\n' for p in sorted(stage.iterdir())))
         if destination.exists():

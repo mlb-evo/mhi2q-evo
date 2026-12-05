@@ -11,7 +11,7 @@ import sys
 import subprocess
 
 from hu_deploy_transport import main as transport, capture as transport_capture
-from verify_native_wireless_readback import PFS, VIDEOS, verify
+from verify_native_wireless_readback import verify
 import unified_manager_bundle as unified_bundle
 import single_profile_bundle as single
 
@@ -130,6 +130,7 @@ def prepare_install(root=ROOT):
     if previous:
         # Accept only the exact payloads of the locally verified previous build.
         # No installed originals/PF policies are captured or fetched from the HU.
+        # Targets the previous build did not install are expected absent.
         for name, _, _ in single.TARGETS:
             crc = single.previous_cksum(old_bundle, name, lambda data: subprocess.check_output(['cksum'], input=data))
             (bundle / (name + '.previous.cksum')).write_bytes(crc)
@@ -167,30 +168,9 @@ def upload(bundle, action='install'):
     # Reclaim space before the bundle needs it.
     reclaim_stale(bundle.parent)
     remote = remote_path(bundle)
-    print('Whole replacement files (retained session bundle):', flush=True)
-    if action == 'install':
-        print((bundle / 'replacement-files.tsv').read_text(), flush=True)
-    elif single.is_single(bundle):
-        print((bundle / 'restore-files.tsv').read_text(), flush=True)
+    if action == 'restore' and single.is_single(bundle):
         print('Restore returns the factory state, including the stock PF profiles: after reboot '
               'they no longer allow SSH on ppp, wlan and dbg.', flush=True)
-    else:
-        rows = [
-            ('smartphone_integrator.original', '/mnt/app/eso/bin/apps/smartphone_integrator', 'restore stock SI'),
-            ('btstack.original', '/mnt/app/eso/bin/apps/btstack', 'restore stock BT'),
-            ('carplay_hook.jar.original', '/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar',
-             'known original candidate; installer restores the matching pre-native backup'),
-            ('carplay_hook.jar.alternate.original', '/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar',
-             'alternate original candidate; installer restores the matching pre-native backup'),
-        ]
-        rows += [(n + '.original', '/mnt/system/etc/' + n, 'restore reviewed PF original') for n in PFS]
-        rows += [(n + '.original', '/mnt/app/root/hooks/' + n, 'restore sealed video original')
-                 for n in VIDEOS if (bundle / n).is_file()]
-        if unified_bundle.is_unified(bundle):
-            rows += unified_bundle.restore_rows(bundle)
-        print('local_file\tdestination\tpurpose\n' + ''.join('%s\t%s\t%s\n' % row for row in rows), flush=True)
-        print('Restore removes the SI/BT enable tokens; persistent identity is retained.', flush=True)
-        print('Upload retains the complete recovery bundle required by installer preflight.', flush=True)
     print('Retained complete local recovery bundle: ' + str(bundle), flush=True)
     # Always upload the complete retained bundle. Recovery must not depend on
     # older HU staging directories, which may already have been removed.
@@ -488,13 +468,6 @@ def main(args=None):
     group.add_argument('--session', type=Path)
     group.add_argument('--auto-session', action='store_true')
     args = parser.parse_args(args)
-    # Explicit legacy sessions retain their original whole-file recovery path.
-    if args.session and args.action != 'install':
-        path = args.session.resolve()
-        state = json.loads((path / 'state.json').read_text())
-        if state.get('kind') != SESSION_KIND and path.name.startswith(('wireless-receiver.', 'bt-loader-probe.')):
-            return subprocess.run([sys.executable, str(ROOT / 'scripts/wireless_receiver_probe.py'),
-                                   args.action, '--session', str(path)]).returncode
     if args.action == 'install':
         if args.session or args.auto_session:
             parser.error('Install creates a fresh retained session')

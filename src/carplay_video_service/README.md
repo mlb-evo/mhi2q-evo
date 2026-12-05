@@ -214,7 +214,7 @@ count as healthy. USB owner IPC also does not launch the service.
 Creating `/tmp/carplay_supervisor.stop` shuts down the service and its
 children and prevents supervisor retries until reboot. There is no enable file:
 the installed `dsistartup.json` starts the supervisor, and restore returns the
-base file. Ordinary USB disconnect leaves the service running. After an explicit
+factory file. Ordinary USB disconnect leaves the service running. After an explicit
 stop or exhausted retries, removing the marker alone does not start another
 supervisor; reboot, or explicitly launch the supervisor after checking its lock.
 

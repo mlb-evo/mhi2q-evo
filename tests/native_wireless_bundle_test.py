@@ -152,8 +152,11 @@ class BundleTest(unittest.TestCase):
         text = (ROOT / 'docs/installation.md').read_text()
         commands = [line for line in text.splitlines() if line.startswith('scp ')]
         uploads = [line for line in commands if 'mmi:' in line.split()[-1]]
-        self.assertEqual(uploads, ['scp -O -r build/p5092-native-wireless mmi:/mnt/app/root/hooks/'])
-        self.assertEqual(len(commands), 3)  # one upload; one grouped readback per install/restore
+        # One whole-folder upload each: the bundle, and the factory files of the
+        # manual factory restore.
+        self.assertEqual(sorted(uploads), ['scp -O -r build/native-wireless-recovery mmi:/mnt/app/root/hooks/',
+                                           'scp -O -r build/p5092-native-wireless mmi:/mnt/app/root/hooks/'])
+        self.assertEqual(len(commands), 4)  # two uploads; one grouped readback per install/restore
         self.assertTrue(all(' -r ' in command for command in commands))
         self.assertTrue(all('mmi:/tmp/' not in command for command in commands))
 

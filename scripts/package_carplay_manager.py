@@ -8,7 +8,6 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 EXECUTABLES = ('carplay_manager', 'identity_provider', 'mfi_auth_helper')
 CONFIG = 'smartphone_integrator.json'
-CAPTURE_SHA256 = '9b6a1c6ba99e8bc9fd01ed01b1141c75772f1544f0f9a01c2e58d93a23a09855'
 CONFIG_TARGET = '/mnt/system/etc/eso/production/' + CONFIG
 HOOKS = '/mnt/app/root/hooks/'
 
@@ -24,23 +23,6 @@ def require(value, message):
 
 def load_config(path):
     return json.loads(re.sub(r'^\s*#.*$', '', path.read_text(), flags=re.M))
-
-
-def validate_config(directory):
-    original = directory / (CONFIG + '.original')
-    require(digest(original) == CAPTURE_SHA256, 'Captured SI configuration changed')
-    before = load_config(original)
-    after = load_config(directory / CONFIG)
-    expected = load_config(original)
-    child = expected['children']['carplay']
-    child['exec'] = 'carplay_manager'
-    child['cleanupScript'] = ''
-    require(after == expected, 'Only CarPlay executable and cleanupScript may change')
-    require(before['children']['carplay']['path'] == HOOKS.rstrip('/'),
-            'Captured child path mismatch')
-    require(after['children']['carplay']['params'] == '', 'SI child must have no arguments')
-    require(not any(value.startswith('LD_PRELOAD=')
-                    for value in after['children']['carplay']['envs']), 'Preload is forbidden')
 
 
 def validate_artifacts(root):

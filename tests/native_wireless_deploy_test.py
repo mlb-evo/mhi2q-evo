@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import native_wireless_deploy as deploy
+import single_profile_history as history
 from verify_native_wireless_readback import INSTALL, PFS, VIDEOS
 
 
@@ -31,10 +32,9 @@ class DeployTest(unittest.TestCase):
         for n in files:
             (source / n).write_bytes(('fixture:' + n).encode())
         (source / 'transaction-token').write_text('a' * 32 + '\n')
-        (source / 'replacement-files.tsv').write_text('local_file\tdestination\tpurpose\n')
         (source / 'SHA256SUMS').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n' for p in sorted(source.iterdir())))
         self.source = source
-        (source / 'profile-targets.txt').write_text(''.join('|'.join(row) + '\n' for row in deploy.single.TARGETS))
+        (source / 'profile-targets.txt').write_bytes(self.current_contract())
         (source / 'framework.json.stock.cksum').write_bytes(b'123 456\n')
         self.calls = []
         self.bundle = None
@@ -51,13 +51,14 @@ class DeployTest(unittest.TestCase):
         self.addCleanup(capture.stop)
         self.unified_source()
         (self.source / 'single-profile').write_bytes(deploy.single.PROFILE)
-        (self.source / 'restore-files.tsv').write_text('local_file\tdestination\tpurpose\nsmartphone_integrator.json.original\tconfig\trestore\ncarplay_manager.absent\tmanager\tremove\n')
-        # Frozen earlier contracts also list the enable files and the DIO library.
-        for name, target, mode in deploy.single.TARGETS + deploy.single.PRE_ENABLE_REMOVAL_TARGETS:
+        # Frozen earlier contracts also list the enable files and the DIO library;
+        # they carried NAME.absent marker files.
+        for name, target, mode in deploy.single.TARGETS + history.PRE_ENABLE_REMOVAL_TARGETS:
             if not (self.source / name).exists():
                 (self.source / name).write_bytes(('single fixture ' + name).encode())
             if not (self.source / (name + '.original')).exists():
                 (self.source / (name + '.absent')).write_bytes(b'absent\n')
+        (self.source / 'profile-targets.txt').write_bytes(self.current_contract())
         (self.source / 'SHA256SUMS').write_text(''.join(
             hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n'
             for p in sorted(self.source.iterdir()) if p.name != 'SHA256SUMS'))
@@ -151,9 +152,11 @@ class DeployTest(unittest.TestCase):
                                 source = original if self.mode == 'restore' else self.bundle / name
                                 (output / ('readback.' + name)).write_bytes(source.read_bytes())
                     if deploy.single.is_single(self.bundle):
+                        removed = (deploy.single.removed_on_install(self.bundle) if self.mode == 'install'
+                                   else deploy.single.factory_absent(self.bundle))
                         for name, target, mode in deploy.single.retained_targets(self.bundle):
                             original = self.bundle / (name + '.original')
-                            if self.mode == 'restore' and not original.is_file():
+                            if name in removed:
                                 (output / ('readback.' + name)).unlink(missing_ok=True)
                                 (output / ('readback.' + name + '.absent')).write_bytes(b'absent\n')
                             else:
@@ -227,9 +230,9 @@ class DeployTest(unittest.TestCase):
                 deploy.verify(proof, 'install', expected=old_bundle)
 
     def test_update_adds_only_missing_audio_target_and_preserves_frozen_recovery(self):
-        # The frozen pre-audio contract still listed the enable files and the DIO library.
-        previous_targets = deploy.single.PRE_AUDIO_TARGETS
-        (self.source / 'profile-targets.txt').write_bytes(deploy.single.contract_bytes(previous_targets))
+        # The frozen pre-audio contract still listed the enable files and the DIO
+        # library, and predates the GEM menu.
+        (self.source / 'profile-targets.txt').write_bytes(history.contract_bytes(history.PRE_AUDIO_TARGETS))
         self.refresh_source()
         with patch.object(deploy, 'transport', side_effect=self.transport):
             old_session, old_state, old_bundle = deploy.new_session(self.root)
@@ -237,7 +240,7 @@ class DeployTest(unittest.TestCase):
             proof = Path(old_state['readback'])
             self.assertFalse((proof / 'readback.carplay_audio_service').exists())
             old_manifest = (old_bundle / 'SHA256SUMS').read_bytes()
-            (self.source / 'profile-targets.txt').write_bytes(deploy.single.contract_bytes(deploy.single.TARGETS))
+            (self.source / 'profile-targets.txt').write_bytes(self.current_contract())
             self.refresh_source()
             self.calls.clear()
             session, state, bundle = deploy.prepare_install(self.root)
@@ -393,6 +396,13 @@ class DeployTest(unittest.TestCase):
             self.assertFalse((proof / 'readback.libsi_wireless.so').exists())
             self.assertIn('rm -f ' + deploy.remote_path(bundle) + '/readback.*; sh ', commands)
 
+    def current_contract(self):
+        # Factory checksums of the targets the fixture has factory bytes for; the
+        # fake unit restores them from these fixture files.
+        return deploy.single.contract_bytes({
+            name: deploy.single.cksum((self.source / (name + '.original')).read_bytes())
+            for name, _, _ in deploy.single.TARGETS if (self.source / (name + '.original')).is_file()})
+
     def unified_source(self):
         (self.source / 'unified-manager.profile').write_bytes(deploy.unified_bundle.PROFILE)
         for name in deploy.unified_bundle.MANAGED:
@@ -403,13 +413,14 @@ class DeployTest(unittest.TestCase):
             hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + path.name + '\n'
             for path in sorted(self.source.iterdir()) if path.name != 'SHA256SUMS'))
 
-    def test_unified_single_transfers_full_restore_listing_and_grouped_readback(self):
+    def test_unified_single_transfers_and_grouped_readback(self):
         self.unified_source()
         output = io.StringIO()
         with contextlib.redirect_stdout(output), patch.object(deploy, 'ROOT', self.root):
             self.test_install_collect_restore_frozen_bundle_and_single_transfers()
-        self.assertIn('smartphone_integrator.json.original', output.getvalue())
-        self.assertIn('carplay_manager.absent', output.getvalue())
+        # No file listing is printed; restore still warns about SSH.
+        self.assertNotIn('local_file\tdestination\tpurpose', output.getvalue())
+        self.assertIn('no longer allow SSH', output.getvalue())
         cleanup = next(args[-1] for args in self.calls if args[0] == 'ssh' and 'rm -rf ' in args[-1])
         self.assertIn('carplay-manager.install-lock', cleanup)
         self.assertTrue(any(deploy.COLLECT_MARK + 'carplay-manager.log' in args[-1] for args in self.calls if args[0] == 'ssh'))
@@ -801,17 +812,6 @@ class DeployTest(unittest.TestCase):
             self.assertEqual(len([a for a in self.calls if a[0] == 'scp']), 1)
             self.assertEqual(deploy.load(session)[1]['phase'], 'install_started')
             self.assertEqual(deploy.select(root=self.root)[0], session)
-
-    def test_explicit_legacy_restore_keeps_original_installer(self):
-        old = self.root / 'local_logs/wireless-receiver.legacy'
-        old.mkdir()
-        (old / 'state.json').write_text(json.dumps({'phase': 'installed', 'target': 'mmi'}))
-        with patch.object(deploy.subprocess, 'run') as run, patch.object(deploy, 'transport') as transport:
-            run.return_value.returncode = 0
-            self.assertEqual(deploy.main(['restore', '--session', str(old.resolve())]), 0)
-            self.assertEqual(run.call_args.args[0][-3:], ['restore', '--session', str(old.resolve())])
-            self.assertTrue(run.call_args.args[0][1].endswith('/scripts/wireless_receiver_probe.py'))
-            transport.assert_not_called()
 
     def test_multiple_sessions_need_explicit_selection_and_have_unique_staging(self):
         first = deploy.new_session(self.root)

@@ -2,10 +2,7 @@
 # Host-only complete experimental bundle, including every post-reboot dependency.
 set -eu
 cd "${0%/*}/.."
-mkdir -p build/wireless-receiver/firmware/etc
-cp deploy/wireless/firewall/pf.conf deploy/wireless/firewall/pf.ecm0.conf \
-    deploy/wireless/firewall/pf.mlan0.conf deploy/wireless/firewall/pf.ppp0.conf \
-    build/wireless-receiver/firmware/etc/
+mkdir -p build/wireless-receiver
 sh scripts/build_bluetooth_handoff_helper.sh
 cp build/bluetooth-handoff-helper/bluetooth_handoff_helper build/wireless-receiver/
 cp deploy/wireless/handoff/framework.json build/wireless-receiver/handoff-framework.json

@@ -45,7 +45,6 @@ ${CC:-cc} -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined tests/wire
 "$work/network-observer"
 sh scripts/test_wireless_mdns.sh
 sh scripts/test_wireless_carplay_control.sh
-python3 tests/wireless_receiver_probe_test.py
 python3 tests/wireless_discovery_test.py
 python3 tests/wireless_endpoint_check_test.py
 python3 tests/wireless_firewall_test.py

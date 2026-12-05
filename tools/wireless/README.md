@@ -82,8 +82,8 @@ and pass these vectors before any HU integration.
 
 The native wireless adapter now uses the shared loader, CM, SDP, RFCOMM and
 MFi implementation. Intermediate standalone probes were retired on 2026-09-28;
-use `scripts/build_wireless_bundle.sh` and `scripts/wireless_receiver_probe.py`
-for the combined path. Their historical results remain in the firmware notes.
+the native SI bundle (`scripts/build_native_wireless.py`) carries the combined
+path. Their historical results remain in the firmware notes.
 
 ## Replay format
 
@@ -133,8 +133,8 @@ behavior. The tunnel suite checks authenticated framing and key derivation with
 independent host crypto vectors. The iAP2 suite checks shared session state and
 MFi child lifecycle. These are host checks, not a real phone session.
 
-For the combined experimental HU build, use `scripts/build_wireless_bundle.sh`;
-installation/collection/restore are handled by `scripts/wireless_receiver_probe.py`.
+The HU build is the native SI bundle from `scripts/build_native_wireless.py`;
+installation/collection/restore use `./scripts/deploy.sh`.
 The [platform probe](../../tests/wireless_platform_test.md) is a separate
 synthetic target check. Historical boundaries and captures are retained in the
 firmware research index.

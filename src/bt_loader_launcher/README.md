@@ -23,6 +23,4 @@ Existing launcher/hook/worker logs in `/tmp` rotate to `.previous` before launch
 non-regular paths and symlinks are refused with stock fallback. Runtime arming
 never writes to firmware partitions. Repeated phone connections within one
 btstack lifetime remain subject to the worker's existing bounded session logic.
-Host coverage
-is in `tests/btstack_deploy_test.py`, also run by
-`scripts/test_wireless_bridge.sh`.
+The native SI bundle installs the launcher; see `docs/installation.md`.

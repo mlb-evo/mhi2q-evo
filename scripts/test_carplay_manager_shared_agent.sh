@@ -6,7 +6,7 @@ export PYTHONPATH="$PWD/build/firmware-python${PYTHONPATH:+:$PYTHONPATH}"
 sh scripts/test_carplay_manager_native_events.sh
 python3 tools/firmware/emulate_carplay_manager_agent.py \
     build/carplay-manager-research/native-events-oracle.so \
-    deploy/wireless/handoff/framework.json.original \
+    local_logs/carplay-manager-baseline/p5092-carplay-manager-capture/framework.json.stock \
     local_logs/p5092-comm-libraries.hg55x9j0/files/lib \
     > build/carplay-manager-research/shared-agent-verification.json
 cat build/carplay-manager-research/shared-agent-verification.json

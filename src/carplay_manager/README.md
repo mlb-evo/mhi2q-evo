@@ -176,18 +176,11 @@ The development target also compiles a bundle-only `file_verifier` from the
 existing SI launcher; it is used exclusively in checksum mode for manual
 capture/installation and never replaces SI.
 
-The local [review profile](../../deploy/carplay_manager/README.md) now retains
-the complete captured SI configuration and its complete proposed replacement
-under deploy. Only the child executable and cleanupScript change. The captured
-original already selects the project supervisor; it is not a factory baseline.
-`scripts/package_carplay_manager.py` validates the configuration delta,
-development source provenance and executable hashes/ARM headers before creating
-`build/p5092-carplay-manager-review/`. It refuses to overwrite an existing review
-directory. This output remains review-only. The separate whole-file installer
-and packager require full current helper originals/absence markers, stock SI/BT
-and the unchanged framework capture. The user-only capture bundle retains these
-inputs for local validation before packaging installation/recovery. See the
-manual workflow.
+SI launches the manager from the single reviewed
+[SI configuration](../../deploy/unified_manager/README.md): the factory file
+with only the CarPlay child changed. `scripts/package_carplay_manager.py`
+validates development source provenance and executable hashes/ARM headers of
+the manager artifacts that the native SI package installs.
 No HU connection has been performed by the agent.
 
 ## Next stage

@@ -204,7 +204,7 @@ See the [session channel](../src/common/carplay_session_channel.h),
 The single package is built into `build/p5092-native-wireless`; see
 [installation](installation.md). The set of complete file replacements is defined
 by [`single_profile_bundle.py`](../scripts/single_profile_bundle.py).
-[Direct SI launch](../deploy/smartphone_integrator/README.md) starts the manager
+[Direct SI launch](../deploy/unified_manager/README.md) starts the manager
 and [service manager configuration](../deploy/servicemgr/README.md) starts the
 video service. Restore returns the factory state.
 

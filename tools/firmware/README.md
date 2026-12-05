@@ -164,7 +164,6 @@ These are not all disposable completed experiments:
   against saved btstack/libosal before compiling the launcher and MFi helper.
 - `scripts/generate_btstack_fingerprint.py` uses the validated ELF reader and
   btstack hash to generate `btstack_fingerprint.h` for the running Bluetooth hook.
-- `scripts/btstack_deploy.py` uses the same pinned btstack hash during deployment.
 
 The inspectors share helpers and firmware constants through package imports.
 The Identify/config comparator uses the saved-log decoder in

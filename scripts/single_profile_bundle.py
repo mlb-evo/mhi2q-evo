@@ -4,10 +4,18 @@
 PROFILE = b'native-si-app-image-base-v1\n'
 CONFIG_TARGET = '/mnt/system/etc/eso/production/'
 HOOK_TARGET = '/mnt/app/root/hooks/'
-# name, destination, installation mode. The installer commits the entry
-# points (install_native_wireless.sh ENTRY) last and restores them first.
-# Contract of the enable-file removal build, before restore became factory state.
-PRE_FACTORY_TARGETS = (
+# GEM menu (deploy/mib). GEM loads engdefs/*.esd; the entries run the hook scripts.
+ENGDEFS_TARGET = '/mnt/app/eso/hmi/engdefs/'
+MENU_SCRIPTS = ('mhi2q_evo_gem.sh', 'mhi2q_evo_status.sh', 'mhi2q_evo_install.sh',
+                'mhi2q_evo_restore.sh', 'mhi2q_evo_collect.sh')
+BUILD_ID = 'mhi2q_evo.build'
+MENU_TARGETS = (('mhi2q_evo.esd', ENGDEFS_TARGET + 'mhi2q_evo.esd', '644'),) + tuple(
+    (name, HOOK_TARGET + name, '755') for name in MENU_SCRIPTS) + (
+    (BUILD_ID, HOOK_TARGET + BUILD_ID, '644'),)
+# name, destination, installation mode: every file the profile installs. The
+# installer commits the entry points (install_native_wireless.sh ENTRY) last
+# and restores them first.
+TARGETS = (
     ('si_loader_launcher', '/mnt/app/eso/bin/apps/smartphone_integrator', '755'),
     ('bt_loader_launcher', '/mnt/app/eso/bin/apps/btstack', '755'),
     ('carplay_hook.jar', '/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar', '644'),
@@ -19,40 +27,93 @@ PRE_FACTORY_TARGETS = (
     ('identity_provider', '755'), ('mfi_auth_helper', '755'), ('carplay_audio_service', '755'),
     ('carplay_video_service', '755'), ('carplay_video_decoder', '755'),
     ('wireless_video_decoder', '755'), ('dmdt_capture', '755'), ('carplay_video_supervisor.sh', '755'),
-    ('maneuver_render', '755'), ('flag_atlas.rgba', '644'),
-    ('carplay_startup.sh', '755'), ('carplay_processes.sh', '755'), ('carplay_cleanup.sh', '755'),
-    ('smartphone_integrator.stock', '755'), ('btstack', '755'),
+    ('maneuver_render', '755'), ('smartphone_integrator.stock', '755'), ('btstack', '755'),
 )) + tuple((name, '/mnt/system/etc/' + name, '644') for name in
-          ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'))
-RETIRED_DIO = ('libcarplay_hook.so', HOOK_TARGET + 'libcarplay_hook.so', '755')
-TARGETS = PRE_FACTORY_TARGETS[:-4] + (RETIRED_DIO,) + PRE_FACTORY_TARGETS[-4:]
-# luka-dev files the profile does not use. Install and restore both remove them:
-# the bundle carries NAME.retired instead of a payload, and NAME.absent.
-RETIRED = ('libcarplay_hook.so', 'carplay_startup.sh', 'carplay_processes.sh',
-           'carplay_cleanup.sh', 'flag_atlas.rgba')
-# Earlier contracts; an installed build may still carry one of them. They also
-# listed the enable files and the retired DIO library libcarplay_hook.so.
-ENABLE_FILES = (('si_wireless.enabled', HOOK_TARGET + 'si_wireless.enabled', '444'),
-                ('bt_loader_probe.arm', HOOK_TARGET + 'bt_loader_probe.arm', '444'),
-                ('carplay_video_auto.enabled', HOOK_TARGET + 'carplay_video_auto.enabled', '644'))
-_RENDERER = PRE_FACTORY_TARGETS.index(('maneuver_render', HOOK_TARGET + 'maneuver_render', '755'))
-PRE_ENABLE_REMOVAL_TARGETS = (
-    PRE_FACTORY_TARGETS[:_RENDERER] + (RETIRED_DIO,) + PRE_FACTORY_TARGETS[_RENDERER:-4] + ENABLE_FILES +
-    PRE_FACTORY_TARGETS[-4:])
-PRE_AUDIO_TARGETS = tuple(row for row in PRE_ENABLE_REMOVAL_TARGETS if row[0] != 'carplay_audio_service')
+          ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf')) + MENU_TARGETS
+REPORT = 'readback.report'
+REPORT_FORMAT = 'mhi2q-evo-report-v1'
+# profile-targets.txt column 4: the factory file's cksum output ('CRC SIZE'),
+# or FACTORY_ABSENT when the factory state has no file there. The bundle
+# carries no factory files: install keeps TARGET.original on the unit.
+FACTORY_ABSENT = 'absent'
+ORIGINAL_SUFFIX = '.original'
+# cksum output ('CRC SIZE') of every target the factory P5092 state has: stock
+# SI and btstack from the MU1329 app.img (app/10), configuration from its
+# system.img (efs-sys/10). Every other target is absent in the factory state.
+FACTORY_CKSUMS = {
+    'si_loader_launcher': '811623154 802774',
+    'bt_loader_launcher': '2520397868 1852334',
+    'smartphone_integrator.json': '1109459851 7391',
+    'dsistartup.json': '3691760770 19590',
+    'pf.conf': '3215252280 10197',
+    'pf.ecm0.conf': '646959160 10541',
+    'pf.mlan0.conf': '1474385319 11183',
+    'pf.ppp0.conf': '4220246665 10173',
+}
 
 
-def contract_bytes(targets):
-    return ''.join('|'.join(row) + '\n' for row in targets).encode()
+def cksum(data):
+    import subprocess
+    return subprocess.check_output(['cksum'], input=data).decode().strip()
+
+
+def contract_bytes(factory):
+    """profile-targets.txt for TARGETS; factory maps a name to its factory cksum."""
+    return ''.join('|'.join(row + (factory.get(row[0], FACTORY_ABSENT),)) + '\n' for row in TARGETS).encode()
+
+
+def valid_factory(value):
+    crc, _, size = value.partition(' ')
+    return value == FACTORY_ABSENT or (crc.isdigit() and size.isdigit())
+
+
+def current_rows(bundle):
+    """(name, target, permissions, factory) of a current bundle; None for an earlier build."""
+    contract = (bundle / 'profile-targets.txt').read_bytes()
+    rows = [tuple(line.split('|')) for line in contract.decode().splitlines()]
+    if not rows or any(len(row) != 4 for row in rows):
+        return None
+    if tuple(row[:3] for row in rows) != TARGETS or not all(valid_factory(row[3]) for row in rows):
+        raise ValueError('Unsupported native SI target contract')
+    return rows
+
+
+def contract_rows(bundle):
+    """(name, target, permissions, factory) of this bundle or of an earlier build."""
+    rows = current_rows(bundle)
+    if rows is not None:
+        return rows
+    import single_profile_history as history
+    return history.rows(bundle)
+
+
+def factory_cksums(bundle):
+    """Factory cksum per name the factory state has."""
+    return {row[0]: row[3] for row in contract_rows(bundle) if row[3] != FACTORY_ABSENT}
 
 
 def retained_targets(bundle):
-    """Keep frozen earlier installation proofs and recovery usable."""
-    contract = (bundle / 'profile-targets.txt').read_bytes()
-    for targets in (TARGETS, PRE_FACTORY_TARGETS, PRE_ENABLE_REMOVAL_TARGETS, PRE_AUDIO_TARGETS):
-        if contract == contract_bytes(targets):
-            return targets
-    raise ValueError('Unsupported native SI target contract')
+    """Targets of this bundle, or of an installed earlier build for updates and recovery."""
+    rows = current_rows(bundle)
+    if rows is not None:
+        return tuple(row[:3] for row in rows)
+    import single_profile_history as history
+    return history.targets(bundle)
+
+
+def factory_absent(bundle):
+    """Names the factory state lacks: restore removes them."""
+    rows = current_rows(bundle)
+    if rows is None:
+        import single_profile_history as history
+        return {name for name, _, _ in history.targets(bundle) if (bundle / (name + '.absent')).is_file()}
+    return {row[0] for row in rows if row[3] == FACTORY_ABSENT}
+
+
+def removed_on_install(bundle):
+    """Targets install removes: none in this profile; earlier builds removed luka-dev files."""
+    import single_profile_history as history
+    return history.removed_on_install(bundle)
 
 
 def validate_update_contract(previous, current):
@@ -60,22 +121,55 @@ def validate_update_contract(previous, current):
     new_targets = retained_targets(current)
     if old_targets == new_targets:
         return
-    # An update may only drop the enable files and add targets the factory
-    # state lacks: the audio service and the retired DIO library it removes.
+    # Targets an earlier build lacked must be absent from the factory state;
+    # targets it had and this profile no longer lists are left untouched.
     if new_targets != TARGETS:
         raise ValueError('Previous installation contract differs: profile-targets.txt')
+    absent = factory_absent(current)
     for name, _, _ in set(new_targets) - set(old_targets):
-        if not (current / (name + '.absent')).is_file() or (
-                current / (name + '.absent')).read_bytes() != b'absent\n':
+        if name not in absent:
             raise ValueError('Added target baseline must be absent: ' + name)
+
+
+def left_absent(old_bundle, name):
+    """True when an earlier build had no current target NAME or removed it."""
+    return name not in {row[0] for row in retained_targets(old_bundle)} or (
+        name in removed_on_install(old_bundle))
 
 
 def previous_cksum(old_bundle, name, crc):
     """Installed bytes an earlier build left at a current target; 'absent' if it had none."""
-    if name not in {row[0] for row in retained_targets(old_bundle)} or (
-            old_bundle / (name + '.retired')).is_file():
-        return b'absent\n'
-    return crc((old_bundle / name).read_bytes())
+    return b'absent\n' if left_absent(old_bundle, name) else crc((old_bundle / name).read_bytes())
+
+
+def expected_cksums(bundle, crc):
+    """Installed cksum text per current target name; 'absent' for files a build removes or lacks."""
+    return {name: 'absent\n' if left_absent(bundle, name) else crc((bundle / name).read_bytes())
+            for name, _, _ in TARGETS}
+
+
+def verify_report(path, mode, expected, crc):
+    """Compare the installer's on-unit readback.report with the retained bundle."""
+    lines = path.read_text().splitlines()
+    token = (expected / 'transaction-token').read_text().strip()
+    if lines[:3] != [REPORT_FORMAT, 'mode|' + mode, 'token|' + token]:
+        raise ValueError('Report header differs from this bundle and mode')
+    targets = retained_targets(expected)
+    removed = removed_on_install(expected) if mode == 'install' else factory_absent(expected)
+    if len(lines) != 3 + len(targets):
+        raise ValueError('Report target count differs')
+    for line, (name, target, _) in zip(lines[3:], targets):
+        value, _, reported_target = line.rpartition('|')
+        if reported_target != target:
+            raise ValueError('Report target differs: ' + target)
+        if name in removed:
+            wanted = 'absent'
+        elif mode == 'restore':
+            wanted = factory_cksums(expected)[name]
+        else:
+            wanted = crc((expected / name).read_bytes()).strip()
+        if value != wanted:
+            raise ValueError('Reported installed file differs: ' + name)
 
 
 def is_single(bundle):
@@ -83,80 +177,65 @@ def is_single(bundle):
     return marker.is_file() and not marker.is_symlink() and marker.read_bytes() == PROFILE
 
 
-def augment(sources, root):
-    """Add all prerequisites and exact factory/absence rollback bytes."""
+def factory(root):
+    """FACTORY_CKSUMS; the stock files the build extracts from app.img must match them."""
     import native_wireless_recovery as recovery
     base = root / 'build/native-wireless-recovery'
-    manifest = recovery.verify(base)
-    # Restore returns the factory state: its files, or the absence of every other target.
-    factory = {target: base / name for target, name in manifest['targets'].items()}
+    extracted = recovery.verify(base)['targets']
+    for name, target, _ in TARGETS:
+        if target in extracted and cksum((base / extracted[target]).read_bytes()) != FACTORY_CKSUMS[name]:
+            raise ValueError('Firmware stock file differs from its factory checksum: ' + name)
+    return dict(FACTORY_CKSUMS)
+
+
+def augment(sources, root):
+    """Add all prerequisites; the bundle carries no factory files."""
     sources.update({
         'maneuver_render': root / 'build/maneuver_render',
         'carplay_video_supervisor.sh': root / 'deploy/servicemgr/carplay_video_supervisor.sh',
-        'dsistartup.json': root / 'deploy/dsistartup.json',
+        'dsistartup.json': root / 'deploy/servicemgr/dsistartup.json',
         'dmdt_capture': root / 'build/native-si-video/dmdt_capture',
         'smartphone_integrator.stock': sources['smartphone_integrator.original'],
         'btstack': sources.get('btstack.hook-host', sources['btstack.original']),
         'single-profile': root / 'deploy/native_wireless/single-profile',
         'install_native_wireless.sh': root / 'deploy/native_wireless/install_native_wireless.sh',
+        'mhi2q_evo.esd': root / 'deploy/mib/mhi2q_evo.esd',
     })
+    sources.update({name: root / 'deploy/mib' / name for name in MENU_SCRIPTS})
     sources.pop('btstack.hook-host', None)
-    absent = root / 'deploy/native_wireless/absent'
-    for name, target, mode in TARGETS:
-        for suffix in ('.original', '.absent', '.retired'):
-            sources.pop(name + suffix, None)
-        if name in RETIRED:
-            # SI launches the manager directly and carplay_video_service launches
-            # the embedded-artwork renderer: the luka-dev chain is never used.
-            sources.pop(name, None)
-            sources[name + '.retired'] = absent
-        if target in factory:
-            sources[name + '.original'] = factory[target]
-        else:
-            sources[name + '.absent'] = absent
     for name in list(sources):
-        if name.startswith('dependency.') or name in (
-                'carplay_hook.jar.alternate.original', 'smartphone_integrator.original',
-                'smartphone_integrator.json.stock', 'usb-migration.json'):
+        if name.endswith((ORIGINAL_SUFFIX, '.absent')) or name.startswith('dependency.'):
             sources.pop(name)
     return sources
 
 
-def write_contract(stage):
-    (stage / 'profile-targets.txt').write_bytes(contract_bytes(TARGETS))
-    for mode in ('install', 'restore'):
-        rows = []
-        for name, target, permissions in TARGETS:
-            if mode == 'install':
-                if name in RETIRED:
-                    rows.append((name + '.retired', target, 'remove unused luka-dev file'))
-                else:
-                    rows.append((name, target, 'complete native wireless SI replacement'))
-            else:
-                original = name + '.original'
-                if (stage / original).is_file():
-                    rows.append((original, target, 'restore complete factory file'))
-                else:
-                    rows.append((name + '.absent', target, 'remove file absent from the factory state'))
-        filename = 'replacement-files.tsv' if mode == 'install' else 'restore-files.tsv'
-        (stage / filename).write_text('local_file\tdestination\tpurpose\n' + ''.join(
-            '%s\t%s\t%s\n' % row for row in rows))
+def write_contract(stage, factory):
+    (stage / 'profile-targets.txt').write_bytes(contract_bytes(factory))
 
 
 def verify_readback(folder, mode, expected, sha):
+    removed = removed_on_install(expected) if mode == 'install' else factory_absent(expected)
     for name, target, permissions in retained_targets(expected):
-        if (mode == 'restore' and (expected / (name + '.absent')).is_file()) or (
-                mode == 'install' and (expected / (name + '.retired')).is_file()):
+        if name in removed:
             marker = folder / ('readback.' + name + '.absent')
             if marker.is_symlink() or marker.read_bytes() != b'absent\n':
                 raise ValueError('Missing native SI absence readback: ' + name)
             if (folder / ('readback.' + name)).exists():
                 raise ValueError('Conflicting native SI readback: ' + name)
-        else:
-            source = name + '.original' if mode == 'restore' else name
-            if sha(folder / ('readback.' + name)) != sha(expected / source):
+        elif mode == 'restore':
+            proof = folder / ('readback.' + name)
+            sha(proof)  # regular file, not a link
+            if cksum(proof.read_bytes()) != factory_cksums(expected)[name]:
                 raise ValueError('Single-profile installed readback differs: ' + name)
+        elif sha(folder / ('readback.' + name)) != sha(expected / name):
+            raise ValueError('Single-profile installed readback differs: ' + name)
+    report = folder / REPORT
+    if report.is_file() and not report.is_symlink():
+        import subprocess
+        verify_report(report, mode, expected,
+                      lambda data: subprocess.check_output(['cksum'], input=data).decode())
     # Frozen pre-migration sessions still require their original identity proof.
     if mode == 'install' and (expected / 'identity.bin').is_file() and (
             sha(folder / 'readback.identity.bin') != sha(expected / 'identity.bin')):
         raise ValueError('Persistent receiver identity differs')
+

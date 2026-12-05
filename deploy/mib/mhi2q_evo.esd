@@ -1,0 +1,39 @@
+###########################################################################################
+#
+# MHI2Q-EVO Green Engineering Menu (GEM) screen
+# Installed as /mnt/app/eso/hmi/engdefs/mhi2q_evo.esd by the native wireless SI profile;
+# restore removes it. GEM shows it after the next MMI restart.
+# Each entry runs a project script; its output appears in the GEM console.
+#
+###########################################################################################
+screen MHI2Q-EVO main
+
+keyValue
+    value   String per 30 1966084
+    label   "Unit train"
+
+keyValue
+    value   String sys 0x00000000 0
+    label   "Disconnect USB and wireless CarPlay before install or restore."
+    poll    0
+
+keyValue
+    value   String sys 0x00000000 0
+    label   "Do not press Back or remove the SD card while a script runs."
+    poll    0
+
+script
+    value   sys 1 0x0100 "/net/mmx/mnt/app/root/hooks/mhi2q_evo_status.sh"
+    label   "Check installed build and SD card for updates"
+
+script
+    value   sys 1 0x0100 "/net/mmx/mnt/app/root/hooks/mhi2q_evo_install.sh"
+    label   "Install or update from SD card (mod/mhi2q-evo)"
+
+script
+    value   sys 1 0x0100 "/net/mmx/mnt/app/root/hooks/mhi2q_evo_restore.sh"
+    label   "Restore factory state from SD card (mod/mhi2q-evo)"
+
+script
+    value   sys 1 0x0100 "/net/mmx/mnt/app/root/hooks/mhi2q_evo_collect.sh"
+    label   "Save CarPlay logs to SD card (mod/mhi2q-evo-logs)"

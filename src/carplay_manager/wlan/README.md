@@ -527,9 +527,8 @@ No measured playback latency or microphone support is claimed.
 Rebuild the complete bundle after these changes, including its PF profiles.
 The existing bootstrap reconstructs the complete dependency set after reboot.
 
-Use the usual `wireless_receiver_probe.py install`, `collect --session PATH`,
-and `restore --session PATH` workflow described in the combined-test guide.
-This change itself does not deploy. Collection SUMMARY retains `audio_setup*`,
+Install, collect and restore with `./scripts/deploy.sh` and the native SI
+bundle. This change itself does not deploy. Collection SUMMARY retains `audio_setup*`,
 `audio_state` and `audio_cleanup` events: requested/accepted/rejected, listener
 ports, format, authenticated packet/byte counts, sink delivery/discard, failures,
 replays, gaps/drops and cleanup errno. `driver_bytes=0`, resource unowned and

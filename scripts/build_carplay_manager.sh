@@ -68,7 +68,7 @@ for directory in ('src/carplay_manager/wlan', 'src/common/airplay', 'src/carplay
 sources.update(Path('third_party/mbedtls/include').rglob('*.h'))
 sources.add(Path('build/wireless-receiver/dsicarplay_config.h'))
 sources.update((Path('src/common/local_peer.c'), Path('src/common/local_process.c'), Path('src/common/local_process.h'), Path('src/bluetooth_handoff_helper/framework_config.h'), Path('src/bluetooth_handoff_helper/p5092_abi.h'), Path('src/common/carplay_bt_bootstrap.c'), Path('src/common/carplay_bt_bootstrap.h'), Path('src/common/carplay_session_channel.c'), Path('src/common/carplay_session_channel.h'), Path('src/common/carplay_session_descriptor.h'), Path('src/common/local_peer.h'), Path('src/common/carplay_session_descriptor.c'), Path('src/common/async_log.c'), Path('scripts/build_carplay_manager.sh'),
-                Path('scripts/build_identity_provider.sh'), Path('scripts/prepare_dsicarplay.py'),
+                Path('scripts/build_identity_provider.sh'), Path('scripts/prepare_dsicarplay.py'), Path('scripts/stock_framework.py'),
                 Path('build/identity-provider/identity_util_fingerprint.h')))
 manifest['sources']={str(path):hashlib.sha256(path.read_bytes()).hexdigest()
                      for path in sorted(sources)}

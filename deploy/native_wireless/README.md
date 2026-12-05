@@ -2,31 +2,46 @@
 
 The only new installation profile is `single-profile` (`native-si-app-image-base-v1`,
 a historical identifier). `install_native_wireless.sh` handles install and
-complete factory-state restore. All video/startup dependencies and full factory
-originals or explicit absence markers are packaged together.
+complete factory-state restore. All video/startup dependencies are packaged
+together. The bundle carries no factory files, only their checksums: before a
+factory file is replaced for the first time, install keeps a verified copy at
+`TARGET.original` on the unit (for example
+`/mnt/system/etc/pf.conf.original`). An existing copy is never replaced; a copy
+is made only from the unchanged factory file. Rollback and restore copy the
+factory files back from these copies, and a successful restore removes them.
+If a copy is missing and the file is no longer the factory one, install and
+restore stop before any change; restore that file from the firmware first
+([manual factory restore](../../docs/installation.md#manual-factory-restore)).
 
 Restore returns the factory P5092 state: stock `smartphone_integrator`,
 `btstack`, `smartphone_integrator.json`, `dsistartup.json` and the stock PF
-profiles from [`factory/`](factory/README.md), and the absence of every other
-target, including `carplay_hook.jar`. Stock PF does not allow SSH on ppp, wlan
+profiles, and the absence of every other target, including `carplay_hook.jar`. Stock PF does not allow SSH on ppp, wlan
 or dbg, so after a restore and reboot the unit is no longer reachable by SSH on
 those interfaces. Installation keeps SSH: its PF profiles extend the luka-dev
 policy.
 
 Install accepts only the factory state, its own payload or the verified
 previous build recorded in `NAME.previous.cksum`. A unit still on the luka-dev
-`app.img` is rejected before any change. Files earlier builds left that the
-profile no longer uses have no payload: the bundle carries `NAME.retired`, and
-install and restore both remove them. No preinstalled auto-video or old HU
-staging is required. Only the human user executes the installer/transport.
+`app.img` is rejected before any change. The profile lists only the files it
+installs; it does not touch files outside that list, including luka-dev files
+earlier builds left. No preinstalled auto-video or old HU staging is required. Only the human user executes the installer/transport.
 
 Source lists and installed destinations are owned by `scripts/single_profile_bundle.py`.
-`profile-targets.txt`, `replacement-files.tsv`, and `restore-files.tsv` are generated
-locally. The firmware JSON files are complete reviewed source files under deploy;
+`profile-targets.txt` is generated locally and is the only list of targets in
+the bundle. Each `profile-targets.txt` row is
+`name|destination|mode|factory`: `factory` is the factory file's `cksum`
+output (`CRC SIZE`, `FACTORY_CKSUMS` in `scripts/single_profile_bundle.py`,
+taken from the firmware images) or `absent` (restore removes the
+target). The file is covered
+by its checksum, and the installer stops before any change when the bundle
+contradicts it. There are no `NAME.retired` or `NAME.absent` marker files and
+no separate `.tsv` listings. Contracts of earlier builds, with their marker
+files, are read only by `scripts/single_profile_history.py` for updates and
+recovery of installed builds; the build never uses them. The firmware JSON files are complete reviewed source files under deploy;
 none are assembled or edited in fragments on MMI. Framework and firmware startup
-are unchanged. PF originals come only from the common reviewed repository copies.
+are unchanged. PF profiles come only from the reviewed repository copies.
 
-The transaction validates all payloads/originals, checks the unchanged framework
+The transaction validates all payloads and factory copies, checks the unchanged framework
 and quiescent native owner, takes common video/BT/manager locks, stages complete
 files and PF syntax-checks them, rechecks the targets, then commits and verifies
 each target. There are no enable files: the launchers start the hooks whenever
@@ -36,7 +51,7 @@ after every other target, and restore and rollback return them to the factory st
 first, so a partial set never runs. The enable files of earlier builds are
 removed before the commit, which also stops earlier launchers from loading a
 mixed set during an update. Failure restores the complete factory
-files and absence. An incomplete rollback retains locks for explicit same-bundle
+files (from the copies on the unit) and absence. An incomplete rollback retains locks for explicit same-bundle
 `restore --resume`. The host freezes and retains the bundle and verifies grouped
 readback automatically. Persistent receiver identity is retained on restore.
 
@@ -68,3 +83,7 @@ See [the single runbook](../../docs/installation.md).
 
 Frozen older bundles keep their own contract. An update records a target the
 previous build lacked or removed as `absent` in its `NAME.previous.cksum`.
+
+The bundle carries only `framework.json.stock.cksum`, not the stock framework
+file. Build manifests and ARM proofs stay in `build/`; `bundle-manifest.json`
+records their SHA-256 under `build_proofs`.
