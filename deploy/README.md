@@ -1,22 +1,19 @@
 # Complete deployment configuration sources
 
-The video startup replacement is `dsistartup.json`, with its full captured
-`dsistartup.json.original` and review diff alongside. It invokes the project
-supervisor through normal-startup `system-call`. The single native wireless SI builder
-copies this replacement byte for byte; `--config-dir` supplies the target snapshot
-for compatibility validation and input checksums. Unrelated edits require review.
+Each configuration the bundle installs is kept here as one complete reviewed
+file. The build checks it against the factory file in
+[`native_wireless/factory/`](native_wireless/factory/README.md) and rejects any
+difference other than the reviewed change:
 
-`servicemgr/` contains the single installed project supervisor script and `startup.json`,
-the expected command for host validation. Retired direct-registration and marker
-probe deployment directories were removed. The completed probe's firmware
-findings live in the research record.
+| File | Reviewed change against the factory file |
+| --- | --- |
+| [`unified_manager/smartphone_integrator.json`](unified_manager/README.md) | CarPlay child launches `carplay_manager` |
+| [`servicemgr/dsistartup.json`](servicemgr/README.md) | one `on_startup_normal` command starts the video supervisor |
+| [`wireless/firewall/pf*.conf`](wireless/firewall/) | wireless allowances on top of the luka-dev policy |
 
-`framework.json.original` and `servicemgr_restart.json.original` retain historical
-captured backups. These configurations are no longer replacement payloads or
-installation dependencies. Existing direct-registration entries remain inactive
-because dsistartup no longer invokes their `procstart` command.
+`framework.json` and `startup.sh` stay unchanged; the only framework copy is
+the private Bluetooth handoff file in `wireless/handoff/`.
 
 The user performs all head-unit connections. Installers replace whole files;
-configuration is never generated or edited in fragments on the HU. Firmware
-`startup.sh` remains unchanged. Generated package copies belong under `build/`.
-Detached supervisor/service startup still requires hardware validation.
+configuration is never generated or edited in fragments on the HU. Generated
+package copies belong under `build/`.

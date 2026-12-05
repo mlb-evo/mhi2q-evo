@@ -178,7 +178,7 @@ def augment(sources, root):
     sources.update({
         'maneuver_render': root / 'build/maneuver_render',
         'carplay_video_supervisor.sh': root / 'deploy/servicemgr/carplay_video_supervisor.sh',
-        'dsistartup.json': root / 'deploy/dsistartup.json',
+        'dsistartup.json': root / 'deploy/servicemgr/dsistartup.json',
         'dmdt_capture': root / 'build/native-si-video/dmdt_capture',
         'smartphone_integrator.stock': sources['smartphone_integrator.original'],
         'btstack': sources.get('btstack.hook-host', sources['btstack.original']),

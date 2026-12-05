@@ -7,10 +7,10 @@ and dependencies, sets the graphics environment and `exec`s the native service.
 The service retains the PID of the supervisor’s direct child; no separate
 `carplay_video_start.sh` is needed.
 
-`deploy/dsistartup.json` is the only complete video startup configuration
-replacement. Framework and servicemgr restart policy are not installed or
-restored by this package. `startup.json` is the expected normal-startup command
-used by host validators; it is not a separate installation payload.
+`dsistartup.json` here is the only video startup configuration. It is the
+factory `dsistartup.json` with one command appended to `on_startup_normal`;
+`scripts/video_servicemgr.py` rejects any other difference. Framework and
+servicemgr restart policy are not installed or restored by this package.
 
 ## Ownership and limits
 
@@ -41,21 +41,12 @@ The current native build marker `carplay-video-lifecycle=servicemgr-v1` identifi
 the existing singleton/stop/readiness CLI contract. No C behavior changed in this
 transition; that historical string does not mean servicemgr now tracks the PID.
 
-## Migration and full originals
-
-Validators accept the exact old service/supervisor `procstart`, the completed
-marker probe, or the current startup command. Unknown project commands, duplicates,
-non-normal startup references and unrelated dsistartup edits are rejected.
-The retired deployment directories are removed; small compatibility definitions
-remain in the host validator. Historical full originals remain under `deploy/`.
+## Packaging
 
 The framework and restart configurations need no replacement: the supervisor
-starts its own child without servicemgr registration. Earlier project entries,
-if still present, are not started by the new dsistartup command.
-
-Packaging copies the complete reviewed dsistartup bytes and the single supervisor script.
-Config installation keeps backups, checks under the installer lock, staging,
-post-replacement checks and rollback.
+starts its own child without servicemgr registration. Packaging copies the
+complete reviewed dsistartup bytes and the single supervisor script; install
+keeps the factory copy on the unit for rollback and restore.
 
 ## Firmware evidence and hardware checks
 
@@ -69,10 +60,8 @@ A short echo probe does not validate detached long-lived process lifetime. The
 actual supervisor/service cold boot, graphics readiness, IPC, read-only runtime,
 on-unit retry/shutdown and reboot behavior still require hardware checks.
 
-Host checks: `tests/video_servicemgr_test.py`, `tests/video_supervisor_test.py`,
-`tests/airplay_auto_install_test.py`, `tests/deploy_test.py` and
-`tests/swdl_package_test.py`. The auto uploader sends the entire directory in one recursive SCP connection
-into app-partition staging; it never opens one upload connection per file.
+Host checks: `tests/video_servicemgr_test.py`, `tests/video_supervisor_test.py`
+and `tests/deploy_test.py`.
 
 ## Validated merged supervisor startup (2026-10-01)
 

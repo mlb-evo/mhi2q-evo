@@ -1,68 +1,34 @@
-"""Validate complete P5092 configs for detached dsistartup video startup."""
+"""Check the reviewed dsistartup.json against the factory file; local files only."""
 import json
 from pathlib import Path
 import re
 
-DIRECTORY = Path(__file__).resolve().parents[1] / 'deploy/servicemgr'
-REPLACEMENT_DIRECTORY = DIRECTORY.parent
-CONFIG_NAMES = ('dsistartup.json',)
-# Completed P5092 marker experiment (2026-10-01), POSIX cksum and byte size.
-MARKER_INPUT_CKSUM = '2120742051 34538'
-MARKER_STARTUP = {'cmd': 'system-call',
-                  'commandline': 'echo carplay-startup-test-v1 > /tmp/carplay-startup-test.log',
-                  'timeout': 10000, 'blocking': False}
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = 'dsistartup.json'
+REVIEWED = 'deploy/servicemgr/' + CONFIG
+FACTORY = 'deploy/native_wireless/factory/' + CONFIG
+SUPERVISOR = '/mnt/app/root/hooks/carplay_video_supervisor.sh'
+# The only change: one detached normal-startup command that runs the supervisor.
+STARTUP_LIST = 'on_startup_normal'
+STARTUP_COMMAND = 'system-call'
 
 
 def load(path):
     return json.loads(re.sub(r'^\s*#.*$', '', path.read_text(), flags=re.M))
 
 
-def replacement_configs(baseline):
-    """Validate complete deploy files; return their exact bytes without rewriting."""
-    replacements = {name: (REPLACEMENT_DIRECTORY/name).read_bytes() for name in CONFIG_NAMES}
-    current = {name: load(REPLACEMENT_DIRECTORY/name) for name in CONFIG_NAMES}
-    validated = {name: load_bytes(data) for name, data in patched_configs(REPLACEMENT_DIRECTORY).items()}
-    if current != validated:
-        raise ValueError('Complete deploy configurations must already contain the dsistartup launcher')
-    expected = {name: load_bytes(data) for name, data in patched_configs(baseline).items()}
-    if current != expected:
-        raise ValueError('Target snapshot differs from complete deploy configurations; review full files locally')
-    return replacements
-
-
-def patched_configs(directory):
-    startup = load(DIRECTORY/'startup.json')
-    # Exact retired procstart commands remain accepted migration inputs.
-    name = 'carplay_video_service'
-    legacy_name = 'carplay_video_supervisor'
-    previous_startup = {'cmd': 'procstart', 'app': name,
-                        'timeout': 10000, 'blocking': False}
-    legacy_startup = {**previous_startup, 'app': legacy_name}
-    dsi = load(directory/'dsistartup.json')
-    normal = dsi['on_startup_normal']
-    if not isinstance(normal, list):
-        raise ValueError('Expected on_startup_normal command array')
-    def references(value):
-        if isinstance(value, dict):
-            if (value.get('app') in (name, legacy_name) or
-                    value.get('commandline') == 'echo carplay-startup-test-v1 > /tmp/carplay-startup-test.log' or
-                    'carplay_video_' in value.get('commandline', '')):
-                yield value
-            for v in value.values():
-                yield from references(v)
-        elif isinstance(value, list):
-            for v in value:
-                yield from references(v)
-    refs = list(references(dsi))
-    if refs:
-        if (len(refs) != 1 or refs[0] not in normal or
-                refs[0] not in (startup, previous_startup, legacy_startup, MARKER_STARTUP)):
-            raise ValueError('Conflicting or non-normal video startup command')
-        normal[normal.index(refs[0])] = startup.copy()
-    else:
-        normal.append(startup)
-    return {'dsistartup.json': (json.dumps(dsi, indent=4)+'\n').encode()}
-
-
-def load_bytes(data):
-    return json.loads(re.sub(r'^\s*#.*$', '', data.decode(), flags=re.M))
+def validate(reviewed, factory):
+    """reviewed must be factory with the supervisor command appended to on_startup_normal."""
+    value = load(reviewed)
+    expected = load(factory)
+    normal = value.get(STARTUP_LIST)
+    if not isinstance(normal, list) or not normal:
+        raise ValueError('Expected a non-empty %s command array' % STARTUP_LIST)
+    command = normal[-1]
+    expected[STARTUP_LIST].append(command)
+    if value != expected:
+        raise ValueError('dsistartup.json may only append the supervisor command to ' + STARTUP_LIST)
+    if (not isinstance(command, dict) or command.get('cmd') != STARTUP_COMMAND or
+            not command.get('commandline', '').startswith('/bin/sh ' + SUPERVISOR + ' ')):
+        raise ValueError('Appended dsistartup command must run ' + SUPERVISOR)
+    return reviewed
