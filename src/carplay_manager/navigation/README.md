@@ -42,6 +42,14 @@ with a single branch per lane. Blue marks the iPhone's recommended lanes,
 and gray marks the other possible arrows. If the geometry cannot be combined
 with the lane plan, the renderer uses the existing schematic ExitView.
 
+With the ExitView selected, the scene (version 7) also carries the stock
+general and reduced layout identifiers. They are built in the manager from
+the same lane panel (`exit_junction.c`, then the ported construction in
+`exit_identifier.c`), as the stock ExitView receives them from navigation. Each
+is uppercase ASCII in a 244-byte zero-padded field and is empty when the
+stock model rejects the panel, for example a single lane. The renderer
+still draws from the lane fan fields until it lays out roads from the model.
+
 A complete phone lane panel takes priority. When the iPhone supplies no panel,
 the manager can use verified PSF lane connections for supported dedicated or
 shared-lane two-lane splits. An explicit hide request takes precedence.

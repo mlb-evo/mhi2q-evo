@@ -50,5 +50,10 @@ src/carplay_manager/navigation/stock_psf_provider.c
 third_party/lzma/LzmaDec.c
 src/carplay_manager/navigation/guidance.c
 src/common/navigation/scene_decision.c
+src/common/navigation/exit_junction.c
+src/common/navigation/exit_identifier.c
+src/common/navigation/exit_records.c
+src/common/navigation/exit_rules.c
+src/common/navigation/exit_model.c
 src/carplay_manager/navigation/view_selection.c
 src/common/wireless_audio/buffered_audio.c

@@ -2,6 +2,7 @@
 #include "view_selection.h"
 #include "../../common/navigation/stock_psf_provider.h"
 #include "../../common/navigation/nav_context.h"
+#include "../../common/navigation/exit_junction.h"
 #include "../../common/async_log.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -16,6 +17,8 @@ struct cp_guidance {
     cp_guidance_view_t last_view;
     unsigned last_exit_directions[CR_LANE_CAPACITY], last_exit_secondary[CR_LANE_CAPACITY];
     cp_guidance_diagram_t last_diagram;
+    cp_exit_identifiers_t last_exit_identifiers;
+    cp_exit_junction_t junction;
     uint64_t last_route, last_maneuver;
     int32_t last_lane_event;
 };
@@ -247,6 +250,7 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
     g->decision.exit_direction = 0;
     memset(g->decision.exit_directions, 0, sizeof(g->decision.exit_directions));
     memset(g->decision.exit_secondary, 0, sizeof(g->decision.exit_secondary));
+    memset(&g->decision.exit_identifiers, 0, sizeof(g->decision.exit_identifiers));
     if (g->decision.active && intersection) {
         cp_exit_lane_fan_t fan;
         cr_lane_guidance_t fallback;
@@ -297,11 +301,23 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
                 memcpy(g->decision.exit_secondary, fan.secondary, sizeof(fan.secondary));
                 g->decision.exit_direction = fan.selected;
                 available |= CP_VIEW_AVAILABLE(CP_VIEW_EXIT);
+                int route_angle;
+                if (cp_guidance_selected_angle(type, !!(next.flags & CR_NAV_HAS_EXIT),
+                                               (int)next.maneuver.exit_angle, lanes,
+                                               &route_angle) &&
+                    cp_exit_junction_from_lanes(lanes, route_angle, &g->junction) &&
+                    cp_exit_identifiers_build(&g->junction, &g->decision.exit_identifiers) !=
+                        CP_EXIT_IDENTIFIER_BUILT) {
+                    memset(&g->decision.exit_identifiers, 0, sizeof(g->decision.exit_identifiers));
+                }
             }
         }
     }
     g->decision.available_views = available;
     g->decision.view = cp_guidance_select_view(available);
+    if (g->decision.view != CP_VIEW_EXIT) {
+        memset(&g->decision.exit_identifiers, 0, sizeof(g->decision.exit_identifiers));
+    }
     if (!g->selection_known || g->last_route != g->decision.route ||
         g->last_maneuver != g->decision.maneuver ||
         g->last_lane_event != g->decision.lanes.event_index || g->last_available != available ||
@@ -311,7 +327,9 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
                sizeof(g->last_exit_directions)) ||
         memcmp(g->last_exit_secondary, g->decision.exit_secondary,
                sizeof(g->last_exit_secondary)) ||
-        memcmp(&g->last_diagram, &g->decision.diagram, sizeof(g->last_diagram))) {
+        memcmp(&g->last_diagram, &g->decision.diagram, sizeof(g->last_diagram)) ||
+        strcmp(g->last_exit_identifiers.general, g->decision.exit_identifiers.general) ||
+        strcmp(g->last_exit_identifiers.reduced, g->decision.exit_identifiers.reduced)) {
         char branches[CR_LANE_CAPACITY * 8 + 1] = "", sides[MAX_JUNCTION_ANGLES * 6 + 1] = "";
         size_t used = 0;
         for (unsigned i = 0; i < g->decision.lanes.count; ++i) {
@@ -326,12 +344,13 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
         }
         cp_log_printf("guidance: selection view=%u available=0x%x route=%llu maneuver=%llu "
                       "lanes=%u event=%d recommended=0x%x exit=%u branches=[%s] "
-                      "diagram=%u selected=%d sides=[%s] map-roads=%u\n",
+                      "diagram=%u selected=%d sides=[%s] map-roads=%u exitview=%s/%s\n",
                       g->decision.view, available, (unsigned long long)g->decision.route,
                       (unsigned long long)g->decision.maneuver, g->decision.lanes.count,
                       g->decision.lanes.event_index, g->decision.exit_recommended,
                       g->decision.exit_direction, branches, g->decision.diagram.valid,
-                      g->decision.diagram.exit_angle, sides, (unsigned)g->decision.map.count);
+                      g->decision.diagram.exit_angle, sides, (unsigned)g->decision.map.count,
+                      g->decision.exit_identifiers.general, g->decision.exit_identifiers.reduced);
         g->selection_known = 1;
         g->last_available = available;
         g->last_view = g->decision.view;
@@ -340,6 +359,7 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
                sizeof(g->last_exit_directions));
         memcpy(g->last_exit_secondary, g->decision.exit_secondary, sizeof(g->last_exit_secondary));
         g->last_diagram = g->decision.diagram;
+        g->last_exit_identifiers = g->decision.exit_identifiers;
         g->last_route = g->decision.route;
         g->last_maneuver = g->decision.maneuver;
         g->last_lane_event = g->decision.lanes.event_index;

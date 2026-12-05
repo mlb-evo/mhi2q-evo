@@ -23,7 +23,7 @@ public final class GuidanceSceneTest {
         BufferedReader in=new BufferedReader(new InputStreamReader(new FileInputStream(args[0]),"US-ASCII"));
         String hex=in.readLine();in.close();GuidanceScene s=new GuidanceScene();
         check(accept(s,hex,1000L),"initial native scene with two owned lanes");
-        int[] offsets={32,136,140,144,152,156,308,312,316,320,332};
+        int[] offsets={32,136,140,144,152,156,796,800,804,808,820};
         int[] invalid={-1,9,2,2,2,1,65536,256,32768,17,1};
         for(int i=0;i<offsets.length;i++){
             String value=Integer.toHexString(invalid[i]);while(value.length()<8)value="0"+value;
@@ -61,6 +61,20 @@ public final class GuidanceSceneTest {
             accept(candidate,changed,8000L);
             check((candidate.current(1L,2L,8000L)!=null)==(direction>0&&direction<16),"native direction boundary "+direction);
         }
+        /* Identifier fields: general at 308, reduced at 552, 244 bytes each. */
+        check(exitHex.substring(616,640).equals("38302d303830332d31383131"),"general identifier 80-0803-1811");
+        int[] idAt={308,552,321,795,311};String[] idBad={"78","67","41","41","61"};
+        for(int j=0;j<idAt.length;j++) {
+            GuidanceScene rejected=new GuidanceScene();
+            accept(rejected,exitHex.substring(0,idAt[j]*2)+idBad[j]+exitHex.substring(idAt[j]*2+2),8000L);
+            check(rejected.current(1L,2L,8000L)==null,"invalid identifier byte "+idAt[j]);
+        }
+        GuidanceScene section=new GuidanceScene();
+        accept(section,exitHex.substring(0,640)+"2b30413031"+exitHex.substring(650),8000L);
+        check(section.current(1L,2L,8000L)!=null,"additional-lane section accepted");
+        GuidanceScene foreign=new GuidanceScene();
+        accept(foreign,hex.substring(0,616)+"38"+hex.substring(618),8000L);
+        check(foreign.current(1L,2L,8000L)==null,"identifier outside the exit view");
         for(int i=3;i<args.length;i++) {
             BufferedReader extra=new BufferedReader(new InputStreamReader(new FileInputStream(args[i]),"US-ASCII"));
             String extraHex=extra.readLine();extra.close();

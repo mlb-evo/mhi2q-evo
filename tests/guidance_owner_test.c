@@ -122,9 +122,12 @@ int main(void) {
     d = cp_guidance_update(g, s, 10004);
     assert(d->view == CP_VIEW_EXIT && d->exit_direction == CP_EXIT_DIRECTION_STRAIGHT &&
            d->exit_recommended == 1 && d->lanes.count == 1);
+    /* One lane, one direction: no stock model, so no identifiers. */
+    assert(!d->exit_identifiers.general[0] && !d->exit_identifiers.reduced[0]);
     s->update_cache.lane_showing = 0;
     d = cp_guidance_update(g, s, 10004);
     assert(d->view == CP_VIEW_KDK && !d->exit_direction && !d->exit_recommended);
+    assert(!d->exit_identifiers.general[0] && !d->exit_identifiers.reduced[0]);
     s->update_cache.lane_showing = 1;
     s->slot_cache[0].present |= RGD_MAN_EXIT_ANGLE;
     s->slot_cache[0].exit_angle = 90;
@@ -154,17 +157,22 @@ int main(void) {
     d = cp_guidance_update(g, s, 10004);
     assert(d->view == CP_VIEW_EXIT && d->exit_recommended == 4 && d->exit_directions[0] == 8 &&
            d->exit_directions[2] == 10);
+    assert(!strcmp(d->exit_identifiers.general, "80-0903-1800-2810") &&
+           !strcmp(d->exit_identifiers.reduced, "80-0901-1800-2810"));
     assert(d->diagram.valid && d->diagram.exit_angle == 45 && d->diagram.count == 1 &&
            d->diagram.sides[0] == 0);
     s->lane_cache[2].lanes[2].angle_count = 2;
     s->lane_cache[2].lanes[2].angles[1] = 0;
     d = cp_guidance_update(g, s, 10004);
     assert(d->view == CP_VIEW_EXIT && d->exit_secondary[2] == 8 && d->exit_direction == 10);
+    assert(!strcmp(d->exit_identifiers.general, "80-0903-0800-1810-2820") &&
+           !strcmp(d->exit_identifiers.reduced, "80-0901-0800-1810-2820"));
     s->fix.valid = 1;
     s->fix.observed_ms = 10004;
     map_roads = 4;
     d = cp_guidance_update(g, s, 10004);
     assert(d->map.key == 99 && d->map.count == 4 && d->view == CP_VIEW_KDK && !d->exit_recommended);
+    assert(!d->exit_identifiers.general[0]);
     s->fix.valid = 0;
     /* The photo: an ordinary left turn retains a separate straight road. */
     s->slot_cache[0].type = IAP2_RGD_MT_LEFT_TURN;

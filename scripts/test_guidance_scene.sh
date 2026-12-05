@@ -9,6 +9,7 @@ cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined \
 "$work/selection"
 cc -std=c99 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE -Wall -Wextra -Werror -fsanitize=address,undefined \
     tests/guidance_owner_test.c src/carplay_manager/navigation/guidance.c src/carplay_manager/navigation/view_selection.c \
+    src/common/navigation/exit_junction.c src/common/navigation/exit_identifier.c src/common/navigation/exit_records.c src/common/navigation/exit_rules.c src/common/navigation/exit_model.c \
     src/common/async_log.c -lpthread -lm -o "$work/owner"
 "$work/owner"
 cc -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -fsanitize=address,undefined \

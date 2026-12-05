@@ -13,13 +13,15 @@
 enum { CP_EXIT_IDENTIFIER_NONE = 0, CP_EXIT_IDENTIFIER_BUILT = 1 };
 /* Model header bit A25550 sets when the records came from lane connections. */
 enum { CP_EXIT_HEADER_CONNECTED = 0x80 };
-/* Identifier text bound: header and separators plus one linked token per
- * record and one section per additional lane. */
+/* Identifier text bound for the single maneuver built here (no linked leg,
+ * so no linked tokens): the header byte, then one separated record per
+ * record slot and one section per additional lane, and the terminator. */
 enum {
-    CP_EXIT_IDENTIFIER_CAPACITY = 4 +
-                                  CP_EXIT_MODEL_RECORD_CAPACITY * CP_EXIT_MODEL_RECORD_CAPACITY *
-                                      (CP_EXIT_ID_LINKED_CHARS + 1) +
-                                  CP_EXIT_MODEL_EXTRA_CAPACITY * (CP_EXIT_ID_RECORD_CHARS + 1) + 1
+    CP_EXIT_ID_HEADER_CHARS = 2, /* CP_EXIT_ID_HEADER_FORMAT of one byte */
+    CP_EXIT_IDENTIFIER_CAPACITY = CP_EXIT_ID_HEADER_CHARS +
+                                  (CP_EXIT_MODEL_RECORD_CAPACITY + CP_EXIT_MODEL_EXTRA_CAPACITY) *
+                                      (CP_EXIT_ID_RECORD_CHARS + 1) +
+                                  1
 };
 typedef struct {
     char general[CP_EXIT_IDENTIFIER_CAPACITY], reduced[CP_EXIT_IDENTIFIER_CAPACITY];

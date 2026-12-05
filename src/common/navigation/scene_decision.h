@@ -4,6 +4,7 @@
 #include "lane_guidance.h"
 #include "exit_topology.h"
 #include "guidance_diagram.h"
+#include "exit_identifier.h"
 /* Internal presentation choices, deliberately separate from OEM enum values. */
 typedef enum {
     CP_VIEW_NONE,
@@ -22,6 +23,9 @@ typedef struct {
     cp_guidance_view_t view;
     unsigned active, available_views, exit_recommended, exit_direction;
     unsigned exit_directions[CR_LANE_CAPACITY], exit_secondary[CR_LANE_CAPACITY];
+    /* Stock ExitView identifiers built by the manager (exit_identifier.h);
+     * both empty unless the view is CP_VIEW_EXIT. */
+    cp_exit_identifiers_t exit_identifiers;
     cp_guidance_diagram_t diagram;
     cr_lane_guidance_t lanes;
     cr_stock_road_style_t style;
@@ -29,7 +33,7 @@ typedef struct {
 } cp_scene_decision_t;
 enum {
     CP_SCENE_MAGIC = 0x43505343,
-    CP_SCENE_VERSION = 6,
+    CP_SCENE_VERSION = 7,
     CP_SCENE_HALF_TURN_DEG = 180,
     CP_SCENE_WORD_BYTES = 4,
     CP_SCENE_LANE_POSITION = 0,
@@ -52,7 +56,12 @@ enum {
     CP_SCENE_DIAGRAM_MAX_SIDES = MAX_JUNCTION_ANGLES,
     CP_SCENE_EXIT_SECONDARY =
         CP_SCENE_DIAGRAM_SIDES + CP_SCENE_DIAGRAM_MAX_SIDES * CP_SCENE_WORD_BYTES,
-    CP_SCENE_HEADER_BYTES = CP_SCENE_EXIT_SECONDARY + CR_LANE_CAPACITY * CP_SCENE_WORD_BYTES,
+    /* Identifier fields: ASCII, NUL-terminated and zero-padded to whole words. */
+    CP_SCENE_EXIT_ID_BYTES = (CP_EXIT_IDENTIFIER_CAPACITY + CP_SCENE_WORD_BYTES - 1) /
+                             CP_SCENE_WORD_BYTES * CP_SCENE_WORD_BYTES,
+    CP_SCENE_EXIT_GENERAL = CP_SCENE_EXIT_SECONDARY + CR_LANE_CAPACITY * CP_SCENE_WORD_BYTES,
+    CP_SCENE_EXIT_REDUCED = CP_SCENE_EXIT_GENERAL + CP_SCENE_EXIT_ID_BYTES,
+    CP_SCENE_HEADER_BYTES = CP_SCENE_EXIT_REDUCED + CP_SCENE_EXIT_ID_BYTES,
     /* Road record: class, lane count, point count, then x/y/z float points. */
     CP_SCENE_ROAD_CLASS = 0,
     CP_SCENE_ROAD_LANES = CP_SCENE_ROAD_CLASS + CP_SCENE_WORD_BYTES,

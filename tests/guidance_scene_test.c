@@ -36,8 +36,8 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < n; ++i) {
         assert(!cp_scene_decode(wire, i, &decoded));
     }
-    const unsigned offsets[] = {4,  36,  56,  60,  64,  84,  88,  132, 468, 476, 492,
-                                32, 136, 140, 144, 152, 156, 308, 312, 316, 320, 332};
+    const unsigned offsets[] = {4,  36,  56,  60,  64,  84,  88,  132, 956, 964, 980,
+                                32, 136, 140, 144, 152, 156, 796, 800, 804, 808, 820};
     const unsigned values[] = {4,          128, 21, 3, 0, 361, 11,    10,  7,     129, 0x7fc00000,
                                0xffffffff, 9,   2,  2, 2, 1,   65536, 256, 32768, 17,  1};
     for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
@@ -55,6 +55,33 @@ int main(int argc, char **argv) {
     assert(cp_scene_decode(out, exit_n, &decoded));
     assert(decoded.view == CP_VIEW_EXIT && decoded.exit_recommended == 2 &&
            decoded.exit_direction == 8 && !decoded.map.key);
+    /* Identifier fields: general at 308, reduced at 552, 244 bytes each. */
+    assert(!strcmp(decoded.exit_identifiers.general, "80-0803-1811") &&
+           !strcmp(decoded.exit_identifiers.reduced, "80-0801-1811"));
+    {
+        unsigned char copy[CP_SCENE_MAX_BYTES];
+        const unsigned at[] = {308, 552, 308 + 13, 552 + 243, 308 + 3};
+        const unsigned char bad[] = {'8' + 0x20, 'g', 'A', 'A', 'a'};
+        for (unsigned j = 0; j < sizeof(at) / sizeof(at[0]); ++j) {
+            memcpy(copy, out, exit_n);
+            copy[at[j]] = bad[j];
+            assert(!cp_scene_decode(copy, exit_n, &decoded));
+        }
+        memcpy(copy, out, exit_n);
+        memset(copy + 308, 'A', 244); /* no terminator */
+        assert(!cp_scene_decode(copy, exit_n, &decoded));
+        memcpy(copy, out, exit_n);
+        memset(copy + 552, 0, 244); /* an empty reduced identifier is valid */
+        assert(cp_scene_decode(copy, exit_n, &decoded) && !decoded.exit_identifiers.reduced[0]);
+        memcpy(copy, out, exit_n);
+        memcpy(copy + 308 + 12, "+0A01", 5); /* additional-lane section */
+        assert(cp_scene_decode(copy, exit_n, &decoded) &&
+               !strcmp(decoded.exit_identifiers.general, "80-0803-1811+0A01"));
+        memcpy(copy, wire, n); /* identifiers only accompany the exit view */
+        copy[308] = '8';
+        assert(!cp_scene_decode(copy, n, &decoded));
+    }
+    assert(cp_scene_decode(out, exit_n, &decoded));
     word(out + 160, 0);
     assert(!cp_scene_decode(out, exit_n, &decoded));
     word(out + 160, 16);
@@ -100,10 +127,10 @@ int main(int argc, char **argv) {
         }
         assert(cp_scene_encode(&decoded, wire + n, sizeof(wire) - n) == bytes);
         assert(!memcmp(wire + n, out, bytes));
-        const unsigned invalid_offsets[] = {200, 208, 272, 92, 164, 312};
+        const unsigned invalid_offsets[] = {200, 208, 272, 92, 164, 800};
         const unsigned invalid_values[] = {19, 180, 90, 90, 16, 255};
         for (unsigned j = 0; j < sizeof(invalid_offsets) / sizeof(invalid_offsets[0]); ++j) {
-            if (fixture == 1 && (invalid_offsets[j] == 312)) {
+            if (fixture == 1 && (invalid_offsets[j] == 800)) {
                 continue; /* KDK preserves raw unavailable roles. */
             }
             unsigned char copy[CP_SCENE_MAX_BYTES];

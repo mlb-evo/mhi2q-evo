@@ -62,6 +62,36 @@ static int axis_angle(const cr_stock_kdk_path_t *axis, int *out) {
     }
     return 0;
 }
+/* Copies an identifier into its zero-padded wire field; 0 if it does not fit. */
+static int put_identifier(unsigned char *p, const char *text) {
+    const char *end = memchr(text, 0, CP_EXIT_IDENTIFIER_CAPACITY);
+    if (!end) {
+        return 0;
+    }
+    memcpy(p, text, (size_t)(end - text));
+    return 1;
+}
+/* Length of a valid identifier field, or -1: identifier characters, then
+ * zeros to the end of the field (at least one terminator). */
+static int identifier_length(const unsigned char *p) {
+    int n = 0;
+    while (n < CP_SCENE_EXIT_ID_BYTES && p[n]) {
+        unsigned char c = p[n++];
+        if (!(c >= '0' && c <= '9') && !(c >= 'A' && c <= 'F') && c != CP_EXIT_ID_TOKEN_SEPARATOR &&
+            c != CP_EXIT_ID_SECTION_SEPARATOR) {
+            return -1;
+        }
+    }
+    if (n >= CP_EXIT_IDENTIFIER_CAPACITY) {
+        return -1;
+    }
+    for (int i = n; i < CP_SCENE_EXIT_ID_BYTES; ++i) {
+        if (p[i]) {
+            return -1;
+        }
+    }
+    return n;
+}
 static void phone_hud(const cp_guidance_diagram_t *d, unsigned char *p) {
     if (!d->valid || !d->count || d->count > CP_SCENE_HUD_MAX_SIDES) {
         return;
@@ -105,6 +135,10 @@ size_t cp_scene_encode(const cp_scene_decision_t *s, unsigned char *p, size_t ca
     for (unsigned i = 0; i < CR_LANE_CAPACITY; ++i) {
         put32(p + CP_SCENE_EXIT_DIRECTIONS + i * CP_SCENE_WORD_BYTES, s->exit_directions[i]);
         put32(p + CP_SCENE_EXIT_SECONDARY + i * CP_SCENE_WORD_BYTES, s->exit_secondary[i]);
+    }
+    if (!put_identifier(p + CP_SCENE_EXIT_GENERAL, s->exit_identifiers.general) ||
+        !put_identifier(p + CP_SCENE_EXIT_REDUCED, s->exit_identifiers.reduced)) {
+        return 0;
     }
     if (s->diagram.valid) {
         if (s->diagram.count > MAX_JUNCTION_ANGLES ||
@@ -267,6 +301,11 @@ int cp_scene_decode(const unsigned char *p, size_t n, cp_scene_decision_t *out) 
     if (view == CP_VIEW_EXIT && !cp_exit_fan_branches(&fan)) {
         return 0;
     }
+    int general = identifier_length(p + CP_SCENE_EXIT_GENERAL);
+    int reduced = identifier_length(p + CP_SCENE_EXIT_REDUCED);
+    if (general < 0 || reduced < 0 || (view != CP_VIEW_EXIT && (general || reduced))) {
+        return 0;
+    }
     unsigned diagram_count = get32(p + CP_SCENE_DIAGRAM_COUNT);
     int diagram_exit = (int32_t)get32(p + CP_SCENE_DIAGRAM_EXIT);
     if (flags & CP_SCENE_DIAGRAM) {
@@ -380,6 +419,8 @@ int cp_scene_decode(const unsigned char *p, size_t n, cp_scene_decision_t *out) 
         out->exit_directions[i] = get32(p + CP_SCENE_EXIT_DIRECTIONS + i * CP_SCENE_WORD_BYTES);
         out->exit_secondary[i] = get32(p + CP_SCENE_EXIT_SECONDARY + i * CP_SCENE_WORD_BYTES);
     }
+    memcpy(out->exit_identifiers.general, p + CP_SCENE_EXIT_GENERAL, (size_t)general);
+    memcpy(out->exit_identifiers.reduced, p + CP_SCENE_EXIT_REDUCED, (size_t)reduced);
     out->diagram.valid = !!(flags & CP_SCENE_DIAGRAM);
     out->diagram.exit_angle = diagram_exit;
     out->diagram.count = diagram_count;

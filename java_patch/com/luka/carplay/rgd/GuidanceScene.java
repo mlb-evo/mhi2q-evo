@@ -6,10 +6,16 @@ import com.luka.carplay.bus.CarplayBus;
  * descriptors; it does not read maps or infer lane connectivity. Liveness is
  * the manager publication heartbeat, independently of GPS sample freshness. */
 final class GuidanceScene {
-    static final int MAGIC=0x43505343, VERSION=6, WORD_BYTES=4,
+    static final int MAGIC=0x43505343, VERSION=7, WORD_BYTES=4,
         MAX_LANES=8, MAX_DIAGRAM_SIDES=18, DIAGRAM_EXIT=196, DIAGRAM_COUNT=200, DIAGRAM_SIDES=204,
         EXIT_SECONDARY=DIAGRAM_SIDES+MAX_DIAGRAM_SIDES*WORD_BYTES,
-        HEADER=EXIT_SECONDARY+MAX_LANES*WORD_BYTES,
+        /* Stock ExitView identifiers (exit_identifier.h): ASCII, NUL-terminated,
+         * zero-padded to whole words; empty unless the view is EXIT. */
+        EXIT_ID_HEADER_CHARS=2, EXIT_ID_RECORD_CHARS=4, EXIT_ID_RECORDS=32, EXIT_ID_EXTRAS=16,
+        EXIT_ID_CAPACITY=EXIT_ID_HEADER_CHARS+(EXIT_ID_RECORDS+EXIT_ID_EXTRAS)*(EXIT_ID_RECORD_CHARS+1)+1,
+        EXIT_ID_BYTES=(EXIT_ID_CAPACITY+WORD_BYTES-1)/WORD_BYTES*WORD_BYTES,
+        EXIT_GENERAL=EXIT_SECONDARY+MAX_LANES*WORD_BYTES, EXIT_REDUCED=EXIT_GENERAL+EXIT_ID_BYTES,
+        HEADER=EXIT_REDUCED+EXIT_ID_BYTES,
         ROAD_CLASS=0, ROAD_LANES=ROAD_CLASS+WORD_BYTES, ROAD_POINTS=ROAD_LANES+WORD_BYTES,
         ROAD_HEADER=ROAD_POINTS+WORD_BYTES, POINT_BYTES=3*WORD_BYTES,
         STYLE_CLASS=40, ROAD_CLASSES=7, ICON_COUNT=10,
@@ -34,6 +40,7 @@ final class GuidanceScene {
         CHUNK_BYTES=NavigationSnapshot.PACKET_BYTES-NavigationSnapshot.HEADER_BYTES-DATA_START;
     /* Manager signals an unchanged live scene every 1000 ms (carplay_rgd.c
      * GUIDANCE_HEARTBEAT_MS); two lost signals are tolerated. */
+    static final char EXIT_ID_TOKEN_SEPARATOR='-', EXIT_ID_SECTION_SEPARATOR='+';
     static final long LIVE_MS=3000L;
     private byte[] bytes;
     private long receivedAt;
@@ -86,6 +93,8 @@ final class GuidanceScene {
         }
         int sideMask=((1<<(EXIT_SIDE_LAST+1))-1)^((1<<EXIT_SIDE_FIRST)-1);
         if(branches>MAX_EXIT_BRANCHES||(branches>1&&((mask&(1<<EXIT_STRAIGHT))==0||left>1||right>1||(mask&~sideMask)!=0)))return false;
+        int general=identifierLength(p,EXIT_GENERAL),reduced=identifierLength(p,EXIT_REDUCED);
+        if(general<0||reduced<0||(view!=EXIT_VIEW&&(general!=0||reduced!=0)))return false;
         int diagramCount=u32(p,DIAGRAM_COUNT),diagramExit=u32(p,DIAGRAM_EXIT);
         if((flags&DIAGRAM)!=0) {
             if((flags&ACTIVE)==0||diagramCount<0||diagramCount>MAX_DIAGRAM_SIDES||diagramExit<=-DEGREES_HALF_TURN||diagramExit>=DEGREES_HALF_TURN)return false;
@@ -130,6 +139,18 @@ final class GuidanceScene {
             at+=points*POINT_BYTES;
         }
         return at==p.length;
+    }
+    /** Identifier length, or -1 unless identifier characters are followed by
+     * zeros to the end of the field. */
+    private static int identifierLength(byte[] p,int at) {
+        int n=0;
+        while(n<EXIT_ID_BYTES&&p[at+n]!=0) {
+            int c=p[at+n++]&255;
+            if(!(c>='0'&&c<='9')&&!(c>='A'&&c<='F')&&c!=EXIT_ID_TOKEN_SEPARATOR&&c!=EXIT_ID_SECTION_SEPARATOR)return -1;
+        }
+        if(n>=EXIT_ID_CAPACITY)return -1;
+        for(int i=n;i<EXIT_ID_BYTES;i++)if(p[at+i]!=0)return -1;
+        return n;
     }
     void reset() {bytes=null;receivedAt=0L;sequence=0;}
     /** CarplayBus EVT_GUIDANCE_SCENE: u32 sequence + complete scene. An
