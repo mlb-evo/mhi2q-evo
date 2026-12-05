@@ -44,7 +44,6 @@ def mesh(m):
 
 def scene(elf, offsets, values, direction, lanes, entrance=0, outgoing=0,
           lane_directions=None, recommended=None):
-    from unicorn import UC_HOOK_CODE
     m = configure(elf, offsets, values)
     model(m, 0, direction, 0)
     directions = list(lane_directions) if lane_directions is not None else [direction] * lanes
@@ -52,10 +51,7 @@ def scene(elf, offsets, values, direction, lanes, entrance=0, outgoing=0,
     choices = sorted(set(directions))
     assert len(choices) <= 3
     recommendation = (1 << lanes) - 1 if recommended is None else recommended
-    # Full scalar/boolean config types, unlike a float-only primitive fixture.
-    for name, element in values.items():
-        if name in offsets and element.tag in ('visibility', 'bool'):
-            m.u.mem_write(INPUT + offsets[name], bytes([int(element.attrib['value'])]))
+    typed_config(m, offsets, values)
     descriptor, records = OBJECT + 0x20, INPUT + 0xa080
     direction_vector = INPUT + 0xa000
     m.words(direction_vector, *choices)
@@ -79,6 +75,25 @@ def scene(elf, offsets, values, direction, lanes, entrance=0, outgoing=0,
             m.words(RELATIONS + i * 20, word(-1), 0, end_stage, 2, i)
     m.words(OBJECT + 8 + 0x80, RELATIONS, RELATIONS + (lanes - 1) * 20,
             RELATIONS + (lanes - 1) * 20)
+    result = produce(m, choices, [LANE_RECORDS + i * 32 for i in range(lanes)])
+    for arrow in result['arrows']:
+        arrow['position'] = lanes - 1 - arrow.pop('row')
+    return dict(direction=direction, lanes=lanes, directions=directions,
+                recommended=recommendation, **result)
+
+
+def typed_config(m, offsets, values):
+    """Full scalar/boolean config types, unlike a float-only primitive fixture."""
+    for name, element in values.items():
+        if name in offsets and element.tag in ('visibility', 'bool'):
+            m.u.mem_write(INPUT + offsets[name], bytes([int(element.attrib['value'])]))
+
+
+def produce(m, choices, rows):
+    """Native producers over the model already at OBJECT + 8: prefix and
+    per-direction axes, route caller and arrow binder per prepared row, road
+    and marking strips per source, and camera positions per stage."""
+    from unicorn import UC_HOOK_CODE
     branches = [AXES + i * 0x38 for i in range(len(choices))]
     for collection in (OBJECT + 0xa4, OBJECT + 0x14c, *branches):
         m.execute(COLLECTION_INIT, collection)
@@ -116,12 +131,12 @@ def scene(elf, offsets, values, direction, lanes, entrance=0, outgoing=0,
     m.u.hook_add(UC_HOOK_CODE, trace, begin=CLIP_AXIS, end=CLIP_AXIS)
     m.mocks[ARROW_MESH] = capture
     m.mocks[0xAA940C] = lambda: m.ret()  # temporary binder array destructor only
-    for i in range(lanes):
+    for i, row in enumerate(rows):
         m.words(OUTPUT, 0, 0, 0)
         m.words(STACK, 1)
-        m.execute(ROUTE_CALLER, OBJECT, LANE_RECORDS + i * 32, 0, OUTPUT)
+        m.execute(ROUTE_CALLER, OBJECT, row, 0, OUTPUT)
         m.execute(ARROW_BINDER, OBJECT, OUTPUT, 1)
-        arrows[-1]['position'] = lanes - 1 - i
+        arrows[-1]['row'] = i
     assert all(c['length'] == (20 if c['terminal'] else 0) for c in clip_calls)
     del m.mocks[ARROW_MESH]
     del m.mocks[0xAA940C]
@@ -150,8 +165,7 @@ def scene(elf, offsets, values, direction, lanes, entrance=0, outgoing=0,
         # invokes EA350C; no synthetic list construction or query receivers.
         m.execute(0x136DF38, OBJECT, 0, stage)
         centers.append(number(m.u.reg_read(m.regs[0])))
-    return dict(direction=direction, lanes=lanes, clip_calls=clip_calls, arrows=arrows,
-                layers=layers, centers=centers, directions=directions, recommended=recommendation)
+    return dict(clip_calls=clip_calls, arrows=arrows, layers=layers, centers=centers)
 
 
 def fixture(cases, name="native_single_scenes", generator="emulate_p5092_exit_single_scene.py"):

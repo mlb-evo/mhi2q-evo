@@ -34,8 +34,12 @@ ANGLES_EXIT_OFFSET, ANGLES_BIFURCATION_OFFSET = 0x5BC, 0x5FC
 
 
 def configure(elf, offsets, values):
+    return apply_config(machine(elf), offsets, values)
+
+
+def apply_config(m, offsets, values):
+    """Stock EVX configuration on an existing machine (e.g. after decoding)."""
     from unicorn.arm_const import UC_ARM_REG_R4, UC_ARM_REG_R5
-    m = machine(elf)
     m.u.reg_write(UC_ARM_REG_R4, INPUT)
     m.u.reg_write(UC_ARM_REG_R5, PIC_BASE)
     m.u.emu_start(CONFIG_STORE_BEGIN, CONFIG_STORE_END, count=20)
