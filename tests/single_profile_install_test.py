@@ -92,13 +92,21 @@ class SingleProfileTest(unittest.TestCase):
         base.mkdir(parents=True)
         files = {}
         for name, target, _ in single.TARGETS:
-            if name in ('si_loader_launcher', 'bt_loader_launcher', 'smartphone_integrator.json',
-                        'dsistartup.json') or name.startswith('pf.'):
+            if name in ('si_loader_launcher', 'bt_loader_launcher', 'pf.conf'):
                 (base / name).write_bytes(b'factory ' + name.encode())
                 files[target] = name
-        with patch('native_wireless_recovery.verify', return_value={'targets': files}):
+        stock = {name: single.cksum(b'factory ' + name.encode())
+                 for name in ('si_loader_launcher', 'bt_loader_launcher')}
+        with patch('native_wireless_recovery.verify', return_value={'targets': {
+                target: name for target, name in files.items() if name != 'pf.conf'}}), \
+                patch.dict(single.FACTORY_CKSUMS, stock):
             factory = single.factory(self.root)
-        self.assertEqual(factory['pf.conf'], single.cksum(b'factory pf.conf'))
+            self.assertEqual(factory, single.FACTORY_CKSUMS)
+            with patch.dict(single.FACTORY_CKSUMS, {'bt_loader_launcher': '1 1'}):
+                with self.assertRaisesRegex(ValueError, 'differs from its factory checksum'):
+                    single.factory(self.root)
+        self.assertEqual(set(factory), {'si_loader_launcher', 'bt_loader_launcher', 'smartphone_integrator.json',
+                                        'dsistartup.json', 'pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'})
         self.assertNotIn('carplay_hook.jar', factory)
         sources = {
             'smartphone_integrator.original': base / 'si_loader_launcher',

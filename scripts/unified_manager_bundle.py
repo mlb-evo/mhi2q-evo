@@ -8,9 +8,8 @@ MANAGER_MARKERS = (b'--si-session', b'carplay_manager=unified_runtime transport=
                    b'connection_diagnostics=bounded-channel-history-v1')
 
 
-FACTORY_CONFIG = 'deploy/native_wireless/factory/' + manager.CONFIG
-# The reviewed profile is the factory configuration with only these fields of
-# the CarPlay child changed: SI launches the manager directly instead of dio_manager.
+# The reviewed CarPlay child: SI launches the manager directly instead of the
+# factory dio_manager. The rest of the file is the factory configuration.
 CARPLAY_CHILD = {
     'exec': 'carplay_manager',
     'path': manager.HOOKS.rstrip('/'),
@@ -21,18 +20,18 @@ CARPLAY_CHILD = {
 }
 
 
-def validate_config(directory, factory):
-    """directory holds the reviewed profile; factory is the factory configuration file."""
-    expected = manager.load_config(factory)
-    expected['children']['carplay'].update(CARPLAY_CHILD)
-    manager.require(manager.load_config(directory / manager.CONFIG) == expected,
-                    'Unified profile may only change the reviewed CarPlay child fields')
+def validate_config(directory):
+    child = manager.load_config(directory / manager.CONFIG)['children']['carplay']
+    manager.require(all(child.get(key) == value for key, value in CARPLAY_CHILD.items()),
+                    'Unified profile CarPlay child differs from the reviewed launch')
+    manager.require(not any(value.startswith('LD_PRELOAD=') for value in child.get('envs', ())),
+                    'Preload is forbidden')
     manager.require((directory / 'unified-manager.profile').read_bytes() == PROFILE,
                     'Unsupported unified installer profile')
 
 
-def validate_binding(configuration, factory, hook, executable):
-    validate_config(configuration, factory)
+def validate_binding(configuration, hook, executable):
+    validate_config(configuration)
     manager.require((configuration / manager.CONFIG).read_bytes() in hook,
                     'SI hook does not embed the complete reviewed managed profile')
     manager.require(all(marker in executable for marker in MANAGER_MARKERS),
@@ -44,7 +43,7 @@ def sources(root, baseline, si_hook):
     originals = validate_baseline(baseline)
     configuration = root / 'deploy/unified_manager'
     artifacts = manager.validate_artifacts(root)
-    validate_binding(configuration, root / FACTORY_CONFIG, si_hook, (artifacts / 'carplay_manager').read_bytes())
+    validate_binding(configuration, si_hook, (artifacts / 'carplay_manager').read_bytes())
     result = {name: artifacts / name for name in manager.EXECUTABLES}
     result.update({name: baseline / name for name in originals
                    if name not in ('smartphone_integrator.stock', 'btstack.stock')})

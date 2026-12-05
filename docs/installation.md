@@ -186,10 +186,18 @@ Persistent accessory identity is retained. Restart the MMI after restore.
 Needed only when install or restore stops with `No factory copy of TARGET` or
 `Factory copy differs`: a factory file was replaced and its `TARGET.original`
 copy on the unit is missing or damaged. The factory files come from the
-firmware, not from the unit: a full build extracts them into
-`build/native-wireless-recovery/` (stock `smartphone_integrator` and `btstack`
-from `app.img`, the configuration files from
-[`deploy/native_wireless/factory/`](../deploy/native_wireless/factory/README.md)).
+MU1329 `MHI2Q_ER_AUG22_P5092` firmware, not from the unit or the repository:
+
+- a full build extracts the stock `smartphone_integrator` and `btstack` from
+  `app.img` into `build/native-wireless-recovery/`;
+- copy `smartphone_integrator.json` and `dsistartup.json` (`etc/eso/production/`)
+  and `pf.conf`, `pf.ecm0.conf`, `pf.mlan0.conf`, `pf.ppp0.conf` (`etc/`) from the
+  firmware `efs-sys/10/default/system.img` into the same folder.
+
+Check every file before the upload: `cksum` of each must equal the last column
+of its row in `build/p5092-native-wireless/profile-targets.txt`
+(`smartphone_integrator` is the `si_loader_launcher` row, `btstack` the
+`bt_loader_launcher` row).
 
 1. On the unit, remount both partitions:
 

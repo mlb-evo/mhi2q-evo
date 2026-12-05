@@ -15,8 +15,7 @@ restore stop before any change; restore that file from the firmware first
 
 Restore returns the factory P5092 state: stock `smartphone_integrator`,
 `btstack`, `smartphone_integrator.json`, `dsistartup.json` and the stock PF
-profiles from [`factory/`](factory/README.md), and the absence of every other
-target, including `carplay_hook.jar`. Stock PF does not allow SSH on ppp, wlan
+profiles, and the absence of every other target, including `carplay_hook.jar`. Stock PF does not allow SSH on ppp, wlan
 or dbg, so after a restore and reboot the unit is no longer reachable by SSH on
 those interfaces. Installation keeps SSH: its PF profiles extend the luka-dev
 policy.
@@ -31,8 +30,8 @@ Source lists and installed destinations are owned by `scripts/single_profile_bun
 `profile-targets.txt` is generated locally and is the only list of targets in
 the bundle. Each `profile-targets.txt` row is
 `name|destination|mode|factory`: `factory` is the factory file's `cksum`
-output (`CRC SIZE`, from the firmware images via
-`scripts/native_wireless_recovery.py`) or `absent` (restore removes the
+output (`CRC SIZE`, `FACTORY_CKSUMS` in `scripts/single_profile_bundle.py`,
+taken from the firmware images) or `absent` (restore removes the
 target). The file is covered
 by its checksum, and the installer stops before any change when the bundle
 contradicts it. There are no `NAME.retired` or `NAME.absent` marker files and

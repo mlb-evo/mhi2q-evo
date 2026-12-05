@@ -28,7 +28,7 @@ class ProfileTest(unittest.TestCase):
             sample = p / 'config'
             for data, success in ((raw, True), (raw[:-1], False), (raw + b'\n', False),
                                   (raw.replace(b'--si-session', b'--no-session'), False),
-                                  ((ROOT / 'deploy/native_wireless/factory/smartphone_integrator.json').read_bytes(), False)):
+                                  (raw.replace(b'"exec": "carplay_manager"', b'"exec": "dio_manager"'), False)):
                 sample.write_bytes(data)
                 sample.chmod(0o400)
                 self.assertEqual(subprocess.run([str(executable), str(sample)]).returncode == 0, success)

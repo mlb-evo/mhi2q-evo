@@ -21,6 +21,7 @@ from bt_bootstrap_bundle import validate_unified, validate_sources
 import unified_manager_bundle as unified_bundle
 import single_profile_bundle as single
 import video_servicemgr
+import stock_framework
 from prepare_si_hook_host import prepare
 from prepare_bt_hook_host import prepare as prepare_bt
 from generate_si_intercepts_fingerprint import RANGES as SI_INTERCEPT_RANGES
@@ -295,10 +296,10 @@ def package(baseline):
             'Prepared BT callback host differs from reviewed transformation')
     sources['btstack.hook-host'] = bt_host
     single.augment(sources, ROOT)
-    require(sources['dsistartup.json'] == video_servicemgr.validate(ROOT / video_servicemgr.REVIEWED, ROOT / video_servicemgr.FACTORY),
+    require(sources['dsistartup.json'] == video_servicemgr.validate(ROOT / video_servicemgr.REVIEWED),
             'Packaged dsistartup.json is not the reviewed file')
     # The installer only compares the unit's framework with this checksum.
-    framework_cksum = subprocess.check_output(['cksum'], input=sources.pop('framework.json.stock').read_bytes())
+    framework_cksum = (stock_framework.CKSUM + '\n').encode()
     destination = build / 'p5092-native-wireless'
     stage = build / ('native-wireless-stage.' + secrets.token_hex(8))
     stage.mkdir(mode=0o700)

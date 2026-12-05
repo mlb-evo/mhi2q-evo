@@ -37,6 +37,19 @@ REPORT_FORMAT = 'mhi2q-evo-report-v1'
 # carries no factory files: install keeps TARGET.original on the unit.
 FACTORY_ABSENT = 'absent'
 ORIGINAL_SUFFIX = '.original'
+# cksum output ('CRC SIZE') of every target the factory P5092 state has: stock
+# SI and btstack from the MU1329 app.img (app/10), configuration from its
+# system.img (efs-sys/10). Every other target is absent in the factory state.
+FACTORY_CKSUMS = {
+    'si_loader_launcher': '811623154 802774',
+    'bt_loader_launcher': '2520397868 1852334',
+    'smartphone_integrator.json': '1109459851 7391',
+    'dsistartup.json': '3691760770 19590',
+    'pf.conf': '3215252280 10197',
+    'pf.ecm0.conf': '646959160 10541',
+    'pf.mlan0.conf': '1474385319 11183',
+    'pf.ppp0.conf': '4220246665 10173',
+}
 
 
 def cksum(data):
@@ -165,12 +178,14 @@ def is_single(bundle):
 
 
 def factory(root):
-    """Factory cksum per target name, from the firmware images (build/native-wireless-recovery)."""
+    """FACTORY_CKSUMS; the stock files the build extracts from app.img must match them."""
     import native_wireless_recovery as recovery
     base = root / 'build/native-wireless-recovery'
-    manifest = recovery.verify(base)
-    files = {target: base / name for target, name in manifest['targets'].items()}
-    return {name: cksum(files[target].read_bytes()) for name, target, _ in TARGETS if target in files}
+    extracted = recovery.verify(base)['targets']
+    for name, target, _ in TARGETS:
+        if target in extracted and cksum((base / extracted[target]).read_bytes()) != FACTORY_CKSUMS[name]:
+            raise ValueError('Firmware stock file differs from its factory checksum: ' + name)
+    return dict(FACTORY_CKSUMS)
 
 
 def augment(sources, root):

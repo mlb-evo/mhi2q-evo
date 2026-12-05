@@ -1,9 +1,9 @@
 # Complete deployment configuration sources
 
 Each configuration the bundle installs is kept here as one complete reviewed
-file. The build checks it against the factory file in
-[`native_wireless/factory/`](native_wireless/factory/README.md) and rejects any
-difference other than the reviewed change:
+file: the factory file with the change below. Factory files are not kept in
+the repository; the build checks the reviewed change and the contract holds
+the factory checksums.
 
 | File | Reviewed change against the factory file |
 | --- | --- |
@@ -11,8 +11,9 @@ difference other than the reviewed change:
 | [`servicemgr/dsistartup.json`](servicemgr/README.md) | one `on_startup_normal` command starts the video supervisor |
 | [`wireless/firewall/pf*.conf`](wireless/firewall/) | wireless allowances on top of the luka-dev policy |
 
-`framework.json` and `startup.sh` stay unchanged; the only framework copy is
-the private Bluetooth handoff file in `wireless/handoff/`.
+`framework.json` and `startup.sh` stay unchanged. The only framework copy is
+the private Bluetooth handoff file in `wireless/handoff/`; the stock file is
+pinned by size and checksums in `scripts/stock_framework.py`.
 
 The user performs all head-unit connections. Installers replace whole files;
 configuration is never generated or edited in fragments on the HU. Generated

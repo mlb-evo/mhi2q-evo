@@ -25,9 +25,6 @@ class BundleTest(unittest.TestCase):
         shutil.copytree(ROOT / 'deploy/unified_manager', self.configuration)
         self.executable = b'fixture ARM body ' + b' '.join(bundle.MANAGER_MARKERS)
         self.hook = b'fixture SI hook ' + (self.configuration / bundle.manager.CONFIG).read_bytes()
-        self.factory = self.root / bundle.FACTORY_CONFIG
-        self.factory.parent.mkdir(parents=True)
-        shutil.copyfile(ROOT / bundle.FACTORY_CONFIG, self.factory)
 
     def test_package_requires_baseline_before_reading_artifacts(self):
         with patch.object(Path, 'read_text', side_effect=AssertionError('artifact read before baseline validation')):
@@ -35,39 +32,35 @@ class BundleTest(unittest.TestCase):
                 package.package(None)
 
     def test_complete_reviewed_config_binding(self):
-        bundle.validate_binding(self.configuration, self.factory, self.hook, self.executable)
+        bundle.validate_binding(self.configuration, self.hook, self.executable)
         for raw in (b'legacy-hook', self.hook[:-1]):
             with self.assertRaisesRegex(ValueError, 'complete reviewed'):
-                bundle.validate_binding(self.configuration, self.factory, raw, self.executable)
+                bundle.validate_binding(self.configuration, raw, self.executable)
         with self.assertRaisesRegex(ValueError, 'embedded wireless core'):
-            bundle.validate_binding(self.configuration, self.factory, self.hook, b'legacy-manager')
+            bundle.validate_binding(self.configuration, self.hook, b'legacy-manager')
         config = self.configuration / bundle.manager.CONFIG
         reviewed = config.read_bytes()
         config.write_bytes(reviewed.replace(b'"exec": "carplay_manager"',
                                             b'"exec": "carplay_startup.sh"'))
-        with self.assertRaisesRegex(ValueError, 'may only change'):
-            bundle.validate_config(self.configuration, self.factory)
+        with self.assertRaisesRegex(ValueError, 'reviewed launch'):
+            bundle.validate_config(self.configuration)
         config.write_bytes(reviewed)
         config.write_bytes(config.read_bytes().replace(b'--si-session', b'--no-session'))
-        with self.assertRaisesRegex(ValueError, 'may only change'):
-            bundle.validate_config(self.configuration, self.factory)
-        config.write_bytes(reviewed)
-        config.write_bytes(reviewed.replace(b'"watchdogTimeout":4000', b'"watchdogTimeout":5000', 1))
+        with self.assertRaisesRegex(ValueError, 'reviewed launch'):
+            bundle.validate_config(self.configuration)
+        config.write_bytes(reviewed.replace(b'"cleanupScript": ""', b'"cleanupScript": "/etc/scripts/carplay_cleanup.sh"'))
+        with self.assertRaisesRegex(ValueError, 'reviewed launch'):
+            bundle.validate_config(self.configuration)
+        config.write_bytes(reviewed.replace(b'"envs": [', b'"envs": ["LD_PRELOAD=/tmp/x.so", ', 1))
         self.assertNotEqual(config.read_bytes(), reviewed)
-        with self.assertRaisesRegex(ValueError, 'may only change'):
-            bundle.validate_config(self.configuration, self.factory)
+        with self.assertRaisesRegex(ValueError, 'Preload'):
+            bundle.validate_config(self.configuration)
 
-    def test_profile_is_the_factory_config_with_the_reviewed_carplay_child(self):
-        factory = bundle.manager.load_config(self.factory)
-        profile = bundle.manager.load_config(self.configuration / bundle.manager.CONFIG)
-        child = profile['children'].pop('carplay')
-        stock = factory['children'].pop('carplay')
-        self.assertEqual(profile, factory)
-        self.assertEqual(stock['exec'], 'dio_manager')
-        self.assertEqual({key for key in child if child[key] != stock.get(key)}, set(bundle.CARPLAY_CHILD))
+    def test_profile_carplay_child_is_the_reviewed_launch(self):
+        child = bundle.manager.load_config(self.configuration / bundle.manager.CONFIG)['children']['carplay']
+        self.assertEqual({key: child[key] for key in bundle.CARPLAY_CHILD}, bundle.CARPLAY_CHILD)
         self.assertEqual(child['exec'], 'carplay_manager')
         self.assertEqual(child['params'], '--si-session /tmp/carplay-manager-session.sock')
-        self.assertFalse(any(value.startswith('LD_PRELOAD=') for value in child['envs']))
 
     def test_installer_profile_and_target_map(self):
         self.assertFalse(bundle.is_unified(self.root))

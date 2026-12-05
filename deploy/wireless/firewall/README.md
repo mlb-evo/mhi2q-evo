@@ -9,8 +9,8 @@ Wired event TCP5001 and timing UDP6020 use the existing stock CarPlay allowances
 The PCM service binds these fixed endpoints before SETUP succeeds. No ephemeral
 UDP range or blanket USB pass rule is added.
 The `pf*.conf.original` files are the complete luka-dev policies these profiles
-extend (stock plus SSH and SDIS allowances). Native-SI restore installs the
-stock profiles from `../../native_wireless/factory/` instead.
+extend (stock plus SSH and SDIS allowances). Native-SI restore returns the
+stock profiles from the copies install keeps on the unit.
 
 Wireless installation replaces boot profiles with these local files.
 The previous installed policy and active RAM copy need not match our sources.

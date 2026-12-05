@@ -9,10 +9,10 @@ smartphone_integrator + libsi_wireless
   -> carplay_manager --si-session /tmp/carplay-manager-session.sock
 ```
 
-The file is the factory configuration
-([`../native_wireless/factory/smartphone_integrator.json`](../native_wireless/factory/smartphone_integrator.json))
-with only these fields of `children.carplay` changed. The build rejects any
-other difference (`CARPLAY_CHILD` in `scripts/unified_manager_bundle.py`).
+The file is the factory configuration with only these fields of
+`children.carplay` changed. The build checks these fields
+(`CARPLAY_CHILD` in `scripts/unified_manager_bundle.py`); the rest of the
+file is reviewed as a whole.
 
 | Field | Factory | Profile |
 | --- | --- | --- |

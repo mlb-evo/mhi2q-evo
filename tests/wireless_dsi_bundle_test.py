@@ -13,8 +13,8 @@ def config(path):
 
 class BundleTest(unittest.TestCase):
     def test_stock_config_and_no_override(self):
-        stock = config(ROOT / 'deploy/wireless/handoff/framework.json.original')
-        agent, = [item for item in stock['procs'] if item['name'] == 'dio_manager']
+        private = config(ROOT / 'deploy/wireless/handoff/framework.json')
+        agent, = [item for item in private['procs'] if item['name'] == 'dio_manager']
         self.assertEqual(agent['id'], 351)
         self.assertEqual(agent['transport']['comm']['mmx']['resman']['path'], 'dio_manager')
         deploy = ROOT / 'deploy/wireless/dsicarplay'

@@ -9,7 +9,8 @@ The service retains the PID of the supervisor’s direct child; no separate
 
 `dsistartup.json` here is the only video startup configuration. It is the
 factory `dsistartup.json` with one command appended to `on_startup_normal`;
-`scripts/video_servicemgr.py` rejects any other difference. Framework and
+`scripts/video_servicemgr.py` checks that this is the only command that
+starts the supervisor. Framework and
 servicemgr restart policy are not installed or restored by this package.
 
 ## Ownership and limits

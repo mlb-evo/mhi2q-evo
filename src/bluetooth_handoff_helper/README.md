@@ -49,9 +49,10 @@ and framework filename validation with host mocks. The retired process-table
 gate and its capture evidence are recorded in
 `p5092-bt-handoff-process-query.md`.
 
-`deploy/wireless/handoff/framework.json.original` is the full saved firmware
-configuration; `framework.json` is its full project copy with a dynamic-id
-`wireless_handoff` agent and a reply worker priority. The helper selects that
+`deploy/wireless/handoff/framework.json` is a full project copy of the stock
+framework configuration with a dynamic-id `wireless_handoff` agent and a reply
+worker priority. The stock file itself is not kept in the repository; its size,
+CRC-32 and checksums are pinned in `scripts/stock_framework.py`. The helper selects that
 copy through its own `IPL_CONFIG_FILE_FRAMEWORK`. P5092 selects the override's
 format by filename; an extensionless path is ignored. The helper requires a
 `.json` suffix before loading native libraries. The firmware framework file
