@@ -1,4 +1,5 @@
 #include "exit_model.h"
+#include <stdio.h>
 #include <string.h>
 
 /* Native position constants: leg 0 starts at 0 (136AC04); marking events sit
@@ -720,4 +721,95 @@ int cp_exit_model_parse(cp_exit_model_t *m, const char *identifier) {
         s += n;
     }
     return cp_exit_model_finish(m);
+}
+
+/* Identifier encoding (A258D0). */
+typedef struct {
+    char *out;
+    size_t size, length;
+    int overflow;
+} id_text_t;
+static void id_append(id_text_t *t, const char *s) {
+    size_t n = strlen(s);
+    if (t->overflow || t->length + n >= t->size) {
+        t->overflow = 1;
+        return;
+    }
+    memcpy(t->out + t->length, s, n + 1);
+    t->length += n;
+}
+static void id_field(id_text_t *t, const char *format, unsigned value) {
+    char field[16];
+    snprintf(field, sizeof(field), format, value);
+    id_append(t, field);
+}
+/* A246A8 / A245F0 flags. A linked record keeps a flag only when both its
+ * parts have it. */
+static unsigned id_flags(const cp_exit_record_t *r, const cp_exit_record_t *next) {
+    unsigned flags = next ? CP_EXIT_ID_FLAG_LINK : 0;
+    if (r->recommended && (!next || next->recommended)) {
+        flags |= CP_EXIT_ID_FLAG_RECOMMENDED;
+    }
+    if (r->forced && (!next || next->forced)) {
+        flags |= CP_EXIT_ID_FLAG_FORCED;
+    }
+    if (r->kind == CP_EXIT_KIND_FLAGGED && (!next || next->kind == CP_EXIT_KIND_FLAGGED)) {
+        flags |= CP_EXIT_ID_FLAG_KIND;
+    }
+    return flags;
+}
+static void id_record(id_text_t *t, const cp_exit_record_t *r, const cp_exit_record_t *next) {
+    id_field(t, CP_EXIT_ID_FIELD_FORMAT, r->from);
+    id_field(t, CP_EXIT_ID_FIELD_FORMAT, r->direction);
+    id_field(t, CP_EXIT_ID_FIELD_FORMAT, r->to);
+    id_field(t, CP_EXIT_ID_FIELD_FORMAT, id_flags(r, next));
+    if (next) {
+        id_field(t, CP_EXIT_ID_FIELD_FORMAT, next->direction);
+        id_field(t, CP_EXIT_ID_FIELD_FORMAT, next->to);
+    }
+}
+int cp_exit_model_identifier(const cp_exit_model_t *m, char *out, size_t size) {
+    static const char token[] = {CP_EXIT_ID_TOKEN_SEPARATOR, 0};
+    static const char section[] = {CP_EXIT_ID_SECTION_SEPARATOR, 0};
+    id_text_t t = {out, size, 0, 0};
+    if (!out || !size) {
+        return -1;
+    }
+    out[0] = 0;
+    if (m->result != CP_EXIT_MODEL_OK) {
+        return 0;
+    }
+    const cp_exit_leg_t *leg = &m->legs[0];
+    const cp_exit_leg_t *next = m->leg_count > 1 ? &m->legs[1] : NULL;
+    id_field(&t, CP_EXIT_ID_HEADER_FORMAT, leg->header);
+    id_append(&t, token);
+    for (unsigned i = 0; i < leg->record_count; ++i) {
+        const cp_exit_record_t *r = &leg->records[i];
+        if (!next || r->direction != leg->recommended) {
+            id_record(&t, r, NULL);
+        } else {
+            int written = 0;
+            for (unsigned j = 0; j < next->record_count; ++j) {
+                if (next->records[j].from == r->to) {
+                    if (written) {
+                        id_append(&t, token);
+                    }
+                    id_record(&t, r, &next->records[j]);
+                    written = 1;
+                }
+            }
+        }
+        if (i + 1 < leg->record_count) {
+            id_append(&t, token);
+        }
+    }
+    for (unsigned i = 0; i < leg->extra_count; ++i) {
+        id_append(&t, section);
+        id_record(&t, &leg->extras[i], NULL);
+    }
+    if (t.overflow) {
+        out[0] = 0;
+        return -1;
+    }
+    return (int)t.length;
 }

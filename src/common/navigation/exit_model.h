@@ -17,8 +17,13 @@ enum {
     CP_EXIT_ID_LINKED_CHARS = 6, /* record plus second-maneuver direction, to */
     CP_EXIT_ID_FLAG_RECOMMENDED = 0x1,
     CP_EXIT_ID_FLAG_FORCED = 0x2, /* also implies recommended */
+    CP_EXIT_ID_FLAG_LINK = 0x4,   /* set by the encoder on linked records; ignored when decoding */
     CP_EXIT_ID_FLAG_KIND = 0x8    /* record kind CP_EXIT_KIND_FLAGGED instead of ordinary */
 };
+/* Encoder formats (A258D0, A246A8, A245F0): uppercase hex, one digit per
+ * field while values stay below CP_EXIT_ID_RADIX. */
+#define CP_EXIT_ID_HEADER_FORMAT "%02X"
+#define CP_EXIT_ID_FIELD_FORMAT "%X"
 /* Native record kinds (+16). Only the two decoded values exist; the visual
  * meaning of the flagged kind is unconfirmed. */
 enum { CP_EXIT_KIND_ORDINARY = 1, CP_EXIT_KIND_FLAGGED = 3 };
@@ -132,6 +137,12 @@ int cp_exit_model_add_extra_linked(cp_exit_model_t *, const cp_exit_record_t *, 
 int cp_exit_model_finish(cp_exit_model_t *);
 /* Native identifier decoding followed by cp_exit_model_finish. */
 int cp_exit_model_parse(cp_exit_model_t *, const char *identifier);
+/* A258D0: identifier of a model whose result is CP_EXIT_MODEL_OK, else "".
+ * Records on the first leg's recommended direction carry their linked
+ * continuations (none: the record is omitted). Additional lanes of the first
+ * leg follow as 4-character sections. Returns the length, or -1 when out
+ * (size bytes including the terminator) is too small. */
+int cp_exit_model_identifier(const cp_exit_model_t *, char *out, size_t size);
 /* The native record std::sort (comparator A242A4), shared by the builder. */
 void cp_exit_model_sort_records(cp_exit_record_t *records, unsigned count);
 #endif

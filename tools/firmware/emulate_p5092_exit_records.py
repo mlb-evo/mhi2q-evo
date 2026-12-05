@@ -53,14 +53,11 @@ def _divide(m, remainder):
     m.ret(a // b)
 
 
-def run(elf, junction):
-    """junction: dict with connections [[type, forced, from, direction, to]],
-    entrance, directions (mask), route (signed), bias, outgoing (16 counts),
-    special [two flags], entrance_mask/exit_mask [count, mask], override."""
+def place(m, junction):
+    """Writes a junction lane-data object at JUNCTION (layout of 0x3F95BC)."""
     connections = junction['connections']
     if len(connections) > MAX_CONNECTIONS or len(junction['outgoing']) != DIRECTION_SLOTS:
         raise ValueError('Unsupported junction input')
-    m = GeometryMachine(elf)
     m.mocks.update({UIDIV: lambda: _divide(m, False), UIDIVMOD: lambda: _divide(m, True)})
     for index, (kind, forced, source, direction, target) in enumerate(connections):
         element = CONNECTIONS + index * CONNECTION_BYTES
@@ -77,6 +74,15 @@ def run(elf, junction):
                                   (EXIT_MASK, junction['exit_mask'])):
         m.words(JUNCTION + offset, mask)
         m.u.mem_write(JUNCTION + offset + 4, bytes([count]))
+    return JUNCTION
+
+
+def run(elf, junction):
+    """junction: dict with connections [[type, forced, from, direction, to]],
+    entrance, directions (mask), route (signed), bias, outgoing (16 counts),
+    special [two flags], entrance_mask/exit_mask [count, mask], override."""
+    m = GeometryMachine(elf)
+    place(m, junction)
     m.words(VECTOR, 0, 0, 0)
     m.execute(BUILD_RECORDS, VECTOR, JUNCTION, junction['override'])
     result = m.u.reg_read(m.regs[0])

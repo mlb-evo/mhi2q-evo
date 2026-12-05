@@ -116,7 +116,8 @@ def full_state(m):
     return dict(legs=legs, prepared=prepared)
 
 
-def run(elf, identifier, full=False):
+def run(elf, identifier, full=False, after=None):
+    """after(m), when given, runs on the decoded model before its state is read."""
     if not identifier or len(identifier) > 1024 or any(c not in '0123456789abcdefABCDEF-+' for c in identifier):
         raise ValueError('Unsupported audit input')
     m = machine(elf)
@@ -204,8 +205,11 @@ def run(elf, identifier, full=False):
         ARRAY_COUNT: lambda: m.ret(len(arrays[m.args()[0]])), ARRAY_DTOR: lambda: m.ret(),
         TOKEN_CTOR: token_init, TOKENIZE: tokenize, TOKEN_AT: token_at, TOKEN_DTOR: lambda: m.ret(),
     })
+    m.sdk_strings = strings  # for after(): native code that builds SDK strings
     m.execute(INITIALIZE_IDENTIFIER, OBJECT + MODEL_OFFSET, STRING_INPUT)
     result = m.u.reg_read(m.regs[0])
+    if after:
+        result = after(m, result)
     if full:
         return dict(identifier=identifier, result=result, **full_state(m))
     legs, descriptor = [], OBJECT + MODEL_OFFSET + DESCRIPTOR_OFFSET

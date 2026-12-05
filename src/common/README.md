@@ -62,9 +62,8 @@ python3 tools/firmware/compare_exit_model.py \
 
 Native code reads before its row vector when an additional lane names a
 direction absent from its leg; the port refuses that input
-(`CP_EXIT_MODEL_UNSUPPORTED`). The validity rules that choose and reduce lanes
-before records exist (`MR::ExitViews::ValidityRules`) are not part of this
-model.
+(`CP_EXIT_MODEL_UNSUPPORTED`). The validity rules that reduce a decoded model
+are the separate `navigation/exit_rules.*` port below.
 
 `navigation/exit_records.*` ports the native record builder (`0x3FAFB8`) that
 feeds the model from one junction's lane data. It has three paths:
@@ -87,6 +86,63 @@ cc -std=c99 tests/exit_records_dump.c src/common/navigation/exit_records.c \
 PYTHONPATH=build/firmware-python:build/host-python-deps \
 python3 tools/firmware/compare_exit_records.py \
   local_logs/stock-rgi-20261108/files/navigation/libPathfinderApp.so /tmp/exit_records_dump
+```
+
+`navigation/exit_rules.*` ports the native validity rules
+(`MR::ExitViews::ValidityRules`, `0xA2A278`) that reduce a decoded model before
+its identifier is built. Per leg, in native order:
+
+- at most the configured number of extra branches per forking entrance lane
+  and merging exit lane; without middle-lane splits, an entrance lane shared
+  by adjacent directions keeps one record;
+- a two-direction pair becomes the closest configured exit combination;
+- exit lanes per direction and entrance lanes are trimmed from the middle,
+  keeping the recommended lane; the route direction is cleared by a
+  combination;
+- side-road header bits, forced lanes and HOV kinds follow the rule flags.
+
+The rule values are the saved `validityrules.xml`, embedded as
+`cp_exit_rules_table`. The XML turns complete lane reduction off, so only the
+general and reduced rule types are reachable. A second leg whose entrance lanes
+no longer match the first leg's recommended exit lanes yields result
+`CP_EXIT_RULES_LINK_MISMATCH` (11). The rules edit the legs only: the stock
+code (`0x3FB670`) applies general rules, encodes the identifier
+(`cp_exit_model_identifier`, native `0xA258D0`), then applies reduced rules to
+the same model and encodes again. Decoding that identifier yields the prepared
+rows the renderer draws.
+`scripts/test_exit_model.sh` checks the port against
+`tests/fixtures/exit-rules-native.jsonl` and the table against
+`tests/fixtures/exit-rules-table.jsonl`. The full differential run compares
+each rule type alone and the stock sequence, including the encoded
+identifiers, and checks the embedded table against the XML:
+
+```sh
+cc -std=c99 tests/exit_rules_dump.c src/common/navigation/exit_rules.c \
+  src/common/navigation/exit_model.c -o /tmp/exit_rules_dump
+N=local_logs/stock-rgi-20261108/files/navigation
+PYTHONPATH=build/firmware-python:build/host-python-deps \
+python3 tools/firmware/compare_exit_rules.py $N/libPathfinderApp.so \
+  $N/resources/app/au/eu/exitview/validityrules.xml \
+  $N/resources/app/au/eu/HUD/exitview_id_map.txt.gz /tmp/exit_rules_dump
+```
+
+`navigation/exit_identifier.*` ports the single-maneuver construction
+(`0x3FBC28`) that joins these steps: junction lane data → records → model
+(header bit 7 marks records built from lane connections) → general rules →
+identifier, then reduced rules on the same model → identifier. Junctions with
+special lanes take native paths that are not ported and are refused with
+`CP_EXIT_MODEL_UNSUPPORTED`. `scripts/test_exit_model.sh` checks the port
+against `tests/fixtures/exit-identifier-native.jsonl`; the full differential
+run emulates `0x3FBC28` on generated junctions:
+
+```sh
+cc -std=c99 tests/exit_identifier_dump.c src/common/navigation/exit_identifier.c \
+  src/common/navigation/exit_records.c src/common/navigation/exit_rules.c \
+  src/common/navigation/exit_model.c -o /tmp/exit_identifier_dump
+N=local_logs/stock-rgi-20261108/files/navigation
+PYTHONPATH=build/firmware-python:build/host-python-deps \
+python3 tools/firmware/compare_exit_junction.py $N/libPathfinderApp.so \
+  $N/resources/app/au/eu/exitview/validityrules.xml /tmp/exit_identifier_dump
 ```
 
 Keep implementation inside its owning library. Add a utility at this level only
