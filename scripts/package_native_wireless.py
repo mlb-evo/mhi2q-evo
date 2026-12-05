@@ -332,8 +332,7 @@ def package(baseline, migration_capture=None):
             (stage / (p.name + '.cksum')).write_bytes(crc)
         (stage / 'framework.json.stock.cksum').write_bytes(framework_cksum)
         for name, target, permissions in single.TARGETS:
-            if name not in single.RETIRED:
-                (stage / name).chmod(int(permissions, 8))
+            (stage / name).chmod(int(permissions, 8))
         (stage / 'install_native_wireless.sh').chmod(0o755)
         (stage / 'SHA256SUMS').write_text(''.join(sha(p) + '  ' + p.name + '\n' for p in sorted(stage.iterdir())))
         if destination.exists():

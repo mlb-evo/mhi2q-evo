@@ -10,6 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import single_profile_bundle as single
+import single_profile_history as history
 
 
 def crc(path):
@@ -39,8 +40,7 @@ class SingleProfileTest(unittest.TestCase):
             path = self.root / target.lstrip('/')
             path.parent.mkdir(parents=True, exist_ok=True)
             self.targets.append((name, path, permissions))
-            if name not in single.RETIRED:
-                (self.bundle / name).write_bytes(('new-profile:' + name).encode())
+            (self.bundle / name).write_bytes(('new-profile:' + name).encode())
             if name in self.FACTORY or name.startswith('pf.'):
                 data = ('factory:' + name).encode()
                 (self.bundle / (name + '.original')).write_bytes(data)
@@ -60,8 +60,9 @@ class SingleProfileTest(unittest.TestCase):
         (self.bundle / 'single-profile').write_bytes(single.PROFILE)
         (self.bundle / 'transaction-token').write_text('a' * 32 + '\n')
         self.fake_targets = tuple((name, str(target), mode) for name, target, mode in self.targets)
-        (self.bundle / 'profile-targets.txt').write_bytes(single.contract_bytes(
-            self.fake_targets, {name for name, _, _ in self.targets if name not in self.originals}))
+        (self.bundle / 'profile-targets.txt').write_text(''.join(
+            '|'.join(row + ('original' if row[0] in self.originals else 'absent',)) + '\n'
+            for row in self.fake_targets))
         self.framework = self.root / 'framework.json'
         self.framework.write_bytes(b'unchanged stock framework')
         (self.bundle / 'framework.json.stock.cksum').write_bytes(crc(self.framework))
@@ -86,7 +87,7 @@ class SingleProfileTest(unittest.TestCase):
         self.script = self.bundle / 'install_native_wireless.sh'
         self.script.write_text(source.replace('set -eu\n', 'set -eu\nmount() { :; }\n', 1))
 
-    def test_augment_restores_factory_files_and_retires_unused_files(self):
+    def test_augment_restores_factory_files(self):
         base = self.root / 'build/native-wireless-recovery'
         base.mkdir(parents=True)
         factory = {}
@@ -98,15 +99,9 @@ class SingleProfileTest(unittest.TestCase):
             'smartphone_integrator.original': base / 'smartphone_integrator',
             'btstack.original': base / 'btstack',
             'carplay_hook.jar.original': base / 'luka-dev jar',
-            'flag_atlas.rgba': base / 'luka-dev artwork',
         }
         with patch('native_wireless_recovery.verify', return_value={'targets': factory}):
             single.augment(sources, self.root)
-        # No marker files: the contract carries the install action and factory state.
-        self.assertFalse([name for name in sources if name.endswith(('.retired', '.absent'))])
-        for name in single.RETIRED:
-            self.assertNotIn(name, sources)
-            self.assertNotIn(name + '.original', sources)
         self.assertNotIn('carplay_hook.jar.original', sources)
         self.assertEqual(sources['smartphone_integrator.json.original'], base / 'smartphone_integrator.json')
         self.assertEqual(sources['pf.conf.original'], base / 'pf.conf')
@@ -116,24 +111,31 @@ class SingleProfileTest(unittest.TestCase):
             if name + '.original' in sources:
                 (stage / (name + '.original')).write_bytes(b'factory')
         single.write_contract(stage)
-        self.assertFalse(list(stage.glob('*.tsv')))
-        self.assertEqual(single.removed_on_install(stage), set(single.RETIRED))
+        self.assertEqual(sorted(path.name for path in stage.iterdir() if not path.name.endswith('.original')),
+                         ['profile-targets.txt'])
         self.assertIn('carplay_hook.jar', single.factory_absent(stage))
         self.assertNotIn('pf.conf', single.factory_absent(stage))
+        self.assertEqual(single.removed_on_install(stage), set())
         contract = (stage / 'profile-targets.txt').read_text().splitlines()
-        self.assertIn('flag_atlas.rgba|/mnt/app/root/hooks/flag_atlas.rgba|644|remove|absent', contract)
-        self.assertIn('pf.conf|/mnt/system/etc/pf.conf|644|install|original', contract)
+        self.assertEqual(len(contract), len(single.TARGETS))
+        self.assertIn('carplay_hook.jar|/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar|644|absent', contract)
+        self.assertIn('pf.conf|/mnt/system/etc/pf.conf|644|original', contract)
 
-    def test_contract_rejects_install_action_or_rows_that_differ(self):
+    def test_profile_lists_only_installed_files(self):
+        names = {name for name, _, _ in single.TARGETS}
+        for name in ('libcarplay_hook.so', 'carplay_startup.sh', 'carplay_processes.sh',
+                     'carplay_cleanup.sh', 'flag_atlas.rgba', 'si_wireless.enabled'):
+            self.assertNotIn(name, names)
+
+    def test_contract_rejects_rows_that_differ(self):
         stage = self.root / 'stage'
         stage.mkdir()
         single.write_contract(stage)
         contract = stage / 'profile-targets.txt'
         good = contract.read_text()
         self.assertEqual(single.retained_targets(stage), single.TARGETS)
-        for bad in (good.replace('flag_atlas.rgba|644|remove', 'flag_atlas.rgba|644|install'),
-                    good.replace('carplay_manager|755|install|absent', 'carplay_manager|755|remove|absent'),
-                    good.replace('|absent\n', '|missing\n', 1),
+        for bad in (good.replace('|absent\n', '|missing\n', 1),
+                    good.replace('carplay_manager|755', 'carplay_manager|644'),
                     ''.join(good.splitlines(True)[1:])):
             contract.write_text(bad)
             with self.assertRaisesRegex(ValueError, 'Unsupported native SI target contract'):
@@ -145,20 +147,15 @@ class SingleProfileTest(unittest.TestCase):
         (self.bundle / 'carplay_manager.original.cksum').write_bytes(crc(original))
         self.assertIn('Unexpected original: carplay_manager', self.run_action('install', False).stderr)
         original.unlink()
-        retired = self.bundle / 'flag_atlas.rgba'
-        retired.write_bytes(b'luka-dev artwork')
-        (self.bundle / 'flag_atlas.rgba.cksum').write_bytes(crc(retired))
-        self.assertIn('Removed file present in payload: flag_atlas.rgba', self.run_action('install', False).stderr)
-        retired.unlink()
         contract = self.bundle / 'profile-targets.txt'
-        contract.write_text(contract.read_text().replace('|install|original\n', '|\n', 1))
+        contract.write_text(contract.read_text().replace('|original\n', '|\n', 1))
         (self.bundle / 'profile-targets.txt.cksum').write_bytes(crc(contract))
-        self.assertIn('Invalid install action', self.run_action('install', False).stderr)
+        self.assertIn('Invalid factory state', self.run_action('install', False).stderr)
         self.assert_initial()
 
     def test_luka_dev_unit_is_rejected_before_any_change(self):
         # Only the factory state, this payload or a verified previous build is accepted.
-        for name in ('carplay_hook.jar', 'carplay_startup.sh'):
+        for name in ('carplay_hook.jar', 'carplay_manager'):
             target = dict((n, t) for n, t, _ in self.targets)[name]
             target.write_bytes(b'luka-dev ' + name.encode())
             self.initial[name] = b'luka-dev ' + name.encode()
@@ -175,54 +172,44 @@ class SingleProfileTest(unittest.TestCase):
         self.assertFalse((self.root / 'mnt/app/eso/hmi/lsd/jars/carplay_hook.jar').exists())
         self.verify_readback('restore')
 
-    def test_update_removes_luka_dev_files_an_earlier_build_kept(self):
-        self.prepare_update()
-        # Earlier builds installed the luka-dev wrapper bytes unchanged.
-        wrapper = self.hooks / 'carplay_startup.sh'
-        wrapper.write_bytes(b'luka-dev wrapper kept by the previous build')
-        (self.bundle / 'carplay_startup.sh.previous.cksum').write_bytes(crc(wrapper))
-        self.run_action('install')
-        self.assertFalse(wrapper.exists())
-        self.assert_installed()
-        self.run_action('restore')
-        self.assert_base()
+    def current_contract(self, absent=None):
+        if absent is None:
+            absent = {name for name, _, _ in single.TARGETS if name not in self.originals}
+        (self.bundle / 'profile-targets.txt').write_bytes(single.contract_bytes(absent))
 
     def test_update_from_earlier_contracts_records_removed_and_added_targets(self):
         old = self.root / 'old'
         old.mkdir()
-        for frozen in (single.PRE_ENABLE_REMOVAL_TARGETS, single.PRE_FACTORY_TARGETS):
-            (old / 'profile-targets.txt').write_bytes(single.contract_bytes(frozen))
-            # The enable-file build removed the DIO library through a retirement marker.
-            (old / 'libcarplay_hook.so.retired').write_bytes(b'absent\n')
+        self.current_contract()
+        for frozen in (history.PRE_ENABLE_REMOVAL_TARGETS, history.PRE_FACTORY_TARGETS,
+                       history.FACTORY_TARGETS, history.MENU_V1_TARGETS):
+            (old / 'profile-targets.txt').write_bytes(history.contract_bytes(frozen))
             (old / 'carplay_manager').write_bytes(b'old manager')
-            self.assertEqual(single.previous_cksum(old, 'libcarplay_hook.so', crc), b'absent\n')
             self.assertEqual(single.previous_cksum(old, 'carplay_manager', lambda data: data), b'old manager')
-            current = single.contract_bytes(single.TARGETS, {
-                name for name, _, _ in single.TARGETS if name not in self.originals})
-            (self.bundle / 'profile-targets.txt').write_bytes(current)
+            # Files earlier builds listed and this profile does not are left alone.
             single.validate_update_contract(old, self.bundle)
-        (self.bundle / 'profile-targets.txt').write_bytes(single.contract_bytes(single.TARGETS, {
-            name for name, _, _ in single.TARGETS
-            if name not in self.originals and name != 'libcarplay_hook.so'}))
-        with self.assertRaisesRegex(ValueError, 'Added target baseline must be absent: libcarplay_hook.so'):
+        (old / 'profile-targets.txt').write_bytes(history.contract_bytes(history.PRE_AUDIO_TARGETS))
+        self.assertEqual(single.previous_cksum(old, 'carplay_audio_service', crc), b'absent\n')
+        self.current_contract({name for name, _, _ in single.TARGETS
+                               if name not in self.originals and name != 'carplay_audio_service'})
+        with self.assertRaisesRegex(ValueError, 'Added target baseline must be absent: carplay_audio_service'):
             single.validate_update_contract(old, self.bundle)
 
-    def test_marker_bundle_of_the_previous_build_stays_readable(self):
-        # Earlier builds of this contract had three columns and marker files.
+    def test_marker_bundle_of_an_earlier_build_stays_readable(self):
+        # Earlier builds had three columns and marker files.
         old = self.root / 'old'
         old.mkdir()
-        (old / 'profile-targets.txt').write_bytes(single.contract_bytes(single.TARGETS))
-        for name in single.RETIRED:
+        (old / 'profile-targets.txt').write_bytes(history.contract_bytes(history.MENU_V1_TARGETS))
+        retired = ('libcarplay_hook.so', 'carplay_startup.sh', 'carplay_processes.sh',
+                   'carplay_cleanup.sh', 'flag_atlas.rgba')
+        for name in retired:
             (old / (name + '.retired')).write_bytes(b'absent\n')
         (old / 'carplay_hook.jar.absent').write_bytes(b'absent\n')
-        self.assertEqual(single.retained_targets(old), single.TARGETS)
-        self.assertEqual(single.removed_on_install(old), set(single.RETIRED))
+        self.assertEqual(single.retained_targets(old), history.MENU_V1_TARGETS)
+        self.assertEqual(single.removed_on_install(old), set(retired))
         self.assertEqual(single.factory_absent(old), {'carplay_hook.jar'})
-        self.assertEqual(single.previous_cksum(old, 'flag_atlas.rgba', crc), b'absent\n')
-        stage = self.root / 'stage'
-        stage.mkdir()
-        single.write_contract(stage)
-        single.validate_update_contract(old, stage)
+        self.current_contract()
+        single.validate_update_contract(old, self.bundle)
 
     ENTRY = ('si_loader_launcher', 'bt_loader_launcher', 'carplay_hook.jar',
              'smartphone_integrator.json', 'dsistartup.json')
@@ -254,10 +241,10 @@ class SingleProfileTest(unittest.TestCase):
         self.assert_base()
 
     def test_earlier_enable_files_are_removed_and_never_installed(self):
-        for name, _, _ in single.ENABLE_FILES:
+        for name, _, _ in history.ENABLE_FILES:
             (self.hooks / name).write_bytes(b'left by an earlier build\n')
         self.run_action('install')
-        for name, _, _ in single.ENABLE_FILES:
+        for name, _, _ in history.ENABLE_FILES:
             self.assertFalse((self.hooks / name).exists(), name)
         self.verify_readback('install')
         (self.hooks / 'bt_loader_probe.arm').write_bytes(b'left by an earlier build\n')
@@ -402,19 +389,12 @@ class SingleProfileTest(unittest.TestCase):
 
     def assert_installed(self):
         for name, target, permissions in self.targets:
-            if name in single.RETIRED:
-                self.assertFalse(target.exists(), name)
-            else:
-                self.assertEqual(target.read_bytes(), (self.bundle / name).read_bytes(), name)
+            self.assertEqual(target.read_bytes(), (self.bundle / name).read_bytes(), name)
 
     def prepare_update(self):
         self.run_action('install')
         old = {}
         for name, target, _ in self.targets:
-            if name in single.RETIRED:
-                old[name] = None
-                (self.bundle / (name + '.previous.cksum')).write_bytes(b'absent\n')
-                continue
             old[name] = target.read_bytes()
             (self.bundle / (name + '.previous.cksum')).write_bytes(crc(target))
             payload = self.bundle / name
@@ -431,8 +411,7 @@ class SingleProfileTest(unittest.TestCase):
         old = self.prepare_update()
         self.run_action('install')
         for name, target, _ in self.targets:
-            if name not in single.RETIRED:
-                self.assertNotEqual(target.read_bytes(), old[name], name)
+            self.assertNotEqual(target.read_bytes(), old[name], name)
         self.assert_installed()
         self.verify_readback('install')
         self.run_action('restore')

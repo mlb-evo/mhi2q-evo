@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 sys.path.insert(0, str(ROOT / 'tests'))
 import single_profile_bundle as single
+import single_profile_history as history
 import package_mib
 import single_profile_install_test as unit_fixture
 
@@ -68,8 +69,6 @@ class SdFixture(unittest.TestCase):
     def make_fresh(self, bundle):
         """Turn a bundle into a newer build: other payloads and token."""
         for name, _, _ in self.targets:
-            if name in single.RETIRED:
-                continue
             payload = bundle / name
             if name == 'si_loader_launcher':
                 payload.write_bytes(payload.read_bytes() + b'# fresh build\n')
@@ -81,10 +80,7 @@ class SdFixture(unittest.TestCase):
 
     def assert_installed_from(self, bundle):
         for name, target, _ in self.targets:
-            if name in single.RETIRED:
-                self.assertFalse(target.exists(), name)
-            else:
-                self.assertEqual(target.read_bytes(), (bundle / name).read_bytes(), name)
+            self.assertEqual(target.read_bytes(), (bundle / name).read_bytes(), name)
 
     def add_known(self, bundle, build_id, cksums):
         for name, value in cksums.items():
@@ -268,12 +264,11 @@ class ContractTest(unittest.TestCase):
             old, new = Path(folder) / 'old', Path(folder) / 'new'
             old.mkdir()
             new.mkdir()
-            (old / 'profile-targets.txt').write_bytes(single.contract_bytes(single.PRE_MENU_TARGETS))
+            (old / 'profile-targets.txt').write_bytes(history.contract_bytes(history.FACTORY_TARGETS))
             menu = {name for name, _, _ in single.MENU_TARGETS}
-            (new / 'profile-targets.txt').write_bytes(single.contract_bytes(single.TARGETS, menu))
+            (new / 'profile-targets.txt').write_bytes(single.contract_bytes(menu))
             single.validate_update_contract(old, new)
-            (new / 'profile-targets.txt').write_bytes(single.contract_bytes(
-                single.TARGETS, menu - {'mhi2q_evo.esd'}))
+            (new / 'profile-targets.txt').write_bytes(single.contract_bytes(menu - {'mhi2q_evo.esd'}))
             with self.assertRaisesRegex(ValueError, 'must be absent'):
                 single.validate_update_contract(old, new)
 
@@ -281,13 +276,13 @@ class ContractTest(unittest.TestCase):
         import json
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
-            history = Path(folder)
-            names = [name for name, _, _ in single.PRE_MENU_TARGETS + single.MENU_TARGETS]
-            (history / ('c' * 32 + '.json')).write_text(json.dumps({
+            records = Path(folder)
+            names = [name for name, _, _ in history.MENU_V1_TARGETS]
+            (records / ('c' * 32 + '.json')).write_text(json.dumps({
                 'id': 'c' * 32, 'recorded': '2026-12-01', 'cksums': {name: '1 1\n' for name in names}}))
-            (history / ('d' * 32 + '.json')).write_text(json.dumps({
+            (records / ('d' * 32 + '.json')).write_text(json.dumps({
                 'id': 'd' * 32, 'recorded': '2026-12-02', 'cksums': {'si_loader_launcher': '1 1\n'}}))
-            with patch.object(package_mib, 'HISTORY', history):
+            with patch.object(package_mib, 'HISTORY', records):
                 known = package_mib.known_builds('a' * 32)
             self.assertEqual([entry['id'] for entry in known], ['c' * 32])
             self.assertEqual(set(known[0]['cksums']), {name for name, _, _ in single.TARGETS})

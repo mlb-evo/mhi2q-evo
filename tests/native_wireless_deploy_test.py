@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import native_wireless_deploy as deploy
+import single_profile_history as history
 from verify_native_wireless_readback import INSTALL, PFS, VIDEOS
 
 
@@ -52,7 +53,7 @@ class DeployTest(unittest.TestCase):
         (self.source / 'single-profile').write_bytes(deploy.single.PROFILE)
         # Frozen earlier contracts also list the enable files and the DIO library;
         # they carried NAME.absent marker files.
-        for name, target, mode in deploy.single.TARGETS + deploy.single.PRE_ENABLE_REMOVAL_TARGETS:
+        for name, target, mode in deploy.single.TARGETS + history.PRE_ENABLE_REMOVAL_TARGETS:
             if not (self.source / name).exists():
                 (self.source / name).write_bytes(('single fixture ' + name).encode())
             if not (self.source / (name + '.original')).exists():
@@ -231,8 +232,7 @@ class DeployTest(unittest.TestCase):
     def test_update_adds_only_missing_audio_target_and_preserves_frozen_recovery(self):
         # The frozen pre-audio contract still listed the enable files and the DIO
         # library, and predates the GEM menu.
-        previous_targets = deploy.single.PRE_AUDIO_TARGETS
-        (self.source / 'profile-targets.txt').write_bytes(deploy.single.contract_bytes(previous_targets))
+        (self.source / 'profile-targets.txt').write_bytes(history.contract_bytes(history.PRE_AUDIO_TARGETS))
         self.refresh_source()
         with patch.object(deploy, 'transport', side_effect=self.transport):
             old_session, old_state, old_bundle = deploy.new_session(self.root)
@@ -398,7 +398,7 @@ class DeployTest(unittest.TestCase):
 
     def current_contract(self):
         # Factory state: the targets the fixture has complete originals for.
-        return deploy.single.contract_bytes(deploy.single.TARGETS, {
+        return deploy.single.contract_bytes({
             name for name, _, _ in deploy.single.TARGETS if not (self.source / (name + '.original')).is_file()})
 
     def unified_source(self):

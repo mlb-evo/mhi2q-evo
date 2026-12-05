@@ -15,21 +15,20 @@ policy.
 
 Install accepts only the factory state, its own payload or the verified
 previous build recorded in `NAME.previous.cksum`. A unit still on the luka-dev
-`app.img` is rejected before any change. Files earlier builds left that the
-profile no longer uses have no payload: install and restore both remove them. No preinstalled auto-video or old HU
-staging is required. Only the human user executes the installer/transport.
+`app.img` is rejected before any change. The profile lists only the files it
+installs; it does not touch files outside that list, including luka-dev files
+earlier builds left. No preinstalled auto-video or old HU staging is required. Only the human user executes the installer/transport.
 
 Source lists and installed destinations are owned by `scripts/single_profile_bundle.py`.
 `profile-targets.txt` is generated locally and is the only list of targets in
 the bundle. Each `profile-targets.txt` row is
-`name|destination|mode|install|factory`: `install` is `install` (the bundle
-carries `NAME`) or `remove`, `factory` is `original` (the bundle carries
+`name|destination|mode|factory`: `factory` is `original` (the bundle carries
 `NAME.original`) or `absent` (restore removes the target). The file is covered
 by its checksum, and the installer stops before any change when the bundle
 contradicts it. There are no `NAME.retired` or `NAME.absent` marker files and
-no separate `.tsv` listings. Frozen
-three-column bundles of earlier builds keep their marker files and stay
-readable for recovery and updates. The firmware JSON files are complete reviewed source files under deploy;
+no separate `.tsv` listings. Contracts of earlier builds, with their marker
+files, are read only by `scripts/single_profile_history.py` for updates and
+recovery of installed builds; the build never uses them. The firmware JSON files are complete reviewed source files under deploy;
 none are assembled or edited in fragments on MMI. Framework and firmware startup
 are unchanged. PF originals come only from the common reviewed repository copies.
 

@@ -173,7 +173,7 @@ collect logs in the same way as step 1–3.
 Restore returns the unit to the factory state: the bundle contains the complete
 factory files (stock SI and BT executables, SI and DSI startup configuration,
 PF profiles) and removes every other file it manages, including the RGI Java
-patch and the luka-dev files. The stock PF profiles do not allow SSH on ppp,
+patch. The stock PF profiles do not allow SSH on ppp,
 wlan or dbg: after a restore and reboot, SSH on those interfaces stops working.
 Restore does not depend on old staging on the unit. A failure before commit
 leaves the installed build in place. A failure after replacement has started

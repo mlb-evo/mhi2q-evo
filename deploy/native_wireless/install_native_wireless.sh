@@ -1,8 +1,6 @@
 #!/bin/sh
 # One native wireless SI profile; restore returns the factory state.
-# Unused luka-dev files left by earlier builds are removed by both install and
-# restore. profile-targets.txt says per target what install does (install or
-# remove) and what restore returns it to (original or absent).
+# profile-targets.txt says per target what restore returns it to (original or absent).
 # check only classifies the installed files against this bundle; it changes nothing.
 # The bundle may run from its app-partition staging directory (SSH upload) or
 # from an M.I.B. SD card. Readback links exist only in app-partition staging;
@@ -29,8 +27,8 @@ fail() { echo "STOP: $*" >&2; exit 1; }
 regular() { [ -f "$1" ] && [ ! -L "$1" ]; }
 entry() { case " $ENTRY " in *" $1 "*) return 0;; esac; return 1; }
 absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
-# Whether this mode leaves the target absent: leaves_absent INSTALL FACTORY.
-leaves_absent() { if [ "$mode" = install ]; then [ "$1" = remove ]; else [ "$2" = absent ]; fi; }
+# Whether this mode leaves the target absent: leaves_absent FACTORY.
+leaves_absent() { [ "$mode" = restore ] && [ "$1" = absent ]; }
 checksum() { "$B/si_loader_launcher" --cksum "$1"; }
 verify() { regular "$1" && regular "$2" && [ "$(checksum "$1")" = "$(cat "$2")" ]; }
 [ -d "$H" ] && [ ! -L "$H" ] || fail 'Invalid hooks directory'
@@ -49,14 +47,10 @@ if [ "$mode" != check ]; then
     for path in /dev/eso/dio_manager /tmp/wcp-dsicarplay-provider.lock; do absent "$path" || fail "Active CarPlay owner: $path"; done
 fi
 # Validate complete payloads/originals before mounting or acquiring any lock.
-while IFS='|' read -r name target permissions install factory; do
-    # The covered contract says whether install has a payload and whether the
-    # factory state has the file; the bundle must agree with it.
-    case "$install" in
-        install) verify "$B/$name" "$B/$name.cksum" || fail "Payload differs: $name";;
-        remove) absent "$B/$name" || fail "Removed file present in payload: $name";;
-        *) fail "Invalid install action: $name";;
-    esac
+while IFS='|' read -r name target permissions factory; do
+    verify "$B/$name" "$B/$name.cksum" || fail "Payload differs: $name"
+    # The covered contract says whether the factory state has the file; the
+    # bundle must agree with it.
     case "$factory" in
         original) verify "$B/$name.original" "$B/$name.original.cksum" || fail "Original differs: $name";;
         absent) absent "$B/$name.original" || fail "Unexpected original: $name";;
@@ -68,7 +62,7 @@ previous=0
 if ! absent "$B/previous-profile"; then
     verify "$B/previous-profile" "$B/previous-profile.cksum" &&
         [ "$(cat "$B/previous-profile")" = native-si-app-image-base-v1 ] || fail 'Previous profile differs'
-    while IFS='|' read -r name target permissions install factory; do
+    while IFS='|' read -r name target permissions factory; do
         regular "$B/$name.previous.cksum" || fail "Previous checksum missing: $name"
     done < "$B/profile-targets.txt"
     previous=1
@@ -82,7 +76,7 @@ if ! absent "$B/known-builds"; then
         [ ${#id} = 32 ] || fail 'Invalid known build'
         case "$id" in *[!0-9a-f]*) fail 'Invalid known build';; esac
         [ "$id" != "$token" ] || fail 'Known build repeats this build'
-        while IFS='|' read -r name target permissions install factory; do
+        while IFS='|' read -r name target permissions factory; do
             regular "$B/$name.known.$id.cksum" || fail "Known build checksum missing: $name"
         done < "$B/profile-targets.txt"
         known_builds="$known_builds $id"
@@ -110,7 +104,7 @@ known() {
         { [ -n "$selected" ] && expected_matches "$B/$1.known.$selected.cksum" "$2"; }
 }
 all_known() {
-    while IFS='|' read -r name target permissions install factory; do
+    while IFS='|' read -r name target permissions factory; do
         known "$name" "$target" || return 1
     done < "$B/profile-targets.txt"
 }
@@ -125,14 +119,13 @@ select_known_build() {
     return 1
 }
 all_installed() {
-    while IFS='|' read -r name target permissions install factory; do
-        if [ "$install" = remove ]; then absent "$target" || return 1;
-        else verify "$target" "$B/$name.cksum" || return 1; fi
+    while IFS='|' read -r name target permissions factory; do
+        verify "$target" "$B/$name.cksum" || return 1
     done < "$B/profile-targets.txt"
     for path in $LEGACY_ENABLE; do absent "$path" || return 1; done
 }
 all_original() {
-    while IFS='|' read -r name target permissions install factory; do
+    while IFS='|' read -r name target permissions factory; do
         original_matches "$name" "$target" || return 1
     done < "$B/profile-targets.txt"
     for path in $LEGACY_ENABLE; do absent "$path" || return 1; done
@@ -146,7 +139,7 @@ rollback() {
     rollback_ok=1
     # Revert the entry points before removing project-owned helpers.
     for phase in entry other; do
-    while IFS='|' read -r name target permissions install factory; do
+    while IFS='|' read -r name target permissions factory; do
         if entry "$name"; then [ "$phase" = entry ] || continue; else [ "$phase" = other ] || continue; fi
         if ! known "$name" "$target"; then rollback_ok=0; continue; fi
         if regular "$B/$name.original"; then
@@ -179,7 +172,7 @@ finish() {
         if rollback; then replacing=0; else echo 'Recovery incomplete; retain locks and run this bundle restore --resume.' >&2; fi
     fi
     if [ "$replacing" = 0 ] || [ "$success" = 1 ]; then
-        while IFS='|' read -r name target permissions install factory; do
+        while IFS='|' read -r name target permissions factory; do
             path=$target.native-new.$token
             if regular "$path"; then rm -f "$path" || result=1; fi
             recovery=$target.native-recovery.$token
@@ -206,13 +199,13 @@ done
 select_known_build || :
 active_views_known
 : > "$B/target-before.txt"
-while IFS='|' read -r name target permissions install factory; do
+while IFS='|' read -r name target permissions factory; do
     known "$name" "$target" || fail "Unknown target; reset/recover the previous installation first: $target"
     if absent "$target"; then echo "absent|$target"; else echo "$(checksum "$target")|$target"; fi
 done < "$B/profile-targets.txt" > "$B/target-before.txt"
 mount -uw /net/mmx/mnt/system || fail 'Cannot remount system'
 system_mounted=1
-while IFS='|' read -r name target permissions install factory; do
+while IFS='|' read -r name target permissions factory; do
     path=$target.native-new.$token
     if [ "$mode" = restore ] && regular "$path"; then rm -f "$path"; fi
     absent "$path" || fail "Existing transaction stage: $target"
@@ -231,10 +224,10 @@ done < "$B/profile-targets.txt"
 rm -f "$B/readback.report"
 case "$B" in
     "$H"/*)
-        while IFS='|' read -r name target permissions install factory; do
+        while IFS='|' read -r name target permissions factory; do
             proof=$B/readback.$name
             rm -f "$proof" "$proof.absent"
-            if leaves_absent "$install" "$factory"; then
+            if leaves_absent "$factory"; then
                 echo absent > "$proof.absent" || fail "Cannot stage absence proof: $name"
             else
                 ln -s "$target" "$proof" && [ -L "$proof" ] || fail "Cannot stage readback link: $name"
@@ -253,9 +246,9 @@ replacing=1
 # Earlier launchers stop loading their hooks first, so an update never runs a mix.
 rm -f $LEGACY_ENABLE || fail 'Cannot remove earlier enable files'
 commit() {
-    while IFS='|' read -r name target permissions install factory; do
+    while IFS='|' read -r name target permissions factory; do
         if entry "$name"; then [ "$1" = entry ] || continue; else [ "$1" = other ] || continue; fi
-        if leaves_absent "$install" "$factory"; then
+        if leaves_absent "$factory"; then
             rm -f "$target"
             absent "$target" || fail "Absence differs: $name"
         else
@@ -277,7 +270,7 @@ sync
 success=1
 # The verified result is committed; the report is evidence for the host only.
 if ! { echo mhi2q-evo-report-v1; echo "mode|$mode"; echo "token|$token"
-        while IFS='|' read -r name target permissions install factory; do
+        while IFS='|' read -r name target permissions factory; do
             if absent "$target"; then echo "absent|$target"; else echo "$(checksum "$target")|$target"; fi
         done < "$B/profile-targets.txt"; } > "$B/readback.report"; then
     echo "WARNING: cannot write $B/readback.report; the installation itself is verified." >&2

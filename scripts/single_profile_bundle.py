@@ -4,10 +4,18 @@
 PROFILE = b'native-si-app-image-base-v1\n'
 CONFIG_TARGET = '/mnt/system/etc/eso/production/'
 HOOK_TARGET = '/mnt/app/root/hooks/'
-# name, destination, installation mode. The installer commits the entry
-# points (install_native_wireless.sh ENTRY) last and restores them first.
-# Contract of the enable-file removal build, before restore became factory state.
-PRE_FACTORY_TARGETS = (
+# GEM menu (deploy/mib). GEM loads engdefs/*.esd; the entries run the hook scripts.
+ENGDEFS_TARGET = '/mnt/app/eso/hmi/engdefs/'
+MENU_SCRIPTS = ('mhi2q_evo_gem.sh', 'mhi2q_evo_status.sh', 'mhi2q_evo_install.sh',
+                'mhi2q_evo_restore.sh', 'mhi2q_evo_collect.sh')
+BUILD_ID = 'mhi2q_evo.build'
+MENU_TARGETS = (('mhi2q_evo.esd', ENGDEFS_TARGET + 'mhi2q_evo.esd', '644'),) + tuple(
+    (name, HOOK_TARGET + name, '755') for name in MENU_SCRIPTS) + (
+    (BUILD_ID, HOOK_TARGET + BUILD_ID, '644'),)
+# name, destination, installation mode: every file the profile installs. The
+# installer commits the entry points (install_native_wireless.sh ENTRY) last
+# and restores them first.
+TARGETS = (
     ('si_loader_launcher', '/mnt/app/eso/bin/apps/smartphone_integrator', '755'),
     ('bt_loader_launcher', '/mnt/app/eso/bin/apps/btstack', '755'),
     ('carplay_hook.jar', '/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar', '644'),
@@ -19,94 +27,49 @@ PRE_FACTORY_TARGETS = (
     ('identity_provider', '755'), ('mfi_auth_helper', '755'), ('carplay_audio_service', '755'),
     ('carplay_video_service', '755'), ('carplay_video_decoder', '755'),
     ('wireless_video_decoder', '755'), ('dmdt_capture', '755'), ('carplay_video_supervisor.sh', '755'),
-    ('maneuver_render', '755'), ('flag_atlas.rgba', '644'),
-    ('carplay_startup.sh', '755'), ('carplay_processes.sh', '755'), ('carplay_cleanup.sh', '755'),
-    ('smartphone_integrator.stock', '755'), ('btstack', '755'),
+    ('maneuver_render', '755'), ('smartphone_integrator.stock', '755'), ('btstack', '755'),
 )) + tuple((name, '/mnt/system/etc/' + name, '644') for name in
-          ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'))
-RETIRED_DIO = ('libcarplay_hook.so', HOOK_TARGET + 'libcarplay_hook.so', '755')
-FACTORY_TARGETS = PRE_FACTORY_TARGETS[:-4] + (RETIRED_DIO,) + PRE_FACTORY_TARGETS[-4:]
-# luka-dev files the profile does not use. Install and restore both remove them:
-# the bundle carries no payload or original for them.
-RETIRED = ('libcarplay_hook.so', 'carplay_startup.sh', 'carplay_processes.sh',
-           'carplay_cleanup.sh', 'flag_atlas.rgba')
-# Earlier contracts; an installed build may still carry one of them. They also
-# listed the enable files and the retired DIO library libcarplay_hook.so.
-ENABLE_FILES = (('si_wireless.enabled', HOOK_TARGET + 'si_wireless.enabled', '444'),
-                ('bt_loader_probe.arm', HOOK_TARGET + 'bt_loader_probe.arm', '444'),
-                ('carplay_video_auto.enabled', HOOK_TARGET + 'carplay_video_auto.enabled', '644'))
-_RENDERER = PRE_FACTORY_TARGETS.index(('maneuver_render', HOOK_TARGET + 'maneuver_render', '755'))
-PRE_ENABLE_REMOVAL_TARGETS = (
-    PRE_FACTORY_TARGETS[:_RENDERER] + (RETIRED_DIO,) + PRE_FACTORY_TARGETS[_RENDERER:-4] + ENABLE_FILES +
-    PRE_FACTORY_TARGETS[-4:])
-PRE_AUDIO_TARGETS = tuple(row for row in PRE_ENABLE_REMOVAL_TARGETS if row[0] != 'carplay_audio_service')
-# GEM menu (deploy/mib). GEM loads engdefs/*.esd; the entries run the hook scripts.
-ENGDEFS_TARGET = '/mnt/app/eso/hmi/engdefs/'
-MENU_SCRIPTS = ('mhi2q_evo_gem.sh', 'mhi2q_evo_status.sh', 'mhi2q_evo_install.sh',
-                'mhi2q_evo_restore.sh', 'mhi2q_evo_collect.sh')
-BUILD_ID = 'mhi2q_evo.build'
-MENU_TARGETS = (('mhi2q_evo.esd', ENGDEFS_TARGET + 'mhi2q_evo.esd', '644'),) + tuple(
-    (name, HOOK_TARGET + name, '755') for name in MENU_SCRIPTS) + (
-    (BUILD_ID, HOOK_TARGET + BUILD_ID, '644'),)
-# Factory-restore contract before the GEM menu; an installed build may still carry it.
-PRE_MENU_TARGETS = FACTORY_TARGETS
-TARGETS = FACTORY_TARGETS + MENU_TARGETS
+          ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf')) + MENU_TARGETS
 REPORT = 'readback.report'
 REPORT_FORMAT = 'mhi2q-evo-report-v1'
-
-
-# profile-targets.txt columns 4 and 5: what install does with the target and
-# what restore returns it to. Earlier builds had three columns and carried
-# NAME.retired and NAME.absent marker files instead.
-INSTALL_PAYLOAD = 'install'
-INSTALL_REMOVE = 'remove'
+# profile-targets.txt column 4: what restore returns the target to.
 FACTORY_ORIGINAL = 'original'
 FACTORY_ABSENT = 'absent'
 
 
-def contract_bytes(targets, factory_absent=None):
-    """Three-column contract of earlier builds, or the current one when the
-    names absent from the factory state are given."""
-    if factory_absent is None:
-        return ''.join('|'.join(row) + '\n' for row in targets).encode()
-    return ''.join('|'.join(row + (
-        INSTALL_REMOVE if row[0] in RETIRED else INSTALL_PAYLOAD,
-        FACTORY_ABSENT if row[0] in factory_absent else FACTORY_ORIGINAL)) + '\n'
-        for row in targets).encode()
+def contract_bytes(factory_absent):
+    """profile-targets.txt for TARGETS; factory_absent names the targets the factory state lacks."""
+    return ''.join('|'.join(row + (FACTORY_ABSENT if row[0] in factory_absent else FACTORY_ORIGINAL,)) + '\n'
+                   for row in TARGETS).encode()
 
 
 def contract_rows(bundle):
-    """(name, target, permissions, install, factory) of a current or frozen bundle."""
+    """(name, target, permissions, factory) of this bundle or of an earlier build."""
     contract = (bundle / 'profile-targets.txt').read_bytes()
     rows = [tuple(line.split('|')) for line in contract.decode().splitlines()]
-    if rows and all(len(row) == 5 for row in rows):
-        absent = {row[0] for row in rows if row[4] == FACTORY_ABSENT}
-        if (tuple(row[:3] for row in rows) != TARGETS or
-                contract != contract_bytes(TARGETS, absent)):
+    if rows and all(len(row) == 4 for row in rows):
+        absent = {row[0] for row in rows if row[3] == FACTORY_ABSENT}
+        if contract != contract_bytes(absent):
             raise ValueError('Unsupported native SI target contract')
         return rows
-    for targets in (TARGETS, PRE_MENU_TARGETS, PRE_FACTORY_TARGETS, PRE_ENABLE_REMOVAL_TARGETS,
-                    PRE_AUDIO_TARGETS):
-        if contract == contract_bytes(targets):
-            return [row + (
-                INSTALL_REMOVE if (bundle / (row[0] + '.retired')).is_file() else INSTALL_PAYLOAD,
-                FACTORY_ABSENT if (bundle / (row[0] + '.absent')).is_file() else FACTORY_ORIGINAL)
-                for row in targets]
-    raise ValueError('Unsupported native SI target contract')
+    import single_profile_history as history
+    return history.rows(bundle)
 
 
 def retained_targets(bundle):
-    """Keep frozen earlier installation proofs and recovery usable."""
+    """Targets of this bundle, or of an installed earlier build for updates and recovery."""
     return tuple(row[:3] for row in contract_rows(bundle))
-
-
-def removed_on_install(bundle):
-    return {row[0] for row in contract_rows(bundle) if row[3] == INSTALL_REMOVE}
 
 
 def factory_absent(bundle):
     """Names the factory state lacks: restore removes them."""
-    return {row[0] for row in contract_rows(bundle) if row[4] == FACTORY_ABSENT}
+    return {row[0] for row in contract_rows(bundle) if row[3] == FACTORY_ABSENT}
+
+
+def removed_on_install(bundle):
+    """Targets install removes: none in this profile; earlier builds removed luka-dev files."""
+    import single_profile_history as history
+    return history.removed_on_install(bundle)
 
 
 def validate_update_contract(previous, current):
@@ -114,9 +77,8 @@ def validate_update_contract(previous, current):
     new_targets = retained_targets(current)
     if old_targets == new_targets:
         return
-    # An update may only drop the enable files and add targets the factory
-    # state lacks: the audio service, the retired DIO library it removes and
-    # the GEM menu.
+    # Targets an earlier build lacked must be absent from the factory state;
+    # targets it had and this profile no longer lists are left untouched.
     if new_targets != TARGETS:
         raise ValueError('Previous installation contract differs: profile-targets.txt')
     absent = factory_absent(current)
@@ -190,12 +152,7 @@ def augment(sources, root):
     sources.update({name: root / 'deploy/mib' / name for name in MENU_SCRIPTS})
     sources.pop('btstack.hook-host', None)
     for name, target, mode in TARGETS:
-        for suffix in ('.original', '.absent', '.retired'):
-            sources.pop(name + suffix, None)
-        if name in RETIRED:
-            # SI launches the manager directly and carplay_video_service launches
-            # the embedded-artwork renderer: the luka-dev chain is never used.
-            sources.pop(name, None)
+        sources.pop(name + '.original', None)
         if target in factory:
             sources[name + '.original'] = factory[target]
     for name in list(sources):
@@ -207,7 +164,7 @@ def augment(sources, root):
 
 
 def write_contract(stage):
-    (stage / 'profile-targets.txt').write_bytes(contract_bytes(TARGETS, {
+    (stage / 'profile-targets.txt').write_bytes(contract_bytes({
         name for name, _, _ in TARGETS if not (stage / (name + '.original')).is_file()}))
 
 
