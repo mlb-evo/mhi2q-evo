@@ -49,8 +49,7 @@ def sources(root, baseline, si_hook):
                    if name not in ('smartphone_integrator.stock', 'btstack.stock')})
     result.update({manager.CONFIG: configuration / manager.CONFIG,
                    'unified-manager.profile': configuration / 'unified-manager.profile',
-                   'manager-manifest.json': artifacts / 'manifest.json',
-                   'unified-manager.md': configuration / 'README.md'})
+                   'manager-manifest.json': artifacts / 'manifest.json'})
     return result
 
 
