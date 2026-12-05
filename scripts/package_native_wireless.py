@@ -262,8 +262,6 @@ def package(baseline, migration_capture=None):
         'pc.stock.cksum': wireless / 'pc.stock.cksum',
         'uaputl.stock.cksum': wireless / 'uaputl.stock.cksum',
         'carplay_audio_service': wireless / 'carplay_audio_service',
-        'receiver-manifest.json': wireless / 'bundle-manifest.json',
-        'si-manifest.json': native / 'manifest.json',
     }
     sources.update(managed_sources)
     # Codec sources remain in the host wireless/audio build for redistribution.
@@ -294,13 +292,13 @@ def package(baseline, migration_capture=None):
         expected = subprocess.check_output(['cksum'], input=source.read_bytes()).decode().strip()
         require(expected == (baseline / (name + '.cksum')).read_text().strip(), 'Sealed video dependency differs: ' + name)
         sources['dependency.' + name] = source
-    for name in proofs:
-        sources[name] = build / name
     bt_host = wireless / 'btstack.hook-host'
     require(bt_host.read_bytes() == prepare_bt(sources['btstack.original'].read_bytes()),
             'Prepared BT callback host differs from reviewed transformation')
     sources['btstack.hook-host'] = bt_host
     single.augment(sources, ROOT)
+    # The installer only compares the unit's framework with this checksum.
+    framework_cksum = subprocess.check_output(['cksum'], input=sources.pop('framework.json.stock').read_bytes())
     destination = build / 'p5092-native-wireless'
     stage = build / ('native-wireless-stage.' + secrets.token_hex(8))
     stage.mkdir(mode=0o700)
@@ -320,15 +318,19 @@ def package(baseline, migration_capture=None):
             'main_video_recovery': 'static-main-bounded-idr-omx-trace-v1',
             'java_main_presentation': 'native-si-legacy-fallback-removed-v1',
             'main_presentation': main_presentation,
-            'limitations': ['No HU validation', 'Prepared SI PF_W loader mapping is experimental pending HU validation', 'Exact USB/wireless serial match physically confirmed only for Pavel',
+            'build_proofs': {name: sha(build / name) for name in proofs},
+            'limitations': ['No HU validation', 'Prepared SI PF_W loader mapping is experimental pending HU validation',
                             'Self-contained native SI profile; restore returns the factory state, including stock PF without SSH',
                             'Type102 media uses supervised AAC/QNX output; physical route, audible music and continuity require manual HU validation', 'Legacy type100/101 PCM remains diagnostic discard; PCM telephone input is unsupported; type103 supports buffered AAC stereo; Opus16 clock needs phone validation', 'Ambiguous retired same-type HMI ACK requires a new client proxy'],
             'files': {p.name: sha(p) for p in sorted(stage.iterdir())},
         }, indent=2) + '\n')
         for p in list(stage.iterdir()):
             p.chmod(0o600)
+            if p.name.endswith('.cksum'):
+                continue  # already a checksum (pc.stock.cksum, uaputl.stock.cksum)
             crc = subprocess.check_output(['cksum'], input=p.read_bytes())
             (stage / (p.name + '.cksum')).write_bytes(crc)
+        (stage / 'framework.json.stock.cksum').write_bytes(framework_cksum)
         for name, target, permissions in single.TARGETS:
             if name not in single.RETIRED:
                 (stage / name).chmod(int(permissions, 8))

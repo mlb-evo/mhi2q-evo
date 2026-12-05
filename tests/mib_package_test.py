@@ -261,6 +261,37 @@ class SdPackageTest(SdFixture):
         self.assert_base()
 
 
+class ContractTest(unittest.TestCase):
+    def test_update_from_earlier_contracts_adds_menu_and_drops_untouched_files(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            old, new = Path(folder) / 'old', Path(folder) / 'new'
+            for bundle, targets in ((old, single.PRE_MENU_TARGETS), (new, single.TARGETS)):
+                bundle.mkdir()
+                (bundle / 'profile-targets.txt').write_bytes(single.contract_bytes(targets))
+            for name, _, _ in single.MENU_TARGETS:
+                (new / (name + '.absent')).write_bytes(b'absent\n')
+            single.validate_update_contract(old, new)
+            (new / 'mhi2q_evo.esd.absent').write_bytes(b'present')
+            with self.assertRaisesRegex(ValueError, 'must be absent'):
+                single.validate_update_contract(old, new)
+
+    def test_known_build_history_keeps_only_current_targets(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            history = Path(folder)
+            names = [name for name, _, _ in single.PRE_MENU_TARGETS + single.MENU_TARGETS]
+            (history / ('c' * 32 + '.json')).write_text(json.dumps({
+                'id': 'c' * 32, 'recorded': '2026-12-01', 'cksums': {name: '1 1\n' for name in names}}))
+            (history / ('d' * 32 + '.json')).write_text(json.dumps({
+                'id': 'd' * 32, 'recorded': '2026-12-02', 'cksums': {'si_loader_launcher': '1 1\n'}}))
+            with patch.object(package_mib, 'HISTORY', history):
+                known = package_mib.known_builds('a' * 32)
+            self.assertEqual([entry['id'] for entry in known], ['c' * 32])
+            self.assertEqual(set(known[0]['cksums']), {name for name, _, _ in single.TARGETS})
+
+
 class MenuScriptTest(unittest.TestCase):
     FORBIDDEN = re.compile(r'(^|[\s;&|({`])(printf|mkdir|dirname|cmp|cksum)(\s|$|;)')
 

@@ -68,3 +68,7 @@ See [the single runbook](../../docs/installation.md).
 
 Frozen older bundles keep their own contract. An update records a target the
 previous build lacked or removed as `absent` in its `NAME.previous.cksum`.
+
+The bundle carries only `framework.json.stock.cksum`, not the stock framework
+file. Build manifests and ARM proofs stay in `build/`; `bundle-manifest.json`
+records their SHA-256 under `build_proofs`.

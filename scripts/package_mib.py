@@ -78,7 +78,10 @@ def known_builds(current):
     if HISTORY.is_dir():
         for path in HISTORY.glob('*.json'):
             entry = json.loads(path.read_text())
-            if entry['id'] != current and set(entry['cksums']) == {n for n, _, _ in single.TARGETS}:
+            # Older entries may list targets the profile no longer touches.
+            names = {name for name, _, _ in single.TARGETS}
+            if entry['id'] != current and names <= set(entry['cksums']):
+                entry['cksums'] = {name: entry['cksums'][name] for name in sorted(names)}
                 entries.append(entry)
     entries.sort(key=lambda entry: entry['recorded'], reverse=True)
     return entries[:KNOWN_BUILD_LIMIT]
