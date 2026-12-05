@@ -20,14 +20,17 @@ profile no longer uses have no payload: install and restore both remove them. No
 staging is required. Only the human user executes the installer/transport.
 
 Source lists and installed destinations are owned by `scripts/single_profile_bundle.py`.
-`profile-targets.txt`, `replacement-files.tsv`, and `restore-files.tsv` are generated
-locally. Each `profile-targets.txt` row is
+`profile-targets.txt` is generated locally and is the only list of targets in
+the bundle. Each `profile-targets.txt` row is
 `name|destination|mode|install|factory`: `install` is `install` (the bundle
 carries `NAME`) or `remove`, `factory` is `original` (the bundle carries
 `NAME.original`) or `absent` (restore removes the target). The file is covered
 by its checksum, and the installer stops before any change when the bundle
-contradicts it. There are no `NAME.retired` or `NAME.absent` marker files;
-in the `.tsv` listings a removed target has `-` as its local file. Frozen
+contradicts it. There are no `NAME.retired` or `NAME.absent` marker files and
+no separate `.tsv` listings: `deploy.sh` and
+`python3 scripts/single_profile_bundle.py BUNDLE install|restore` print the
+local file, destination and purpose of each target from the contract (`-` for
+a removed target). Frozen
 three-column bundles of earlier builds keep their marker files and stay
 readable for recovery and updates. The firmware JSON files are complete reviewed source files under deploy;
 none are assembled or edited in fragments on MMI. Framework and firmware startup

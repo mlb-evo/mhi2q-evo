@@ -132,7 +132,8 @@ def verify_package(stage_count=9):
             subprocess.run(['git', 'rev-parse', '--short=10', 'HEAD'], cwd=ROOT,
                            capture_output=True, text=True, check=True).stdout.strip()):
         raise ValueError('Packaged build identity is not this commit')
-    for name in ('framework.json.stock', 'si-manifest.json', 'receiver-manifest.json'):
+    for name in ('framework.json.stock', 'si-manifest.json', 'receiver-manifest.json',
+                 'replacement-files.tsv', 'restore-files.tsv'):
         if (package / name).exists():
             raise ValueError('Bundle carries a file the installation does not use: ' + name)
     import zipfile

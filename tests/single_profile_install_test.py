@@ -116,11 +116,18 @@ class SingleProfileTest(unittest.TestCase):
             if name + '.original' in sources:
                 (stage / (name + '.original')).write_bytes(b'factory')
         single.write_contract(stage)
-        rows = (stage / 'replacement-files.tsv').read_text().splitlines()
+        # The listing shown before an upload comes from the contract alone.
+        self.assertFalse(list(stage.glob('*.tsv')))
+        rows = single.listing(stage, 'install').splitlines()
+        self.assertEqual(rows[0], 'local_file\tdestination\tpurpose')
         self.assertIn('-\t/mnt/app/root/hooks/flag_atlas.rgba\tremove unused luka-dev file', rows)
-        rows = (stage / 'restore-files.tsv').read_text().splitlines()
+        self.assertIn('mhi2q_evo.esd\t/mnt/app/eso/hmi/engdefs/mhi2q_evo.esd\t'
+                      'GEM menu MHI2Q-EVO (status, install, restore, logs)', rows)
+        rows = single.listing(stage, 'restore').splitlines()
         self.assertIn('-\t/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar\t'
                       'remove file absent from the factory state', rows)
+        self.assertIn('pf.conf.original\t/mnt/system/etc/pf.conf\trestore complete factory file', rows)
+        self.assertEqual(len(rows), 1 + len(single.TARGETS))
         self.assertEqual(single.removed_on_install(stage), set(single.RETIRED))
         self.assertIn('carplay_hook.jar', single.factory_absent(stage))
         self.assertNotIn('pf.conf', single.factory_absent(stage))

@@ -31,7 +31,6 @@ class DeployTest(unittest.TestCase):
         for n in files:
             (source / n).write_bytes(('fixture:' + n).encode())
         (source / 'transaction-token').write_text('a' * 32 + '\n')
-        (source / 'replacement-files.tsv').write_text('local_file\tdestination\tpurpose\n')
         (source / 'SHA256SUMS').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n' for p in sorted(source.iterdir())))
         self.source = source
         (source / 'profile-targets.txt').write_bytes(self.current_contract())
@@ -51,7 +50,6 @@ class DeployTest(unittest.TestCase):
         self.addCleanup(capture.stop)
         self.unified_source()
         (self.source / 'single-profile').write_bytes(deploy.single.PROFILE)
-        (self.source / 'restore-files.tsv').write_text('local_file\tdestination\tpurpose\nsmartphone_integrator.json.original\tconfig\trestore\ncarplay_manager.absent\tmanager\tremove\n')
         # Frozen earlier contracts also list the enable files and the DIO library;
         # they carried NAME.absent marker files.
         for name, target, mode in deploy.single.TARGETS + deploy.single.PRE_ENABLE_REMOVAL_TARGETS:
@@ -419,7 +417,11 @@ class DeployTest(unittest.TestCase):
         with contextlib.redirect_stdout(output), patch.object(deploy, 'ROOT', self.root):
             self.test_install_collect_restore_frozen_bundle_and_single_transfers()
         self.assertIn('smartphone_integrator.json.original', output.getvalue())
-        self.assertIn('carplay_manager.absent', output.getvalue())
+        # The single-profile listing comes from profile-targets.txt.
+        self.assertIn('-\t/mnt/app/root/hooks/carplay_manager\tremove file absent from the factory state',
+                      output.getvalue())
+        self.assertIn('carplay_manager\t/mnt/app/root/hooks/carplay_manager\t'
+                      'complete native wireless SI replacement', output.getvalue())
         cleanup = next(args[-1] for args in self.calls if args[0] == 'ssh' and 'rm -rf ' in args[-1])
         self.assertIn('carplay-manager.install-lock', cleanup)
         self.assertTrue(any(deploy.COLLECT_MARK + 'carplay-manager.log' in args[-1] for args in self.calls if args[0] == 'ssh'))

@@ -169,10 +169,13 @@ def upload(bundle, action='install'):
     reclaim_stale(bundle.parent)
     remote = remote_path(bundle)
     print('Whole replacement files (retained session bundle):', flush=True)
+    if single.is_single(bundle):
+        # Generated from the checksummed contract; the bundle carries no list.
+        print(single.listing(bundle, action), flush=True)
     if action == 'install':
-        print((bundle / 'replacement-files.tsv').read_text(), flush=True)
+        if not single.is_single(bundle):
+            print((bundle / 'replacement-files.tsv').read_text(), flush=True)
     elif single.is_single(bundle):
-        print((bundle / 'restore-files.tsv').read_text(), flush=True)
         print('Restore returns the factory state, including the stock PF profiles: after reboot '
               'they no longer allow SSH on ppp, wlan and dbg.', flush=True)
     else:
