@@ -65,7 +65,7 @@ def main():
     subprocess.run([sys.executable, 'scripts/package_native_wireless.py', '--baseline', str(args.baseline.resolve())],
                    cwd=ROOT, env=environment, check=True)
     verify_package(len(stages))
-    # M.I.B. SD packages carry the same verified payload (deploy/mib).
+    # The M.I.B. SD package carries the same verified payload (deploy/mib).
     known = package_mib.package()
     report_path = ROOT / 'build/native-wireless-build-verification.json'
     report = json.loads(report_path.read_text())

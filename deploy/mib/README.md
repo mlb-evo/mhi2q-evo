@@ -1,24 +1,24 @@
-# M.I.B. SD packages and the GEM menu
+# M.I.B. SD package and the GEM menu
 
 The native wireless SI profile can be installed from an SD card with
 [M.I.B. (More Incredible Bash)](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash)
 instead of SSH. The payload is the same verified bundle as
 `build/p5092-native-wireless`; only the transport differs.
 
-`python3 scripts/build_native_wireless.py` also writes
-`build/p5092-native-wireless-mib/` and the same tree as
-`build/p5092-native-wireless-mib.zip` (`scripts/package_mib.py`):
+`python3 scripts/build_native_wireless.py` also writes one SD package,
+`build/p5092-native-wireless-mib/mod/`, and the same tree as
+`build/p5092-native-wireless-mib.zip` (`scripts/package_mib.py`). `mod/` holds:
 
-| Folder | `mod/custom.sh` runs |
+| Path | Purpose |
 | --- | --- |
-| `install_MoreIncredibleBash/` | install or update (`mhi2q_evo_gem.sh install`) |
-| `uninstall_MoreIncredibleBash/` | restore the factory state (`restore`) |
-| `logs_MoreIncredibleBash/` | copy the CarPlay logs from `/tmp` to the card (`collect`) |
+| `custom.sh` | M.I.B. "Run Custom Script": install or update (`mhi2q_evo_gem.sh install`) |
+| `command.sh` | forwarder for M.I.B. up to V3.7.1 ("Run individual script") |
+| `mhi2q-evo/` | the verified bundle |
+| `mhi2q-evo-logs/` | logs and readback reports; the head unit cannot create folders |
 
-Each folder holds `mod/custom.sh`, the `command.sh` forwarder for M.I.B. up to
-V3.7.1 ("Run individual script"), `mod/mhi2q-evo/` (the bundle, or only the menu
-script for logs) and `mod/mhi2q-evo-logs/`. The head unit cannot create folders,
-so the log folder ships with every package.
+The first install also installs the GEM menu. Status, update, restore and log
+collection then run from the menu with the same card; there are no separate
+restore or log packages.
 
 ## Files
 
@@ -28,7 +28,7 @@ so the log folder ships with every package.
 | `mhi2q_evo_gem.sh` | `/mnt/app/root/hooks/mhi2q_evo_gem.sh` | status, install, restore and collect actions |
 | `mhi2q_evo_{status,install,restore,collect}.sh` | `/mnt/app/root/hooks/` | one GEM entry each; GEM passes no arguments |
 | generated `mhi2q_evo.build` | `/mnt/app/root/hooks/mhi2q_evo.build` | commit, build date and token prefix, shown by status |
-| `custom-{install,uninstall,logs}.sh` | SD `mod/custom.sh` | M.I.B. "Run Custom Script" entry per package |
+| `custom.sh` | SD `mod/custom.sh` | M.I.B. "Run Custom Script": install or update |
 | `command.sh` | SD `mod/command.sh` | forwarder for older M.I.B. releases |
 
 The menu files are ordinary targets of the single profile, absent in the
@@ -51,7 +51,7 @@ writes `readback.report` (cksum of every installed target). Verify a report
 brought back from the card against the retained bundle:
 
 ```sh
-python3 scripts/verify_mib_report.py /path/to/report build/p5092-native-wireless-mib/install_MoreIncredibleBash/mod/mhi2q-evo --mode install
+python3 scripts/verify_mib_report.py /path/to/report build/p5092-native-wireless-mib/mod/mhi2q-evo --mode install
 ```
 
 `install_native_wireless.sh check` (the menu's status entry) classifies the

@@ -205,17 +205,21 @@ class SdPackageTest(SdFixture):
     def test_layout_zip_and_payload(self):
         known = package_mib.package(self.bundle, self.output)
         self.assertEqual(known, [])
-        for folder, custom, with_bundle in package_mib.PACKAGES:
-            mod = self.output / folder / 'mod'
-            self.assertEqual((mod / 'custom.sh').read_bytes(), (MIB / custom).read_bytes())
-            self.assertTrue((mod / 'mhi2q-evo-logs/README.txt').is_file())
-            self.assertEqual((mod / 'mhi2q-evo' / 'install_native_wireless.sh').exists(), with_bundle)
-        self.assertFalse((self.output / 'install_MoreIncredibleBash/mod/mhi2q-evo/known-builds').exists())
+        self.assertEqual([path.name for path in self.output.iterdir()], ['mod'])
+        mod = self.output / 'mod'
+        self.assertEqual({path.name for path in mod.iterdir()},
+                         {'custom.sh', 'command.sh', 'mhi2q-evo', 'mhi2q-evo-logs'})
+        self.assertEqual((mod / 'custom.sh').read_bytes(), (MIB / 'custom.sh').read_bytes())
+        self.assertIn(b'mhi2q_evo_gem.sh" install', (mod / 'custom.sh').read_bytes())
+        self.assertTrue((mod / 'mhi2q-evo-logs/README.txt').is_file())
+        self.assertTrue((mod / 'mhi2q-evo/install_native_wireless.sh').is_file())
+        self.assertTrue((mod / 'mhi2q-evo/mhi2q_evo_gem.sh').is_file())
+        self.assertFalse((mod / 'mhi2q-evo/known-builds').exists())
         with zipfile.ZipFile(self.output.with_suffix('.zip')) as archive:
             self.assertFalse([n for n in archive.namelist() if '/._' in n or n.startswith('._')])
-            self.assertIn('install_MoreIncredibleBash/mod/mhi2q-evo-logs/', archive.namelist())
+            self.assertIn('mod/mhi2q-evo-logs/', archive.namelist())
         self.assertTrue((package_mib.HISTORY / ('a' * 32 + '.json')).is_file())
-        (self.output / 'logs_MoreIncredibleBash/mod/mhi2q-evo/mhi2q_evo_gem.sh').write_text('changed')
+        (self.output / 'mod/custom.sh').write_text('changed')
         with self.assertRaisesRegex(ValueError, 'differs'):
             package_mib.verify_package(self.output, self.bundle)
 
@@ -247,12 +251,11 @@ class SdPackageTest(SdFixture):
         self.write_sums(self.bundle)
         known = package_mib.package(self.bundle, self.output)
         self.assertEqual([entry['id'] for entry in known], ['a' * 32])
-        self.copy_to_sd(self.output / 'install_MoreIncredibleBash/mod/mhi2q-evo')
+        self.copy_to_sd(self.output / 'mod/mhi2q-evo')
         self.assertIn('STATE update', self.run_sd('check').stdout)
         self.run_sd('install')
         self.assert_installed_from(self.bundle)
         single.verify_report(self.sd / 'readback.report', 'install', self.sd, crc_text)
-        self.copy_to_sd(self.output / 'uninstall_MoreIncredibleBash/mod/mhi2q-evo')
         self.run_sd('restore')
         self.assert_base()
 

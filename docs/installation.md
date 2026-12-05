@@ -129,9 +129,8 @@ Without SSH, install from an SD card prepared with
 [M.I.B.](https://github.com/Mr-MIBonk/M.I.B._More-Incredible-Bash) and with GEM
 enabled. The package contains the same payload as `deploy.sh install`.
 
-1. Unzip `build/p5092-native-wireless-mib.zip`. Copy the `mod` folder of
-   `install_MoreIncredibleBash` to the top level of the M.I.B. SD card,
-   replacing `custom.sh` and `command.sh`. Copy without macOS `._` files
+1. Unzip `build/p5092-native-wireless-mib.zip`. Copy its `mod` folder to the
+   top level of the M.I.B. SD card, replacing `custom.sh` and `command.sh`. Copy without macOS `._` files
    (for example `cp -X` or `COPYFILE_DISABLE=1`).
 2. Disconnect USB and wireless CarPlay and end any calls. Insert the card in SD1.
 3. In GEM, run **m.i.b. → Advanced Settings → Run Custom Script** (M.I.B.
@@ -153,14 +152,13 @@ Every run keeps its log and the installer's `readback.report` in
 `mod/mhi2q-evo-logs` on the card. To verify a report on the host:
 
 ```sh
-python3 scripts/verify_mib_report.py REPORT build/p5092-native-wireless-mib/install_MoreIncredibleBash/mod/mhi2q-evo --mode install
+python3 scripts/verify_mib_report.py REPORT build/p5092-native-wireless-mib/mod/mhi2q-evo --mode install
 ```
 
 An SD update accepts only an earlier build the bundle knows. See
 [`deploy/mib/README.md`](../deploy/mib/README.md#updating-without-a-host-session)
-to accept a build installed over SSH. Without a menu, use
-`uninstall_MoreIncredibleBash` to restore and `logs_MoreIncredibleBash` to
-collect logs in the same way as step 1–3.
+to accept a build installed over SSH. Restore and log collection
+run from the **MHI2Q-EVO** menu; there are no separate SD packages for them.
 
 ## Restore
 

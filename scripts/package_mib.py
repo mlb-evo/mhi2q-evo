@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""M.I.B. SD packages of the verified native wireless SI bundle. No HU access.
+"""M.I.B. SD package of the verified native wireless SI bundle. No HU access.
 
   package_mib.py package        build/p5092-native-wireless -> build/p5092-native-wireless-mib(.zip)
+
+One package: mod/custom.sh installs or updates; the GEM menu it installs
+covers status, restore and log collection.
   package_mib.py record BUNDLE  accept an earlier installed bundle as an SD update base
 
 The SD bundle is the verified bundle plus checksum sets of earlier builds
@@ -31,10 +34,6 @@ MIB = ROOT / 'deploy/mib'
 KNOWN_BUILD_LIMIT = 16
 BUNDLE_DIR = 'mhi2q-evo'
 LOG_DIR = 'mhi2q-evo-logs'
-# SD package folder -> custom.sh source (mod/custom.sh runs the action).
-PACKAGES = (('install_MoreIncredibleBash', 'custom-install.sh', True),
-            ('uninstall_MoreIncredibleBash', 'custom-uninstall.sh', True),
-            ('logs_MoreIncredibleBash', 'custom-logs.sh', False))
 FAT_FORBIDDEN = set('<>:"\\|?*')
 
 
@@ -148,20 +147,15 @@ def package(source=SOURCE, output=OUTPUT):
             shutil.rmtree(path)
     stage.mkdir(parents=True)
     try:
-        for folder, custom, with_bundle in PACKAGES:
-            mod = stage / folder / 'mod'
-            mod.mkdir(parents=True)
-            shutil.copyfile(MIB / custom, mod / 'custom.sh')
-            shutil.copyfile(MIB / 'command.sh', mod / 'command.sh')
-            (mod / LOG_DIR).mkdir()
-            shutil.copyfile(MIB / 'logs-readme.txt', mod / LOG_DIR / 'README.txt')
-            if with_bundle:
-                write_sd_bundle(source, mod / BUNDLE_DIR, known)
-            else:
-                (mod / BUNDLE_DIR).mkdir()
-                shutil.copyfile(MIB / 'mhi2q_evo_gem.sh', mod / BUNDLE_DIR / 'mhi2q_evo_gem.sh')
-            for path in mod.rglob('*.sh'):
-                path.chmod(0o755)
+        mod = stage / 'mod'
+        mod.mkdir()
+        for name in ('custom.sh', 'command.sh'):
+            shutil.copyfile(MIB / name, mod / name)
+        (mod / LOG_DIR).mkdir()
+        shutil.copyfile(MIB / 'logs-readme.txt', mod / LOG_DIR / 'README.txt')
+        write_sd_bundle(source, mod / BUNDLE_DIR, known)
+        for path in mod.rglob('*.sh'):
+            path.chmod(0o755)
         check_fat(stage)
         stage.rename(output)
     finally:
@@ -174,30 +168,29 @@ def package(source=SOURCE, output=OUTPUT):
 
 
 def verify_package(output=OUTPUT, source=SOURCE):
-    """The SD bundles carry the exact verified payload; the zip equals the folder."""
+    """The SD bundle carries the exact verified payload; the zip equals the folder."""
     check_fat(output)
     payload = {line.split('  ', 1)[1]: line.split('  ', 1)[0]
                for line in (source / 'SHA256SUMS').read_text().splitlines()}
-    for folder, custom, with_bundle in PACKAGES:
-        mod = output / folder / 'mod'
-        if (mod / 'custom.sh').read_bytes() != (MIB / custom).read_bytes():
-            raise ValueError('SD entry script differs: ' + folder)
-        if (mod / 'command.sh').read_bytes() != (MIB / 'command.sh').read_bytes():
-            raise ValueError('SD command forwarder differs: ' + folder)
-        if not (mod / LOG_DIR).is_dir():
-            raise ValueError('SD log folder missing: ' + folder)
-        bundle = mod / BUNDLE_DIR
-        if with_bundle:
-            verify(bundle, expected=bundle)
-            for name, digest in payload.items():
-                if sha(bundle / name) != digest:
-                    raise ValueError('SD bundle payload differs from the verified bundle: ' + name)
-            extra = {path.name for path in bundle.iterdir()} - set(payload) - {'SHA256SUMS'}
-            if any(not (name == 'known-builds' or name == 'known-builds.cksum' or '.known.' in name)
-                   for name in extra):
-                raise ValueError('Unexpected SD bundle files: ' + ', '.join(sorted(extra)))
-        elif sha(bundle / 'mhi2q_evo_gem.sh') != sha(MIB / 'mhi2q_evo_gem.sh'):
-            raise ValueError('Log package script differs')
+    if {path.name for path in output.iterdir()} != {'mod'}:
+        raise ValueError('SD package must hold only the mod folder')
+    mod = output / 'mod'
+    if {path.name for path in mod.iterdir()} != {'custom.sh', 'command.sh', LOG_DIR, BUNDLE_DIR}:
+        raise ValueError('Unexpected SD mod folder contents')
+    for name in ('custom.sh', 'command.sh'):
+        if (mod / name).read_bytes() != (MIB / name).read_bytes():
+            raise ValueError('SD entry script differs: ' + name)
+    if not (mod / LOG_DIR).is_dir():
+        raise ValueError('SD log folder missing')
+    bundle = mod / BUNDLE_DIR
+    verify(bundle, expected=bundle)
+    for name, digest in payload.items():
+        if sha(bundle / name) != digest:
+            raise ValueError('SD bundle payload differs from the verified bundle: ' + name)
+    extra = {path.name for path in bundle.iterdir()} - set(payload) - {'SHA256SUMS'}
+    if any(not (name == 'known-builds' or name == 'known-builds.cksum' or '.known.' in name)
+           for name in extra):
+        raise ValueError('Unexpected SD bundle files: ' + ', '.join(sorted(extra)))
     with zipfile.ZipFile(output.with_suffix('.zip')) as archive:
         names = {name.rstrip('/') for name in archive.namelist()}
         files = {path.relative_to(output).as_posix() for path in output.rglob('*')}
@@ -219,7 +212,7 @@ def main():
         print('Recorded SD update base: ' + str(record(args.bundle)))
         return
     known = package()
-    print('M.I.B. SD packages: %s (+ .zip); accepts %d earlier build(s) as update base'
+    print('M.I.B. SD package: %s (+ .zip); accepts %d earlier build(s) as update base'
           % (OUTPUT, len(known)))
 
 
