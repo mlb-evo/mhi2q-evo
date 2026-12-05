@@ -11,7 +11,7 @@ import sys
 import subprocess
 
 from hu_deploy_transport import main as transport, capture as transport_capture
-from verify_native_wireless_readback import PFS, VIDEOS, verify
+from verify_native_wireless_readback import verify
 import unified_manager_bundle as unified_bundle
 import single_profile_bundle as single
 
@@ -168,33 +168,9 @@ def upload(bundle, action='install'):
     # Reclaim space before the bundle needs it.
     reclaim_stale(bundle.parent)
     remote = remote_path(bundle)
-    print('Whole replacement files (retained session bundle):', flush=True)
-    if single.is_single(bundle):
-        # Generated from the checksummed contract; the bundle carries no list.
-        print(single.listing(bundle, action), flush=True)
-    if action == 'install':
-        if not single.is_single(bundle):
-            print((bundle / 'replacement-files.tsv').read_text(), flush=True)
-    elif single.is_single(bundle):
+    if action == 'restore' and single.is_single(bundle):
         print('Restore returns the factory state, including the stock PF profiles: after reboot '
               'they no longer allow SSH on ppp, wlan and dbg.', flush=True)
-    else:
-        rows = [
-            ('smartphone_integrator.original', '/mnt/app/eso/bin/apps/smartphone_integrator', 'restore stock SI'),
-            ('btstack.original', '/mnt/app/eso/bin/apps/btstack', 'restore stock BT'),
-            ('carplay_hook.jar.original', '/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar',
-             'known original candidate; installer restores the matching pre-native backup'),
-            ('carplay_hook.jar.alternate.original', '/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar',
-             'alternate original candidate; installer restores the matching pre-native backup'),
-        ]
-        rows += [(n + '.original', '/mnt/system/etc/' + n, 'restore reviewed PF original') for n in PFS]
-        rows += [(n + '.original', '/mnt/app/root/hooks/' + n, 'restore sealed video original')
-                 for n in VIDEOS if (bundle / n).is_file()]
-        if unified_bundle.is_unified(bundle):
-            rows += unified_bundle.restore_rows(bundle)
-        print('local_file\tdestination\tpurpose\n' + ''.join('%s\t%s\t%s\n' % row for row in rows), flush=True)
-        print('Restore removes the SI/BT enable tokens; persistent identity is retained.', flush=True)
-        print('Upload retains the complete recovery bundle required by installer preflight.', flush=True)
     print('Retained complete local recovery bundle: ' + str(bundle), flush=True)
     # Always upload the complete retained bundle. Recovery must not depend on
     # older HU staging directories, which may already have been removed.

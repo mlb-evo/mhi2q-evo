@@ -211,27 +211,6 @@ def write_contract(stage):
         name for name, _, _ in TARGETS if not (stage / (name + '.original')).is_file()}))
 
 
-def listing(bundle, mode):
-    """Local file, destination and purpose of every target, from the contract.
-
-    Shown to the user before an upload; the bundle carries no separate list."""
-    menu = {row[0] for row in MENU_TARGETS}
-    rows = []
-    for name, target, _, install, factory in contract_rows(bundle):
-        if mode == 'install':
-            if install == INSTALL_REMOVE:
-                rows.append(('-', target, 'remove unused luka-dev file'))
-            elif name in menu:
-                rows.append((name, target, 'GEM menu MHI2Q-EVO (status, install, restore, logs)'))
-            else:
-                rows.append((name, target, 'complete native wireless SI replacement'))
-        elif factory == FACTORY_ORIGINAL:
-            rows.append((name + '.original', target, 'restore complete factory file'))
-        else:
-            rows.append(('-', target, 'remove file absent from the factory state'))
-    return 'local_file\tdestination\tpurpose\n' + ''.join('%s\t%s\t%s\n' % row for row in rows)
-
-
 def verify_readback(folder, mode, expected, sha):
     removed = removed_on_install(expected) if mode == 'install' else factory_absent(expected)
     for name, target, permissions in retained_targets(expected):
@@ -255,12 +234,3 @@ def verify_readback(folder, mode, expected, sha):
             sha(folder / 'readback.identity.bin') != sha(expected / 'identity.bin')):
         raise ValueError('Persistent receiver identity differs')
 
-
-if __name__ == '__main__':
-    import argparse
-    from pathlib import Path
-    parser = argparse.ArgumentParser(description='List the files a native SI bundle installs or restores.')
-    parser.add_argument('bundle', type=Path)
-    parser.add_argument('mode', choices=('install', 'restore'))
-    args = parser.parse_args()
-    print(listing(args.bundle, args.mode), end='')

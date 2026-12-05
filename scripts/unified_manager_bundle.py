@@ -86,16 +86,6 @@ def rows():
             for name in MANAGED]
 
 
-def restore_rows(bundle):
-    result = []
-    for name, target, _ in rows():
-        original = bundle / (name + '.original')
-        result.append((name + ('.original' if original.is_file() else '.absent'), target,
-                       'restore full captured original' if original.is_file() else
-                       'remove replacement; absence marker is not installed'))
-    return result
-
-
 def is_unified(bundle):
     profile = bundle / 'unified-manager.profile'
     if not profile.exists() and not profile.is_symlink():

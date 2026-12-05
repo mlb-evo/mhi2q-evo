@@ -82,12 +82,9 @@ fails the build.
 The first install needs a unit in the factory state for every file the profile
 manages. A unit still on the luka-dev `app.img` is rejected before any change.
 
-Before uploading, the script prints every replacement file with its destination
-path and purpose, generated from the bundle's `profile-targets.txt`. To see the
-list without a unit (also for the SD path), run
-`python3 scripts/single_profile_bundle.py build/p5092-native-wireless install`
-(or `restore`). Disconnect USB/CarPlay and end any calls while files are
-replaced.
+The bundle's `profile-targets.txt` lists every target with its destination, what
+install does with it and what restore returns it to. Disconnect USB/CarPlay and
+end any calls while files are replaced.
 
 The wrapper remounts the app partition, uploads the whole bundle to
 `/mnt/app/root/hooks/` with one recursive SCP and runs the installer. The

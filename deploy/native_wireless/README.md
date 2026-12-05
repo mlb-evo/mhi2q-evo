@@ -27,10 +27,7 @@ carries `NAME`) or `remove`, `factory` is `original` (the bundle carries
 `NAME.original`) or `absent` (restore removes the target). The file is covered
 by its checksum, and the installer stops before any change when the bundle
 contradicts it. There are no `NAME.retired` or `NAME.absent` marker files and
-no separate `.tsv` listings: `deploy.sh` and
-`python3 scripts/single_profile_bundle.py BUNDLE install|restore` print the
-local file, destination and purpose of each target from the contract (`-` for
-a removed target). Frozen
+no separate `.tsv` listings. Frozen
 three-column bundles of earlier builds keep their marker files and stay
 readable for recovery and updates. The firmware JSON files are complete reviewed source files under deploy;
 none are assembled or edited in fragments on MMI. Framework and firmware startup

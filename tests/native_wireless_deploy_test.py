@@ -411,17 +411,14 @@ class DeployTest(unittest.TestCase):
             hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + path.name + '\n'
             for path in sorted(self.source.iterdir()) if path.name != 'SHA256SUMS'))
 
-    def test_unified_single_transfers_full_restore_listing_and_grouped_readback(self):
+    def test_unified_single_transfers_and_grouped_readback(self):
         self.unified_source()
         output = io.StringIO()
         with contextlib.redirect_stdout(output), patch.object(deploy, 'ROOT', self.root):
             self.test_install_collect_restore_frozen_bundle_and_single_transfers()
-        self.assertIn('smartphone_integrator.json.original', output.getvalue())
-        # The single-profile listing comes from profile-targets.txt.
-        self.assertIn('-\t/mnt/app/root/hooks/carplay_manager\tremove file absent from the factory state',
-                      output.getvalue())
-        self.assertIn('carplay_manager\t/mnt/app/root/hooks/carplay_manager\t'
-                      'complete native wireless SI replacement', output.getvalue())
+        # No file listing is printed; restore still warns about SSH.
+        self.assertNotIn('local_file\tdestination\tpurpose', output.getvalue())
+        self.assertIn('no longer allow SSH', output.getvalue())
         cleanup = next(args[-1] for args in self.calls if args[0] == 'ssh' and 'rm -rf ' in args[-1])
         self.assertIn('carplay-manager.install-lock', cleanup)
         self.assertTrue(any(deploy.COLLECT_MARK + 'carplay-manager.log' in args[-1] for args in self.calls if args[0] == 'ssh'))
