@@ -66,6 +66,29 @@ direction absent from its leg; the port refuses that input
 before records exist (`MR::ExitViews::ValidityRules`) are not part of this
 model.
 
+`navigation/exit_records.*` ports the native record builder (`0x3FAFB8`) that
+feeds the model from one junction's lane data. It has three paths:
+
+- explicit lane connections (`NLLaneConnectionInfo`), sorted and with special
+  exit lanes on the route flagged;
+- a two-direction split of the entrance lanes over each direction's exit lane
+  count, used when there are no usable connections;
+- a straight special-lane layout from the entrance and exit lane masks.
+
+A positive lane override is the native reduced entrance count. Results beyond
+the port's fixed record capacity, or values that do not fit a byte, are
+refused with `CP_EXIT_MODEL_CAPACITY`. `scripts/test_exit_model.sh` also
+checks the builder against `tests/fixtures/exit-records-native.jsonl`. The full
+differential run uses generated junctions:
+
+```sh
+cc -std=c99 tests/exit_records_dump.c src/common/navigation/exit_records.c \
+  src/common/navigation/exit_model.c -o /tmp/exit_records_dump
+PYTHONPATH=build/firmware-python:build/host-python-deps \
+python3 tools/firmware/compare_exit_records.py \
+  local_logs/stock-rgi-20261108/files/navigation/libPathfinderApp.so /tmp/exit_records_dump
+```
+
 Keep implementation inside its owning library. Add a utility at this level only
 when multiple components need it. Both transports can share code within
 [carplay_manager](../carplay_manager/README.md).

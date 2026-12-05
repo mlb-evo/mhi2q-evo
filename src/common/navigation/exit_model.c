@@ -259,6 +259,9 @@ static void native_sort(rec_t *first, rec_t *last) {
         insertion_sort(first, last);
     }
 }
+void cp_exit_model_sort_records(cp_exit_record_t *records, unsigned count) {
+    native_sort(records, records + count);
+}
 /* A2765C: sort, then keep the last record of each equal connection. */
 static void sort_unique(cp_exit_leg_t *leg) {
     cp_exit_record_t *r = leg->records;

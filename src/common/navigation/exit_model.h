@@ -132,4 +132,6 @@ int cp_exit_model_add_extra_linked(cp_exit_model_t *, const cp_exit_record_t *, 
 int cp_exit_model_finish(cp_exit_model_t *);
 /* Native identifier decoding followed by cp_exit_model_finish. */
 int cp_exit_model_parse(cp_exit_model_t *, const char *identifier);
+/* The native record std::sort (comparator A242A4), shared by the builder. */
+void cp_exit_model_sort_records(cp_exit_record_t *records, unsigned count);
 #endif
