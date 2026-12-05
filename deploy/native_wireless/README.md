@@ -39,7 +39,7 @@ no separate `.tsv` listings. Contracts of earlier builds, with their marker
 files, are read only by `scripts/single_profile_history.py` for updates and
 recovery of installed builds; the build never uses them. The firmware JSON files are complete reviewed source files under deploy;
 none are assembled or edited in fragments on MMI. Framework and firmware startup
-are unchanged. PF originals come only from the common reviewed repository copies.
+are unchanged. PF profiles come only from the reviewed repository copies.
 
 The transaction validates all payloads and factory copies, checks the unchanged framework
 and quiescent native owner, takes common video/BT/manager locks, stages complete

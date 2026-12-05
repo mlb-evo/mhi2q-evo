@@ -1,8 +1,8 @@
 #ifndef WIRELESS_PORTS_H
 #define WIRELESS_PORTS_H
 #include "../../common/carplay_video/receiver_ipc.h"
-/* Dedicated diagnostic listeners; scripts/wireless_firewall.py reads these
- * same definitions. Do not borrow a port belonging to a stock service. */
+/* Dedicated diagnostic listeners; scripts/wireless_firewall.py checks the PF
+ * profiles against these definitions. Do not borrow a port belonging to a stock service. */
 #define WCP_CONTROL_PORT 42100
 #define WCP_EVENT_PORT 42101
 #define WCP_DATA_PORT 42102

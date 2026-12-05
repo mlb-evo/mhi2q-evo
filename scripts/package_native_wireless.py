@@ -14,7 +14,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-import wireless_receiver_probe as receiver
+import wireless_firewall as firewall
 import wireless_video_bundle as video
 import main_video_profile
 from bt_bootstrap_bundle import validate_unified, validate_sources
@@ -28,7 +28,7 @@ from generate_si_intercepts_fingerprint import RANGES as SI_INTERCEPT_RANGES
 
 SI_SHA = 'ac614c59f9b022b55151f2fef7983dca65631a2223830aa8ac83199305069239'
 BT_SHA = 'bd0068b7323859637154d7d1badeadcd388bafd9e1011cfe640cd7b19cf43255'
-PFS = ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf')
+PFS = firewall.PROFILES
 RETIRED = ('PhoneHistory', 'IapHistory', 'WirelessDeviceInventory', 'WirelessConnectionManager', 'WirelessConnectionState', 'WirelessManagerState',
            'WirelessUsbIdentity', 'WirelessDeviceMetadata', 'WirelessUsbMetadata', 'PatchWirelessManager', 'WirelessKnobBridge', 'WirelessKnobTransport', 'MainMenuBridge', 'MainMenuController')
 
@@ -75,6 +75,21 @@ def validate_no_network_observer(hook, manifest):
     require('wireless_net_observer' not in manifest and
             b'network_observer=v1' not in hook and b'/tmp/wcp-net-' not in hook,
             'Retired automatic network observer present; rebuild the wireless bundle')
+
+
+def validate_handoff_profile(build, manifest):
+    handoff = manifest.get('bluetooth_handoff')
+    if handoff is not None:
+        require(handoff == 'p5092-native-comm-experimental-v1', 'Unsupported Bluetooth handoff profile')
+        hook = (build / 'libbt_wireless.so').read_bytes()
+        for name in ('bluetooth_handoff_helper', 'handoff-framework.json'):
+            data = (build / name).read_bytes()
+            require(hashlib.sha256(data).hexdigest() == manifest.get(name),
+                    'Bluetooth handoff dependency mismatch: ' + name)
+            require(data in hook, 'Bluetooth handoff dependency absent from hook: ' + name)
+        require((build / 'handoff-framework.json').read_bytes() ==
+                (ROOT / 'deploy/wireless/handoff/framework.json').read_bytes(),
+                'Bluetooth handoff configuration differs from reviewed source')
 
 
 def validate_java(path):
@@ -211,7 +226,8 @@ def package(baseline):
             'Current media refill recovery missing')
     for name in ('OPUS-COPYING', 'FDK-AAC-NOTICE', 'fdk-aac-2.0.3-source.tar.gz'):
         require(sha(wireless / name) == wm[name], 'Decoder redistribution artifact mismatch: ' + name)
-    receiver.validate_handoff_profile(wireless, wm)
+    validate_handoff_profile(wireless, wm)
+    require(wm.get('wireless_ports.h') == sha(firewall.PORTS), 'Firewall/receiver port policy mismatch')
     video.validate(wireless, wm)
     require(wm.get('iap2_media_remote') == 'reference-hid-start-after-subscriptions-v1',
             'Current iAP2 HID startup missing')
@@ -271,8 +287,9 @@ def package(baseline):
             sha(sources['btstack.original']) == BT_SHA, 'Saved stock originals differ')
     require(sources['smartphone_integrator.hook-host'].read_bytes() ==
             prepare(sources['smartphone_integrator.original'].read_bytes()), 'Prepared SI host differs from reviewed transformation')
+    firewall.validate_profiles()
     for name in PFS:
-        sources[name] = ROOT / 'deploy/wireless/firewall' / name
+        sources[name] = firewall.CONFIG_DIR / name
     baseline = build / 'car-test-20261004/p5092-airplay-auto'
     video_replacements = ('carplay_video_service', 'carplay_video_decoder', 'wireless_video_decoder')
     for name in video_replacements:

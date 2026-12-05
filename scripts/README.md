@@ -23,10 +23,10 @@ relevant even when their historical filenames mention an old probe.
 
 `package_carplay_manager_install.py` supplies baseline validation used by the
 unified package. Standalone auto-video packaging/installation and its installer-only tests are
-removed. Frozen old sessions contain their own complete recovery installers.
-`wireless_receiver_probe.py`, `btstack_deploy.py`, and `hu_remote.py` remain only
-where imported or required to recover retained old installations. Local session
-bundles must not be deleted before stock recovery is verified.
+removed. The BT-only installer (`wireless_receiver_probe.py`,
+`btstack_deploy.py`) and restore of its `wireless-receiver.*`/`bt-loader-probe.*`
+sessions are retired (user decision 2026-12-05). `hu_remote.py` keeps only the
+SSH transport used by `hu_deploy_transport.py` and `collect_wireless_binding.py`.
 
 New installs always upload full recovery bytes. Compact upload projections and
 their cross-session recovery maps are removed. No installed staging directory

@@ -468,13 +468,6 @@ def main(args=None):
     group.add_argument('--session', type=Path)
     group.add_argument('--auto-session', action='store_true')
     args = parser.parse_args(args)
-    # Explicit legacy sessions retain their original whole-file recovery path.
-    if args.session and args.action != 'install':
-        path = args.session.resolve()
-        state = json.loads((path / 'state.json').read_text())
-        if state.get('kind') != SESSION_KIND and path.name.startswith(('wireless-receiver.', 'bt-loader-probe.')):
-            return subprocess.run([sys.executable, str(ROOT / 'scripts/wireless_receiver_probe.py'),
-                                   args.action, '--session', str(path)]).returncode
     if args.action == 'install':
         if args.session or args.auto_session:
             parser.error('Install creates a fresh retained session')

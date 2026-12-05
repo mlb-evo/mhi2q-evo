@@ -813,17 +813,6 @@ class DeployTest(unittest.TestCase):
             self.assertEqual(deploy.load(session)[1]['phase'], 'install_started')
             self.assertEqual(deploy.select(root=self.root)[0], session)
 
-    def test_explicit_legacy_restore_keeps_original_installer(self):
-        old = self.root / 'local_logs/wireless-receiver.legacy'
-        old.mkdir()
-        (old / 'state.json').write_text(json.dumps({'phase': 'installed', 'target': 'mmi'}))
-        with patch.object(deploy.subprocess, 'run') as run, patch.object(deploy, 'transport') as transport:
-            run.return_value.returncode = 0
-            self.assertEqual(deploy.main(['restore', '--session', str(old.resolve())]), 0)
-            self.assertEqual(run.call_args.args[0][-3:], ['restore', '--session', str(old.resolve())])
-            self.assertTrue(run.call_args.args[0][1].endswith('/scripts/wireless_receiver_probe.py'))
-            transport.assert_not_called()
-
     def test_multiple_sessions_need_explicit_selection_and_have_unique_staging(self):
         first = deploy.new_session(self.root)
         second = deploy.new_session(self.root)
