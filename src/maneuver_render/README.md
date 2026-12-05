@@ -455,8 +455,6 @@ size. The project terminal disk/morph, projected pole and separate flag texture
 are removed. Mixed transitions blend whole scenes on the shared clock; their
 mode-switch scheduling remains a CarPlay adaptation. See
 arrival evidence.
-The frozen baseline install/restore contract still carries its legacy atlas
-from reviewed app.img recovery bytes; it is not used by the current renderer.
 
 The viewer projects actual emitted geometry with flat colors and approximate
 opacity; original GPU shading, shadows, lane panel and postprocessing are not

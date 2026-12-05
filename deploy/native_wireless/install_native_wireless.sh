@@ -1,5 +1,7 @@
 #!/bin/sh
-# One native wireless SI profile; restore returns the reviewed app.img base.
+# One native wireless SI profile; restore returns the factory state.
+# Unused luka-dev files left by earlier builds are removed by both install and
+# restore (NAME.retired).
 set -eu
 LD_LIBRARY_PATH=/eso/lib:/mnt/app/usr/lib:/mnt/app/armle/lib:/mnt/app/armle/lib/dll:/mnt/app/armle/usr/lib
 export LD_LIBRARY_PATH
@@ -12,9 +14,19 @@ B=$(CDPATH= cd "${0%/*}" && pwd)
 H=/mnt/app/root/hooks
 PFCTL=/mnt/app/armle/sbin/pfctl
 LOCKS="/tmp/carplay_video_auto.install-lock /mnt/app/eso/bin/apps/btstack.loader-lock $H/carplay-manager.install-lock"
+# Entry points start the profile: SI and btstack launchers, Java patch, SI and
+# DSI startup configuration. Install commits them after every other target;
+# restore and rollback return them to the base first. A partial set never runs.
+ENTRY='si_loader_launcher bt_loader_launcher carplay_hook.jar smartphone_integrator.json dsistartup.json'
+# Launchers of earlier builds started their hooks only while these files existed.
+LEGACY_ENABLE="$H/si_wireless.enabled $H/bt_loader_probe.arm $H/carplay_video_auto.enabled"
 fail() { echo "STOP: $*" >&2; exit 1; }
 regular() { [ -f "$1" ] && [ ! -L "$1" ]; }
+entry() { case " $ENTRY " in *" $1 "*) return 0;; esac; return 1; }
 absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
+retired() { regular "$B/$1.retired"; }
+# Install and restore both leave this target absent.
+leaves_absent() { if [ "$mode" = install ]; then retired "$1"; else ! regular "$B/$1.original"; fi; }
 checksum() { "$B/si_loader_launcher" --cksum "$1"; }
 verify() { regular "$1" && regular "$2" && [ "$(checksum "$1")" = "$(cat "$2")" ]; }
 [ -d "$H" ] && [ ! -L "$H" ] || fail 'Invalid hooks directory'
@@ -32,9 +44,9 @@ fi
 for path in /dev/eso/dio_manager /tmp/wcp-dsicarplay-provider.lock; do absent "$path" || fail "Active CarPlay owner: $path"; done
 # Validate complete payloads/originals before mounting or acquiring any lock.
 while IFS='|' read -r name target permissions; do
-    if [ "$name" = libcarplay_hook.so ] && regular "$B/$name.retired"; then
+    if retired "$name"; then
         verify "$B/$name.retired" "$B/$name.retired.cksum" && [ "$(cat "$B/$name.retired")" = absent ] || fail "Retirement marker differs: $name"
-        absent "$B/$name" || fail 'Retired DIO library present in payload'
+        absent "$B/$name" || fail "Retired file present in payload: $name"
     else
         verify "$B/$name" "$B/$name.cksum" || fail "Payload differs: $name"
     fi
@@ -62,13 +74,14 @@ app_mounted=0
 original_matches() {
     if regular "$B/$1.original"; then verify "$2" "$B/$1.original.cksum"; else absent "$2"; fi
 }
+# Accepted target states: factory, this payload and, on update, the previous
+# build. An earlier build that lacked or removed a target recorded it as absent.
 known() {
     original_matches "$1" "$2" ||
-        { [ "$1" = libcarplay_hook.so ] && regular "$B/$1.retired" && absent "$2"; } ||
         verify "$2" "$B/$1.cksum" ||
         { [ "$previous" = 1 ] &&
             { verify "$2" "$B/$1.previous.cksum" ||
-                { [ "$1" = libcarplay_hook.so ] && [ "$(cat "$B/$1.previous.cksum")" = absent ] && absent "$2"; }; }; }
+                { [ "$(cat "$B/$1.previous.cksum")" = absent ] && absent "$2"; }; }; }
 }
 active_views_known() {
     known si_loader_launcher /eso/bin/apps/smartphone_integrator &&
@@ -77,8 +90,10 @@ active_views_known() {
 }
 rollback() {
     rollback_ok=1
-    # Revert SI launch configuration before removing project-owned helpers.
+    # Revert the entry points before removing project-owned helpers.
+    for phase in entry other; do
     while IFS='|' read -r name target permissions; do
+        if entry "$name"; then [ "$phase" = entry ] || continue; else [ "$phase" = other ] || continue; fi
         if ! known "$name" "$target"; then rollback_ok=0; continue; fi
         if regular "$B/$name.original"; then
             recovery=$target.native-recovery.$token
@@ -91,13 +106,15 @@ rollback() {
             absent "$target" || rollback_ok=0
         fi
     done < "$B/profile-targets.txt"
+    done
+    rm -f $LEGACY_ENABLE || rollback_ok=0
     [ "$rollback_ok" = 1 ]
 }
 finish() {
     result=$?
     trap - 0
     if [ "$replacing" = 1 ] && [ "$success" = 0 ]; then
-        echo 'Incomplete native SI transaction; restoring complete app.img-base originals.' >&2
+        echo 'Incomplete native SI transaction; restoring the complete factory state.' >&2
         if rollback; then replacing=0; else echo 'Recovery incomplete; retain locks and run this bundle restore --resume.' >&2; fi
     fi
     if [ "$replacing" = 0 ] || [ "$success" = 1 ]; then
@@ -139,7 +156,6 @@ while IFS='|' read -r name target permissions; do
     absent "$path" || fail "Existing transaction stage: $target"
     source=$B/$name
     [ "$mode" = install ] || source=$B/$name.original
-    if [ "$mode" = install ] && [ "$name" = libcarplay_hook.so ] && regular "$B/$name.retired"; then continue; fi
     if regular "$source"; then
         (set -C; : > "$path") || fail "Cannot claim target stage: $target"
         cp "$source" "$path" && chmod "$permissions" "$path" && verify "$path" "$source.cksum" || fail "Stage differs: $name"
@@ -153,8 +169,7 @@ done < "$B/profile-targets.txt"
 while IFS='|' read -r name target permissions; do
     proof=$B/readback.$name
     rm -f "$proof" "$proof.absent"
-    if { [ "$mode" = restore ] && ! regular "$B/$name.original"; } ||
-        { [ "$mode" = install ] && [ "$name" = libcarplay_hook.so ] && regular "$B/$name.retired"; }; then
+    if leaves_absent "$name"; then
         echo absent > "$proof.absent" || fail "Cannot stage absence proof: $name"
     else
         ln -s "$target" "$proof" && [ -L "$proof" ] || fail "Cannot stage readback link: $name"
@@ -169,38 +184,29 @@ for path in /dev/eso/dio_manager /tmp/wcp-dsicarplay-provider.lock; do absent "$
 verify /etc/eso/production/framework.json "$B/framework.json.stock.cksum" || fail 'Stock framework changed'
 active_views_known
 replacing=1
-# Disable new launches until the full profile is committed and verified.
-rm -f "$H/si_wireless.enabled" "$H/bt_loader_probe.arm" "$H/carplay_video_auto.enabled"
-while IFS='|' read -r name target permissions; do
-    case "$name" in si_wireless.enabled|bt_loader_probe.arm|carplay_video_auto.enabled) continue;; esac
-    if [ "$mode" = install ] && [ "$name" = libcarplay_hook.so ] && regular "$B/$name.retired"; then rm -f "$target";
-    elif [ "$mode" = restore ] && ! regular "$B/$name.original"; then rm -f "$target";
-    else mv -f "$target.native-new.$token" "$target"; fi
-done < "$B/profile-targets.txt"
-while IFS='|' read -r name target permissions; do
-    if [ "$mode" = install ]; then
-        case "$name" in si_wireless.enabled|bt_loader_probe.arm|carplay_video_auto.enabled) continue;; esac
-    fi
-    if { [ "$mode" = restore ] && ! regular "$B/$name.original"; } ||
-        { [ "$mode" = install ] && [ "$name" = libcarplay_hook.so ] && regular "$B/$name.retired"; }; then
-        absent "$target" || fail "Restore absence differs: $name"
-    else
-        suffix=
-        [ "$mode" = install ] || suffix=.original
-        verify "$target" "$B/$name$suffix.cksum" || fail "Installed target differs: $name"
-    fi
-done < "$B/profile-targets.txt"
+# Earlier launchers stop loading their hooks first, so an update never runs a mix.
+rm -f $LEGACY_ENABLE || fail 'Cannot remove earlier enable files'
+commit() {
+    while IFS='|' read -r name target permissions; do
+        if entry "$name"; then [ "$1" = entry ] || continue; else [ "$1" = other ] || continue; fi
+        if leaves_absent "$name"; then
+            rm -f "$target"
+            absent "$target" || fail "Absence differs: $name"
+        else
+            mv -f "$target.native-new.$token" "$target"
+            suffix=
+            [ "$mode" = install ] || suffix=.original
+            verify "$target" "$B/$name$suffix.cksum" || fail "Installed target differs: $name"
+        fi
+    done < "$B/profile-targets.txt"
+}
+if [ "$mode" = install ]; then commit other; commit entry; else commit entry; commit other; fi
+for path in $LEGACY_ENABLE; do absent "$path" || fail "Earlier enable file present: $path"; done
 suffix=
 [ "$mode" = install ] || suffix=.original
 verify /eso/bin/apps/smartphone_integrator "$B/si_loader_launcher$suffix.cksum" &&
     verify /eso/bin/apps/btstack "$B/bt_loader_launcher$suffix.cksum" &&
     verify /etc/eso/production/smartphone_integrator.json "$B/smartphone_integrator.json$suffix.cksum" || fail 'Installed active firmware view differs'
-if [ "$mode" = install ]; then
-    for name in si_wireless.enabled bt_loader_probe.arm carplay_video_auto.enabled; do
-        mv -f "$H/$name.native-new.$token" "$H/$name"
-        verify "$H/$name" "$B/$name.cksum" || fail "Enable readback differs: $name"
-    done
-fi
 sync
 success=1
 echo 'Complete native wireless SI profile verified; restart MMI normally with USB disconnected.'

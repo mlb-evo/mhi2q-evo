@@ -70,6 +70,4 @@ def preflight_command():
     for name in SERVICE_FILES:
         commands.append('test -x ' + SERVICE_DIR + '/' + name +
                         ' || { echo "Missing video service executable: ' + name + '" >&2; exit 1; }')
-    commands.append('test -f ' + SERVICE_DIR + '/carplay_video_auto.enabled' +
-                    ' || { echo "Video service is not enabled" >&2; exit 1; }')
     return '; '.join(commands)

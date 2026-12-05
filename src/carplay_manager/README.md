@@ -148,8 +148,7 @@ owner causes initialization to fail. It shares the current wireless native
 provider's owner lock and must not coexist with that Agent or stock DIO.
 The framework is neither replaced
 nor extended. The process must be executed by absolute pathname and with no
-public CLI arguments, matching a direct SI child launch; the existing DIO hook
-wrapper is not a launch profile for this target.
+public CLI arguments, matching a direct SI child launch.
 
 ## Verification and artifacts
 
@@ -510,5 +509,4 @@ Host fixtures use a checked, stable-inode kernel record lock instead.
 
 [Telephony](telephony/README.md) now owns recents/favorites and call-control
 encoders for both transports. Phone/power updates and route guidance share one
-CPHB connection owned by the [cluster coordinator](cluster/README.md). Java adapts the upstream gated PHONE BAP bridge; the
-DIO hook is removed from sources/build and retired by the installer.
+CPHB connection owned by the [cluster coordinator](cluster/README.md). Java adapts the upstream gated PHONE BAP bridge.

@@ -22,7 +22,7 @@ date
 echo; echo '=== processes ==='
 pidin ar
 echo; echo '=== video service dependencies and IPC ==='
-for path in /mnt/app/root/hooks/carplay_video_auto.enabled /mnt/app/root/hooks/carplay_video_supervisor.sh /mnt/app/root/hooks/carplay_video_service /mnt/app/root/hooks/carplay_video_decoder /mnt/app/root/hooks/dmdt_capture /tmp/carplay_supervisor.stop /tmp/carplay_video_service.pid /tmp/carplay-video-control.sock /tmp/carplay-video-service.lock; do
+for path in /mnt/app/root/hooks/carplay_video_supervisor.sh /mnt/app/root/hooks/carplay_video_service /mnt/app/root/hooks/carplay_video_decoder /mnt/app/root/hooks/dmdt_capture /tmp/carplay_supervisor.stop /tmp/carplay_video_service.pid /tmp/carplay-video-control.sock /tmp/carplay-video-service.lock; do
     ls -l "$path" 2>&1 || :
 done
 echo; echo '=== video service registration ==='

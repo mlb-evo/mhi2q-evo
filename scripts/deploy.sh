@@ -7,7 +7,7 @@ Usage: ./scripts/deploy.sh install|collect|restore [--session PATH]
 
 install  Install build/p5092-native-wireless, updating the verified current build in place.
 collect  Collect logs from the retained installation session.
-restore  Return this native SI profile to the reviewed app.img base.
+restore  Return the head unit to the factory state (stock PF: no SSH).
          Old retained sessions keep their original pre-install recovery contract.
 
 Only collect/restore accept --session PATH. Without it, the current confirmed

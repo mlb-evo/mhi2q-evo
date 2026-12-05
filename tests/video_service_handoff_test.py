@@ -34,7 +34,6 @@ with tempfile.TemporaryDirectory(prefix='cv-handoff-') as temp:
                     *['-D'+name+'='+value for name, value in definitions.items()],
                     *[str(ROOT/source) for source in sources],
                     '-o', str(directory/'service')], check=True)
-    (directory/'carplay_video_auto.enabled').touch()
     (directory/'hold').touch()
     (directory/'receiver').write_text('1 0\n')
     (directory/'dmdt_capture').write_text('''#!/usr/bin/env python3

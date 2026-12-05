@@ -1,18 +1,24 @@
-/* Armed LD_PRELOAD trampoline. No SDK calls, fork, threads or radio access. */
+/* LD_PRELOAD trampoline for the installed BT hook. No SDK calls, fork, threads or radio. */
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef BT_LOADER_ORIGINAL
 #define BT_LOADER_ORIGINAL "/mnt/app/root/hooks/btstack"
 #define BT_LOADER_LIBRARY "/mnt/app/root/hooks/libbt_loader_probe.so"
-#define BT_LOADER_ARM "/mnt/app/root/hooks/bt_loader_probe.arm"
 #endif
+#ifndef BT_LOADER_RANDOM
+#define BT_LOADER_RANDOM "/dev/urandom"
+#endif
+/* BT_LOADER_TOKEN contract with the hook: 32 lowercase hex characters. */
+enum { BT_LOADER_TOKEN_RANDOM_BYTES = 16, BT_LOADER_TOKEN_CHARS = 2 * BT_LOADER_TOKEN_RANDOM_BYTES };
 
 #ifndef BT_LOADER_LAUNCH_LOG
 #define BT_LOADER_LAUNCH_LOG "/tmp/bt_loader_launcher.log"
@@ -57,12 +63,50 @@ static void event(const char *name, int error) {
     }
 }
 
+/* Fresh session token per launch; the hook and manager use it only within this boot.
+ * The random service may not be up when btstack starts: never block, and then use
+ * clock and PID. Earlier builds used a constant, world-readable install token. */
+static void session_token(char token[BT_LOADER_TOKEN_CHARS + 1]) {
+    static const char hex[] = "0123456789abcdef";
+    unsigned char bytes[BT_LOADER_TOKEN_RANDOM_BYTES];
+    size_t count = 0, i;
+    int fd = open(BT_LOADER_RANDOM, O_RDONLY | O_NONBLOCK);
+    while (fd >= 0 && count < sizeof(bytes)) {
+        ssize_t n = read(fd, bytes + count, sizeof(bytes) - count);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        count += (size_t)n;
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    if (count != sizeof(bytes)) {
+        struct timespec real, monotonic;
+        uint64_t mix[2];
+        event("token_clock_fallback", errno);
+        clock_gettime(CLOCK_REALTIME, &real);
+        clock_gettime(CLOCK_MONOTONIC, &monotonic);
+        mix[0] = (uint64_t)real.tv_sec * 1000000000u + (uint64_t)real.tv_nsec;
+        mix[1] = ((uint64_t)monotonic.tv_sec * 1000000000u + (uint64_t)monotonic.tv_nsec) ^
+                 ((uint64_t)getpid() << 32);
+        memcpy(bytes, mix, sizeof(bytes));
+    }
+    for (i = 0; i < sizeof(bytes); ++i) {
+        token[2 * i] = hex[bytes[i] >> 4];
+        token[2 * i + 1] = hex[bytes[i] & 15];
+    }
+    token[BT_LOADER_TOKEN_CHARS] = '\0';
+}
+
 int main(int argc, char **argv) {
-    char token[34], preload[4096];
+    char token[BT_LOADER_TOKEN_CHARS + 1], preload[4096];
     const char *old = getenv("LD_PRELOAD");
     char *saved = old ? strdup(old) : NULL;
-    int fd, armed = 0;
-    size_t count = 0, i;
+    int fd;
     (void)argc;
     if (rotate_log(BT_LOADER_LAUNCH_LOG) != 0)
         goto run;
@@ -73,49 +117,32 @@ int main(int argc, char **argv) {
             close(fd);
         else {
             fcntl(fd, F_SETFD, FD_CLOEXEC);
-            fprintf(trace, "launcher=v3\npid=%ld\n", (long)getpid());
+            fprintf(trace, "launcher=v4\npid=%ld\n", (long)getpid());
             event("entered", 0);
         }
     }
-    /* Preserve the original environment on allocation/arming failure. */
+    /* Preserve the original environment on allocation failure. */
     if (old && !saved) {
         event("allocation_failed", errno);
         goto run;
     }
-    fd = open(BT_LOADER_ARM, O_RDONLY | O_NONBLOCK);
-    if (fd < 0)
-        event("arm_open_failed", errno);
-    if (fd >= 0) {
-        while (count < sizeof(token)) {
-            ssize_t n = read(fd, token + count, sizeof(token) - count);
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n <= 0)
-                break;
-            count += (size_t)n;
-        }
-        close(fd);
-        armed = count == 33 && token[32] == '\n';
-        for (i = 0; armed && i < 32; ++i)
-            if (!((token[i] >= '0' && token[i] <= '9') || (token[i] >= 'a' && token[i] <= 'f')))
-                armed = 0;
-        token[32] = '\0';
+    /* The installer commits the hook library before this launcher: its presence is the enable. */
+    if (access(BT_LOADER_LIBRARY, R_OK) != 0) {
+        event("hook_not_installed", errno);
+        goto run;
     }
-    if (!armed)
-        event("not_armed", 0);
-    else if (trace) {
+    session_token(token);
+    if (trace) {
         fprintf(trace, "token=%s\n", token);
         fflush(trace);
     }
-    if (armed && access(BT_LOADER_LIBRARY, R_OK) == 0 &&
-        strlen(BT_LOADER_LIBRARY) + (saved ? strlen(saved) : 0) + 2 < sizeof(preload)) {
-        /* Arm remains read-only on /mnt/app. Repeat until explicit restore;
-         * persistent consumed markers from older launchers are irrelevant. */
+    if (strlen(BT_LOADER_LIBRARY) + (saved ? strlen(saved) : 0) + 2 < sizeof(preload)) {
+        /* Repeats on every launch until restore removes the hook; no persistent state. */
         if (rotate_log(BT_LOADER_HOOK_LOG) != 0 || rotate_log(BT_LOADER_WORKER_LOG) != 0) {
             event("log_rotation_failed", errno);
             goto run;
         }
-        event("armed_repeatable", 0);
+        event("hook_repeatable", 0);
         snprintf(preload, sizeof(preload), "%s%s%s", BT_LOADER_LIBRARY, saved && *saved ? ":" : "",
                  saved ? saved : "");
         if (setenv("BT_LOADER_TOKEN", token, 1) ||
@@ -129,8 +156,9 @@ int main(int argc, char **argv) {
         execv(BT_LOADER_ORIGINAL, argv); /* Same PID and argv; no second stack. */
         event("preload_exec_failed", errno);
         /* exec failure before replacement: try stock environment once. */
-    } else if (armed)
-        event("library_unavailable_or_environment_too_long", errno);
+    } else {
+        event("environment_too_long", 0);
+    }
 fallback:
     if (saved)
         setenv("LD_PRELOAD", saved, 1);

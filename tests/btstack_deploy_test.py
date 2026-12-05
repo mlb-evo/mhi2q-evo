@@ -496,9 +496,7 @@ class NativeLoaderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             lib, orig, log, launcher = [folder / n for n in ('probe.so', 'stock', 'log', 'launcher')]
-            arm_dir = folder / 'read-only-app'
-            arm_dir.mkdir()
-            arm = arm_dir / 'arm'
+            random = folder / 'random'
             source = ROOT / 'src'
             worker = folder / 'worker.c'
             worker.write_text('int bt_phone_events_init(const char *token) { (void)token; return -1; }\n')
@@ -513,7 +511,7 @@ class NativeLoaderTest(unittest.TestCase):
             subprocess.run(['cc', '-std=c99', '-Wall', '-Wextra', '-Werror',
                             '-DBT_LOADER_ORIGINAL=' + json.dumps(str(orig)),
                             '-DBT_LOADER_LIBRARY=' + json.dumps(str(lib)),
-                            '-DBT_LOADER_ARM=' + json.dumps(str(arm)),
+                            '-DBT_LOADER_RANDOM=' + json.dumps(str(random)),
                             '-DBT_LOADER_HOOK_LOG=' + json.dumps(str(log)),
                             '-DBT_LOADER_WORKER_LOG=' + json.dumps(str(folder / 'worker.log')),
                             '-DBT_LOADER_LAUNCH_LOG=' + json.dumps(str(folder / 'launcher.log')),
@@ -533,51 +531,38 @@ int main(int argc, char **argv) {
 ''')
             subprocess.run(['cc', str(fixture), '-o', str(orig)], check=True)
             env = dict(os.environ, TEST_LIBRARY=str(lib), LD_PRELOAD='')
-            arm.write_text('a' * 32 + '\n')
-            arm_dir.chmod(0o555)
+            random.write_bytes(bytes(range(16)))
+            token = bytes(range(16)).hex()
             process = subprocess.Popen([str(launcher), 'btstack argument'], stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, env=env)
-            try:
-                stdout, stderr = process.communicate(timeout=5)
-            finally:
-                arm_dir.chmod(0o755)
+            stdout, stderr = process.communicate(timeout=5)
             self.assertEqual(process.returncode, 0, stderr)
             self.assertIn(('pid=%d\n' % process.pid).encode(), stdout)
             self.assertIn(b'arg=btstack argument\npreload=\ntoken=unset\n', stdout)
-            self.assertTrue(arm.exists())
-            self.assertFalse((folder / ('consumed.' + 'a' * 32)).exists())
             self.assertIn('preload_exec errno=0', (folder / 'launcher.log').read_text())
             text = log.read_text()
-            self.assertIn('token=' + 'a' * 32, text)
+            self.assertIn('token=' + token, text)
             self.assertIn('complete sdk_calls=0', text)
             subprocess.run([str(launcher)], env=env, check=True, capture_output=True)
             self.assertEqual((folder/'log.previous').read_text(), text)
-            self.assertIn('token=' + 'a' * 32, log.read_text())
+            self.assertIn('hook_repeatable', (folder / 'launcher.log').read_text())
+            # Without the random source the token still has the hook's format.
+            random.unlink()
             log.unlink()
-            # Old persistent markers must not prevent a fresh launch after reboot.
-            (folder / ('consumed.' + 'a' * 32)).touch()
-            (folder / 'launcher.log').unlink()
             subprocess.run([str(launcher)], env=env, check=True, capture_output=True)
-            self.assertTrue(log.exists())
-            self.assertIn('armed_repeatable', (folder / 'launcher.log').read_text())
+            self.assertIn('token_clock_fallback', (folder / 'launcher.log').read_text())
+            self.assertRegex(log.read_text(), r'token=[0-9a-f]{32}\n')
             log.unlink()
             victim = folder / 'victim'
             victim.write_text('untouched')
             log.symlink_to(victim)
-            arm.write_text('b' * 32 + '\n')
             subprocess.run([str(launcher)], env=env, check=True, capture_output=True)
             self.assertEqual(victim.read_text(), 'untouched')
-            # Invalid arming data and an unavailable library must leave stock usable.
-            arm.write_text('malformed\n')
-            result = subprocess.run([str(launcher)], env=env, check=True, capture_output=True)
-            self.assertIn(b'token=unset', result.stdout)
-            self.assertEqual(arm.read_text(), 'malformed\n')
+            # Without the installed hook library btstack runs in its stock environment.
             lib.unlink()
-            arm.write_text('c' * 32 + '\n')
             result = subprocess.run([str(launcher)], env=env, check=True, capture_output=True)
             self.assertIn(b'token=unset', result.stdout)
-            self.assertTrue(arm.exists())
-
+            self.assertIn('hook_not_installed', (folder / 'launcher.log').read_text())
 
 if __name__ == '__main__':
     unittest.main()

@@ -60,7 +60,6 @@ for cp_diag_file in \
     /mnt/app/root/hooks/carplay_startup.sh \
     /mnt/app/root/hooks/carplay_cleanup.sh \
     /mnt/app/root/hooks/carplay_processes.sh \
-    /mnt/app/root/hooks/libcarplay_hook.so \
     /mnt/app/root/hooks/maneuver_render \
     /mnt/app/eso/hmi/lsd/jars/carplay_hook.jar \
     /mnt/system/etc/eso/production/smartphone_integrator.json \

@@ -32,7 +32,7 @@ or firmware update package and place them at these paths:
 
 | Path | Contents |
 | --- | --- |
-| `../carplay-nav/MU1329-MHI2Q_ER_AUG22_P5092-JTB-07407.02.17119309C5/advanced/` | P5092 firmware update package; `MU1329-FW-images/MMX2/app/70/default/app.img` supplies the recovery originals |
+| `../carplay-nav/MU1329-MHI2Q_ER_AUG22_P5092-JTB-07407.02.17119309C5/advanced/` | P5092 firmware update package; `MU1329-FW-images/MMX2/app/70/default/app.img` supplies the stock SI/BT executables (identical to the factory image) |
 | `local_logs/p5092-analysis/P5092-lsd.jar` | HMI `lsd.jxe` converted to a JAR, including the OSGi classes |
 | `local_logs/wireless-mediaconnector/files/eso/bin/apps/smartphone_integrator` | Stock `smartphone_integrator` |
 | `local_logs/wireless-btstack/files/eso/bin/apps/btstack` | Stock `btstack` |
@@ -77,6 +77,9 @@ fails the build.
 ./scripts/deploy.sh install
 ```
 
+The first install needs a unit in the factory state for every file the profile
+manages. A unit still on the luka-dev `app.img` is rejected before any change.
+
 Before uploading, the script prints every replacement file with its destination
 path and purpose (`build/p5092-native-wireless/replacement-files.tsv`; the
 reverse list is `restore-files.tsv`). Disconnect USB/CarPlay and end any calls
@@ -96,7 +99,7 @@ Each run creates a frozen session under `local_logs/native-si-deploy.ID`. Keep i
 Run the same command for a newer build. No restore or intermediate restart is
 needed. The wrapper finds the one verified installed session and records the
 checksums of its replacement files in the new session. On the unit, the installer
-accepts only base bytes, the new bytes or those exact previous bytes. Any other
+accepts only factory bytes, the new bytes or those exact previous bytes. Any other
 file content stops the installation. After success, the previous session is
 marked `superseded` but kept.
 
@@ -127,11 +130,14 @@ reboot, so collect before restarting. The main logs are:
 ./scripts/deploy.sh restore --session /absolute/path/to/local_logs/native-si-deploy.ID
 ```
 
-Restore returns the unit to the reviewed `app.img` base: the bundle contains the
-complete base originals and records the files that are absent in the base.
+Restore returns the unit to the factory state: the bundle contains the complete
+factory files (stock SI and BT executables, SI and DSI startup configuration,
+PF profiles) and removes every other file it manages, including the RGI Java
+patch and the luka-dev files. The stock PF profiles do not allow SSH on ppp,
+wlan or dbg: after a restore and reboot, SSH on those interfaces stops working.
 Restore does not depend on old staging on the unit. A failure before commit
 leaves the installed build in place. A failure after replacement has started
-rolls back to the full `app.img` base. If the rollback does not finish, it keeps
+rolls back to the factory state, which also ends SSH access after reboot. If the rollback does not finish, it keeps
 its locks, and the wrapper resumes it automatically on the next restore.
 Persistent accessory identity is retained. Restart the MMI after restore.
 
@@ -195,4 +201,4 @@ and record it separately as passed, failed (with the reason) or not tested:
 | Continuity | 10 minutes of main screen and cluster together, including a static map |
 | Reconnect | At least five disconnect/reconnect cycles without reboot |
 | Reboot | New session after a cold start; no runtime writes to read-only partitions |
-| After restore | Stock Bluetooth, stock USB CarPlay and stock screens work |
+| After restore | Stock Bluetooth, stock USB CarPlay and stock screens work; no cluster RGI |

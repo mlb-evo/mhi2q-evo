@@ -106,13 +106,9 @@ class VideoBundleTest(unittest.TestCase):
             path = self.root / name
             path.write_bytes(b'fixture')
             path.chmod(0o700)
-        (self.root / 'carplay_video_auto.enabled').touch()
         with patch.object(video, 'SERVICE_DIR', str(self.root)):
             command = video.preflight_command()
             self.assertEqual(subprocess.run(['sh', '-c', command], capture_output=True).returncode, 0)
-            (self.root / 'carplay_video_auto.enabled').unlink()
-            self.assertEqual(subprocess.run(['sh', '-c', command], capture_output=True).returncode, 1)
-            (self.root / 'carplay_video_auto.enabled').touch()
             (self.root / 'wireless_video_decoder').unlink()
             result = subprocess.run(['sh', '-c', command], capture_output=True)
             self.assertEqual(result.returncode, 1)

@@ -164,7 +164,6 @@ with (Path(__file__).parent/(str(os.getpid())+'.cluster.apv')).open('wb',bufferi
     for filename, content in [('dmdt_capture', '#!/bin/sh\necho "displaymanager knows 1 displayables:"\necho "99 background"\n')]:
         (root / filename).write_text(content)
         (root / filename).chmod(0o755)
-    (root / 'carplay_video_auto.enabled').touch()
     probe = socket.socket()
     probe.bind(('127.0.0.1', 0))
     session_port = probe.getsockname()[1]

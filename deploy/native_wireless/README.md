@@ -1,10 +1,24 @@
 # Single native wireless SI profile
 
-The only new installation profile is `single-profile` (`native-si-app-image-base-v1`).
-`install_native_wireless.sh` handles install and complete app.img-base restore.
-All video/startup dependencies and full baseline originals or explicit absence
-markers are packaged together. No preinstalled auto-video or old HU staging is
-required. Only the human user executes the installer/transport.
+The only new installation profile is `single-profile` (`native-si-app-image-base-v1`,
+a historical identifier). `install_native_wireless.sh` handles install and
+complete factory-state restore. All video/startup dependencies and full factory
+originals or explicit absence markers are packaged together.
+
+Restore returns the factory P5092 state: stock `smartphone_integrator`,
+`btstack`, `smartphone_integrator.json`, `dsistartup.json` and the stock PF
+profiles from [`factory/`](factory/README.md), and the absence of every other
+target, including `carplay_hook.jar`. Stock PF does not allow SSH on ppp, wlan
+or dbg, so after a restore and reboot the unit is no longer reachable by SSH on
+those interfaces. Installation keeps SSH: its PF profiles extend the luka-dev
+policy.
+
+Install accepts only the factory state, its own payload or the verified
+previous build recorded in `NAME.previous.cksum`. A unit still on the luka-dev
+`app.img` is rejected before any change. Files earlier builds left that the
+profile no longer uses have no payload: the bundle carries `NAME.retired`, and
+install and restore both remove them. No preinstalled auto-video or old HU
+staging is required. Only the human user executes the installer/transport.
 
 Source lists and installed destinations are owned by `scripts/single_profile_bundle.py`.
 `profile-targets.txt`, `replacement-files.tsv`, and `restore-files.tsv` are generated
@@ -14,8 +28,14 @@ are unchanged. PF originals come only from the common reviewed repository copies
 
 The transaction validates all payloads/originals, checks the unchanged framework
 and quiescent native owner, takes common video/BT/manager locks, stages complete
-files and PF syntax-checks them, rechecks the targets, commits, then verifies the
-installed readback before publishing enables. Failure restores complete baseline
+files and PF syntax-checks them, rechecks the targets, then commits and verifies
+each target. There are no enable files: the launchers start the hooks whenever
+they are installed. Install therefore commits the entry points (SI and btstack
+launchers, `carplay_hook.jar`, `smartphone_integrator.json`, `dsistartup.json`)
+after every other target, and restore and rollback return them to the factory state
+first, so a partial set never runs. The enable files of earlier builds are
+removed before the commit, which also stops earlier launchers from loading a
+mixed set during an update. Failure restores the complete factory
 files and absence. An incomplete rollback retains locks for explicit same-bundle
 `restore --resume`. The host freezes and retains the bundle and verifies grouped
 readback automatically. Persistent receiver identity is retained on restore.
@@ -46,9 +66,5 @@ directory before the bundle upload if all installer locks are absent. It
 checks the session token and leaves captures, payloads and originals in place.
 See [the single runbook](../../docs/installation.md).
 
-The DIO hook is retired. `libcarplay_hook.so.retired` is a checked absence marker,
-not a library: installation removes `/mnt/app/root/hooks/libcarplay_hook.so` and
-records `readback.libcarplay_hook.so.absent`. The complete image original remains
-as `libcarplay_hook.so.original` for baseline restore. Frozen older bundles keep
-their own original contract. Updated local previous-build proofs also recognize
-the verified absence; no installed DIO policy/configuration is captured.
+Frozen older bundles keep their own contract. An update records a target the
+previous build lacked or removed as `absent` in its `NAME.previous.cksum`.

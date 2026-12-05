@@ -72,7 +72,6 @@ with tempfile.TemporaryDirectory(prefix='cv-rx-') as temp:
                     '-DVS_SERVICE_LOCK="'+str(d/'lock')+'"',
                     '-DVS_DECODER_LOG="'+str(d/'decoder.log')+'"'], check=True,
                    env={**os.environ, 'CARPLAY_VIDEO_MAIN':'0'})
-    (d/'carplay_video_auto.enabled').touch()
     (d/'inventory').write_text('displaymanager knows 1 displayables:\n99 background\n')
     (d/'dmdt_capture').write_text('#!/bin/sh\ncat "'+str(d/'inventory')+'"\n')
     (d/'carplay_video_decoder').write_text('''#!/usr/bin/env python3

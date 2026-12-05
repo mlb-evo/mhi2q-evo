@@ -61,9 +61,8 @@ while True:
                               capture_output=True, timeout=7).returncode
     child = None
     try:
-        assert ready() == 1
-        (install/'carplay_video_auto.enabled').touch()
         install.chmod(0o555)
+        # No service is running yet: nothing is ready and readiness launches nothing.
         assert ready() == 1
         assert not (d/'starts').exists()
         assert not (d/'lock').exists() and not (d/'pid').exists()
@@ -90,13 +89,10 @@ while True:
         (install/'wireless_video_decoder').unlink()
         assert ready() == 1
         assert ready(False) == 0
-        (install/'carplay_video_auto.enabled').unlink()
-        assert ready(False) == 1
         assert child.poll() is None
         child.terminate(); child.wait(timeout=3)
         # Now start the real service. Readiness must bypass its singleton and
-        # leave its PID untouched. Explicit stop and disable prevent relaunch.
-        (install/'carplay_video_auto.enabled').touch()
+        # leave its PID untouched. Explicit stop prevents relaunch.
         child = subprocess.Popen([str(service), str(install)], stderr=subprocess.DEVNULL)
         assert ready(False) == 0
         assert (d/'pid').read_text().strip() == str(child.pid)
@@ -107,13 +103,8 @@ while True:
         assert subprocess.run([str(service), str(install)], capture_output=True).returncode == 0
         assert ready(False) == 1
         stop.unlink()
-        child = subprocess.Popen([str(service), str(install)], stderr=subprocess.DEVNULL)
-        assert ready(False) == 0
-        (install/'carplay_video_auto.enabled').unlink()
-        assert child.wait(timeout=4) == 0
-        assert subprocess.run([str(service), str(install)], capture_output=True).returncode == 0
     finally:
         install.chmod(0o755)
         if child is not None and child.poll() is None:
             child.terminate(); child.wait(timeout=3)
-print('Readiness CLI: no launch, concurrent/busy IPC, main gate, readonly install, disable/stop PASS')
+print('Readiness CLI: no launch, concurrent/busy IPC, main gate, readonly install, stop PASS')

@@ -1,10 +1,13 @@
-"""Complete native SI installation and app.img-base rollback contract; no HU access."""
+"""Complete native SI installation and factory-state rollback contract; no HU access."""
 
+# Historical identifier of this single profile; restore now means factory state.
 PROFILE = b'native-si-app-image-base-v1\n'
 CONFIG_TARGET = '/mnt/system/etc/eso/production/'
 HOOK_TARGET = '/mnt/app/root/hooks/'
-# name, destination, installation mode. Enable tokens are committed last.
-TARGETS = (
+# name, destination, installation mode. The installer commits the entry
+# points (install_native_wireless.sh ENTRY) last and restores them first.
+# Contract of the enable-file removal build, before restore became factory state.
+PRE_FACTORY_TARGETS = (
     ('si_loader_launcher', '/mnt/app/eso/bin/apps/smartphone_integrator', '755'),
     ('bt_loader_launcher', '/mnt/app/eso/bin/apps/btstack', '755'),
     ('carplay_hook.jar', '/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar', '644'),
@@ -16,13 +19,27 @@ TARGETS = (
     ('identity_provider', '755'), ('mfi_auth_helper', '755'), ('carplay_audio_service', '755'),
     ('carplay_video_service', '755'), ('carplay_video_decoder', '755'),
     ('wireless_video_decoder', '755'), ('dmdt_capture', '755'), ('carplay_video_supervisor.sh', '755'),
-    ('libcarplay_hook.so', '755'), ('maneuver_render', '755'), ('flag_atlas.rgba', '644'),
+    ('maneuver_render', '755'), ('flag_atlas.rgba', '644'),
     ('carplay_startup.sh', '755'), ('carplay_processes.sh', '755'), ('carplay_cleanup.sh', '755'),
     ('smartphone_integrator.stock', '755'), ('btstack', '755'),
-    ('si_wireless.enabled', '444'), ('bt_loader_probe.arm', '444'),
-    ('carplay_video_auto.enabled', '644'),
 )) + tuple((name, '/mnt/system/etc/' + name, '644') for name in
           ('pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'))
+RETIRED_DIO = ('libcarplay_hook.so', HOOK_TARGET + 'libcarplay_hook.so', '755')
+TARGETS = PRE_FACTORY_TARGETS[:-4] + (RETIRED_DIO,) + PRE_FACTORY_TARGETS[-4:]
+# luka-dev files the profile does not use. Install and restore both remove them:
+# the bundle carries NAME.retired instead of a payload, and NAME.absent.
+RETIRED = ('libcarplay_hook.so', 'carplay_startup.sh', 'carplay_processes.sh',
+           'carplay_cleanup.sh', 'flag_atlas.rgba')
+# Earlier contracts; an installed build may still carry one of them. They also
+# listed the enable files and the retired DIO library libcarplay_hook.so.
+ENABLE_FILES = (('si_wireless.enabled', HOOK_TARGET + 'si_wireless.enabled', '444'),
+                ('bt_loader_probe.arm', HOOK_TARGET + 'bt_loader_probe.arm', '444'),
+                ('carplay_video_auto.enabled', HOOK_TARGET + 'carplay_video_auto.enabled', '644'))
+_RENDERER = PRE_FACTORY_TARGETS.index(('maneuver_render', HOOK_TARGET + 'maneuver_render', '755'))
+PRE_ENABLE_REMOVAL_TARGETS = (
+    PRE_FACTORY_TARGETS[:_RENDERER] + (RETIRED_DIO,) + PRE_FACTORY_TARGETS[_RENDERER:-4] + ENABLE_FILES +
+    PRE_FACTORY_TARGETS[-4:])
+PRE_AUDIO_TARGETS = tuple(row for row in PRE_ENABLE_REMOVAL_TARGETS if row[0] != 'carplay_audio_service')
 
 
 def contract_bytes(targets):
@@ -30,13 +47,11 @@ def contract_bytes(targets):
 
 
 def retained_targets(bundle):
-    """Keep frozen pre-audio installation proofs and recovery usable."""
+    """Keep frozen earlier installation proofs and recovery usable."""
     contract = (bundle / 'profile-targets.txt').read_bytes()
-    previous = tuple(row for row in TARGETS if row[0] != 'carplay_audio_service')
-    if contract == contract_bytes(TARGETS):
-        return TARGETS
-    if contract == contract_bytes(previous):
-        return previous
+    for targets in (TARGETS, PRE_FACTORY_TARGETS, PRE_ENABLE_REMOVAL_TARGETS, PRE_AUDIO_TARGETS):
+        if contract == contract_bytes(targets):
+            return targets
     raise ValueError('Unsupported native SI target contract')
 
 
@@ -45,12 +60,22 @@ def validate_update_contract(previous, current):
     new_targets = retained_targets(current)
     if old_targets == new_targets:
         return
-    # Only the reviewed missing audio target may be added to an installed build.
-    if new_targets != TARGETS or old_targets != tuple(
-            row for row in TARGETS if row[0] != 'carplay_audio_service'):
+    # An update may only drop the enable files and add targets the factory
+    # state lacks: the audio service and the retired DIO library it removes.
+    if new_targets != TARGETS:
         raise ValueError('Previous installation contract differs: profile-targets.txt')
-    if (current / 'carplay_audio_service.absent').read_bytes() != b'absent\n':
-        raise ValueError('Audio service baseline must be absent')
+    for name, _, _ in set(new_targets) - set(old_targets):
+        if not (current / (name + '.absent')).is_file() or (
+                current / (name + '.absent')).read_bytes() != b'absent\n':
+            raise ValueError('Added target baseline must be absent: ' + name)
+
+
+def previous_cksum(old_bundle, name, crc):
+    """Installed bytes an earlier build left at a current target; 'absent' if it had none."""
+    if name not in {row[0] for row in retained_targets(old_bundle)} or (
+            old_bundle / (name + '.retired')).is_file():
+        return b'absent\n'
+    return crc((old_bundle / name).read_bytes())
 
 
 def is_single(bundle):
@@ -59,41 +84,34 @@ def is_single(bundle):
 
 
 def augment(sources, root):
-    """Add all prerequisites and exact baseline/absence rollback bytes."""
+    """Add all prerequisites and exact factory/absence rollback bytes."""
     import native_wireless_recovery as recovery
     base = root / 'build/native-wireless-recovery'
     manifest = recovery.verify(base)
-    # Full reviewed configuration sources/originals live with the native profile.
-    base_targets = {target: base / name for target, name in manifest['targets'].items()}
+    # Restore returns the factory state: its files, or the absence of every other target.
+    factory = {target: base / name for target, name in manifest['targets'].items()}
     sources.update({
-        'libcarplay_hook.so.retired': root / 'deploy/native_wireless/absent',
         'maneuver_render': root / 'build/maneuver_render',
-        # Baseline renderer still needs this pinned artwork on restore. Keep
-        # the frozen install/restore target contract; current renderer embeds PNG.
-        'flag_atlas.rgba': base / 'flag_atlas.rgba',
         'carplay_video_supervisor.sh': root / 'deploy/servicemgr/carplay_video_supervisor.sh',
         'dsistartup.json': root / 'deploy/dsistartup.json',
         'dmdt_capture': root / 'build/native-si-video/dmdt_capture',
         'smartphone_integrator.stock': sources['smartphone_integrator.original'],
         'btstack': sources.get('btstack.hook-host', sources['btstack.original']),
-        'carplay_video_auto.enabled': root / 'deploy/native_wireless/carplay_video_auto.enabled',
         'single-profile': root / 'deploy/native_wireless/single-profile',
         'install_native_wireless.sh': root / 'deploy/native_wireless/install_native_wireless.sh',
     })
     sources.pop('btstack.hook-host', None)
-    # Unused legacy scripts retain their exact image-base bytes solely for the
-    # existing install/restore contract. SI launches the manager directly and
-    # carplay_video_service launches maneuver_render.
-    for name in ('carplay_startup.sh', 'carplay_processes.sh'):
-        sources[name] = base / name
-    sources['carplay_cleanup.sh'] = root / 'deploy/smartphone_integrator/carplay_cleanup.sh'
     absent = root / 'deploy/native_wireless/absent'
     for name, target, mode in TARGETS:
-        # Clear legacy originals; restore always means the reviewed app.img base.
-        sources.pop(name + '.original', None)
-        sources.pop(name + '.absent', None)
-        if target in base_targets:
-            sources[name + '.original'] = base_targets[target]
+        for suffix in ('.original', '.absent', '.retired'):
+            sources.pop(name + suffix, None)
+        if name in RETIRED:
+            # SI launches the manager directly and carplay_video_service launches
+            # the embedded-artwork renderer: the luka-dev chain is never used.
+            sources.pop(name, None)
+            sources[name + '.retired'] = absent
+        if target in factory:
+            sources[name + '.original'] = factory[target]
         else:
             sources[name + '.absent'] = absent
     for name in list(sources):
@@ -110,18 +128,16 @@ def write_contract(stage):
         rows = []
         for name, target, permissions in TARGETS:
             if mode == 'install':
-                purpose = ('retain complete app.img artwork for baseline renderer recovery'
-                           if name == 'flag_atlas.rgba' else 'complete native wireless SI replacement')
-                if name == 'libcarplay_hook.so':
-                    rows.append((name + '.retired', target, 'remove retired DIO preload library'))
+                if name in RETIRED:
+                    rows.append((name + '.retired', target, 'remove unused luka-dev file'))
                 else:
-                    rows.append((name, target, purpose))
+                    rows.append((name, target, 'complete native wireless SI replacement'))
             else:
                 original = name + '.original'
                 if (stage / original).is_file():
-                    rows.append((original, target, 'restore complete reviewed app.img base file'))
+                    rows.append((original, target, 'restore complete factory file'))
                 else:
-                    rows.append((name + '.absent', target, 'remove native-SI file absent from app.img base'))
+                    rows.append((name + '.absent', target, 'remove file absent from the factory state'))
         filename = 'replacement-files.tsv' if mode == 'install' else 'restore-files.tsv'
         (stage / filename).write_text('local_file\tdestination\tpurpose\n' + ''.join(
             '%s\t%s\t%s\n' % row for row in rows))

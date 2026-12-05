@@ -52,7 +52,8 @@ class DeployTest(unittest.TestCase):
         self.unified_source()
         (self.source / 'single-profile').write_bytes(deploy.single.PROFILE)
         (self.source / 'restore-files.tsv').write_text('local_file\tdestination\tpurpose\nsmartphone_integrator.json.original\tconfig\trestore\ncarplay_manager.absent\tmanager\tremove\n')
-        for name, target, mode in deploy.single.TARGETS:
+        # Frozen earlier contracts also list the enable files and the DIO library.
+        for name, target, mode in deploy.single.TARGETS + deploy.single.PRE_ENABLE_REMOVAL_TARGETS:
             if not (self.source / name).exists():
                 (self.source / name).write_bytes(('single fixture ' + name).encode())
             if not (self.source / (name + '.original')).exists():
@@ -226,7 +227,8 @@ class DeployTest(unittest.TestCase):
                 deploy.verify(proof, 'install', expected=old_bundle)
 
     def test_update_adds_only_missing_audio_target_and_preserves_frozen_recovery(self):
-        previous_targets = tuple(row for row in deploy.single.TARGETS if row[0] != 'carplay_audio_service')
+        # The frozen pre-audio contract still listed the enable files and the DIO library.
+        previous_targets = deploy.single.PRE_AUDIO_TARGETS
         (self.source / 'profile-targets.txt').write_bytes(deploy.single.contract_bytes(previous_targets))
         self.refresh_source()
         with patch.object(deploy, 'transport', side_effect=self.transport):
@@ -240,6 +242,8 @@ class DeployTest(unittest.TestCase):
             self.calls.clear()
             session, state, bundle = deploy.prepare_install(self.root)
             self.assertEqual(self.calls, [])
+            self.assertEqual((bundle / 'carplay_audio_service.previous.cksum').read_bytes(), b'absent\n')
+            self.assertFalse((bundle / 'si_wireless.enabled.previous.cksum').exists())
             deploy.replace('install', session, state, bundle)
             self.assertEqual(sum(call[0] == 'scp' and not call[2].startswith('mmi:')
                                  for call in self.calls), 1)

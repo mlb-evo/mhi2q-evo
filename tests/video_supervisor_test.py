@@ -50,9 +50,6 @@ class SupervisorTest(unittest.TestCase):
         path.write_text('#!/bin/sh\n'+body)
         path.chmod(0o755)
 
-    def enable(self):
-        (self.hooks/'carplay_video_auto.enabled').touch()
-
     def run_supervisor(self):
         return subprocess.run(['sh',str(self.supervisor)],text=True,capture_output=True,timeout=3)
 
@@ -63,7 +60,6 @@ class SupervisorTest(unittest.TestCase):
         self.assertTrue(path.exists())
 
     def running_child(self):
-        self.enable()
         self.wrapper('echo $$ > "'+str(self.observed)+'"\nexec sleep 30\n')
         child=subprocess.Popen(['sh',str(self.supervisor)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         self.children.append(child)
@@ -71,8 +67,6 @@ class SupervisorTest(unittest.TestCase):
         return child
 
     def test_gates_and_missing_dependency_do_not_launch(self):
-        self.assertEqual(self.run_supervisor().returncode,0)
-        self.enable()
         self.stop.touch()
         self.assertEqual(self.run_supervisor().returncode,0)
         self.stop.unlink()
@@ -82,7 +76,6 @@ class SupervisorTest(unittest.TestCase):
         self.assertFalse(self.lock.exists())
 
     def test_three_restarts_then_stop_with_read_only_hooks(self):
-        self.enable()
         self.hooks.chmod(0o555)
         result=self.run_supervisor()
         self.assertEqual(result.returncode,0,result.stderr)
@@ -102,7 +95,6 @@ class SupervisorTest(unittest.TestCase):
         with self.assertRaises(ProcessLookupError): os.kill(owned_pid,0)
 
     def test_stop_after_service_exit_does_not_restart(self):
-        self.enable()
         self.wrapper('echo start >> "'+str(self.observed)+'"\n'
                      ': > "'+str(self.stop)+'"\nexit 0\n')
         result=self.run_supervisor()
@@ -110,7 +102,6 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(self.observed.read_text().splitlines(),['start'])
 
     def test_background_command_returns_before_child_exits(self):
-        self.enable()
         self.wrapper('echo $$ > "'+str(self.observed)+'"\nexec sleep 30\n')
         command='sh '+str(self.supervisor)+' </dev/null >>'+str(self.log)+' 2>&1 &'
         subprocess.run(['sh','-c',command],check=True,timeout=2)
@@ -128,7 +119,6 @@ class SupervisorTest(unittest.TestCase):
             except ProcessLookupError: pass
 
     def test_service_environment_and_direct_child_pid(self):
-        self.enable()
         self.wrapper('echo "$$:$GRAPHICS_ROOT:$IPL_CONFIG_DIR:${LD_PRELOAD-unset}:$1" > "'+str(self.observed)+'"\nexec sleep 30\n')
         child = subprocess.Popen(['sh', str(self.supervisor)], stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, env={**os.environ, 'LD_PRELOAD': 'unused'})
@@ -142,7 +132,6 @@ class SupervisorTest(unittest.TestCase):
         with self.assertRaises(ProcessLookupError): os.kill(int(pid), 0)
 
     def test_existing_lock_is_not_deleted(self):
-        self.enable()
         self.lock.write_text('123\n')
         result=self.run_supervisor()
         self.assertNotEqual(result.returncode,0)

@@ -12,8 +12,9 @@ lock_owned=0
 stopping=0
 echo "video supervisor: invoked pid=$$"
 date
-enabled() { [ -f "$H/carplay_video_auto.enabled" ] && [ ! -e "$STOP" ]; }
-enabled || { echo 'video supervisor: skip disabled-or-stopped'; exit 0; }
+# Installed dsistartup.json starts this script; /tmp/carplay_supervisor.stop pauses it for this boot.
+enabled() { [ ! -e "$STOP" ]; }
+enabled || { echo 'video supervisor: skip stopped'; exit 0; }
 for name in carplay_video_service carplay_video_decoder dmdt_capture; do
     [ -f "$H/$name" ] && [ -x "$H/$name" ] || { echo "video supervisor: missing executable $H/$name"; exit 1; }
 done
@@ -51,7 +52,6 @@ start_service() {
     fi
     echo "video startup: preparing service"
     date
-    [ -f "$H/carplay_video_auto.enabled" ] || { echo 'video startup: skip enable-marker-absent'; exit 0; }
     [ ! -e /tmp/carplay_supervisor.stop ] || { echo 'video startup: skip stop-marker-present'; exit 0; }
     for name in carplay_video_service carplay_video_decoder dmdt_capture; do
         [ -x "$H/$name" ] || { echo "video startup: missing executable $H/$name" >&2; exit 1; }

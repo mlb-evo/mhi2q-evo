@@ -2,7 +2,7 @@
 
 `dsistartup.json:on_startup_normal` runs the project-owned shell supervisor with
 `system-call`. The command detaches it with `&` and redirects all standard streams
-away from the servicemgr command job. The supervisor contains a child launch function that checks enable/stop gates
+away from the servicemgr command job. The supervisor contains a child launch function that checks the stop gate
 and dependencies, sets the graphics environment and `exec`s the native service.
 The service retains the PID of the supervisor’s direct child; no separate
 `carplay_video_start.sh` is needed.
@@ -16,10 +16,10 @@ used by host validators; it is not a separate installation payload.
 
 The shell supervisor owns one child PID and waits for its exit. It makes at most
 three retries, five seconds apart, per supervisor invocation. The retry count
-never resets during that invocation. It checks enable/stop gates before initial
-launch and each retry; the native service monitors the same gates while running.
-Removing enable or creating `/tmp/carplay_supervisor.stop` stops the service and
-prevents another launch. Ordinary phone/dio disconnect does not stop the video
+never resets during that invocation. It checks the stop gate before initial
+launch and each retry; the native service monitors the same gate while running.
+Creating `/tmp/carplay_supervisor.stop` stops the service and prevents another
+launch until reboot. Ordinary phone/dio disconnect does not stop the video
 service. Bluetooth readiness and USB owner IPC never start the service.
 
 `/tmp/carplay_video_supervisor.lock` is created exclusively with shell noclobber;

@@ -19,13 +19,9 @@
 #ifndef SI_LOADER_LIBRARY
 #define SI_LOADER_LIBRARY "/mnt/app/root/hooks/libsi_wireless.so"
 #endif
-#ifndef SI_LOADER_ENABLE
-#define SI_LOADER_ENABLE "/mnt/app/root/hooks/si_wireless.enabled"
-#endif
 #ifndef SI_LOADER_LOG
 #define SI_LOADER_LOG "/tmp/carplay-si-loader.log"
 #endif
-static const char enable_contents[] = "p5092-native-wireless-v1\n";
 enum {
     SI_LOADER_PRELOAD_MAX_BYTES = 4096,
     SI_LOADER_CHECKSUM_BUFFER_BYTES = 8192,
@@ -69,26 +65,6 @@ static int checksum(const char *path) {
                ? EXIT_FAILURE
                : EXIT_SUCCESS;
 }
-static int enabled(void) {
-    char bytes[sizeof(enable_contents)];
-    int fd;
-    ssize_t count;
-    size_t used = 0;
-    if (!regular(SI_LOADER_ENABLE) || !regular(SI_LOADER_LIBRARY) ||
-        (fd = open(SI_LOADER_ENABLE, O_RDONLY | O_NONBLOCK)) < 0)
-        return 0;
-    while (used < sizeof(bytes)) {
-        count = read(fd, bytes + used, sizeof(bytes) - used);
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count <= 0)
-            break;
-        used += (size_t)count;
-    }
-    close(fd);
-    return used == sizeof(enable_contents) - 1 &&
-           !memcmp(bytes, enable_contents, sizeof(enable_contents) - 1);
-}
 int main(int argc, char **argv) {
     char preload[SI_LOADER_PRELOAD_MAX_BYTES], prior_preload[SI_LOADER_PRELOAD_MAX_BYTES];
     const char *previous;
@@ -110,7 +86,8 @@ int main(int argc, char **argv) {
     }
     previous = getenv("LD_PRELOAD");
     had_previous = previous != NULL;
-    if (enabled() && regular(SI_LOADER_HOST) && !access(SI_LOADER_HOST, X_OK)) {
+    /* The installer commits hooks before this launcher: their presence is the enable. */
+    if (regular(SI_LOADER_LIBRARY) && regular(SI_LOADER_HOST) && !access(SI_LOADER_HOST, X_OK)) {
         if (snprintf(preload, sizeof(preload), "%s%s%s", SI_LOADER_LIBRARY,
                      previous && *previous ? ":" : "",
                      previous ? previous : "") >= (int)sizeof(preload) ||
@@ -124,7 +101,7 @@ int main(int argc, char **argv) {
             cp_log_puts("[si-loader] executing prepared SI with native wireless hook\n");
         }
     } else {
-        cp_log_puts("[si-loader] executing stock SI without native wireless enable\n");
+        cp_log_puts("[si-loader] executing stock SI: native wireless hook not installed\n");
     }
     /* Drain before exec: no logger worker, extra process or app-partition writes
      * survive this launcher. The stock process keeps the tracked PID/argv. */

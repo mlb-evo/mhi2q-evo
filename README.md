@@ -158,7 +158,7 @@ alias `mmi`). It keeps a local recovery session for every installation.
 ```sh
 ./scripts/deploy.sh install    # install or update; restart the MMI afterwards
 ./scripts/deploy.sh collect    # download logs from /tmp
-./scripts/deploy.sh restore    # return to the reviewed app.img base
+./scripts/deploy.sh restore    # return to the factory state (stock PF: no SSH)
 ```
 
 Read [the installation guide](docs/installation.md) before your first install.

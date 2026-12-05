@@ -245,7 +245,6 @@ def package(baseline, migration_capture=None):
         'carplay_hook.jar.alternate.original': native / 'rollback-inputs/carplay_hook.jar.before-native',
         'smartphone_integrator.original': ROOT / 'local_logs/wireless-mediaconnector/files/eso/bin/apps/smartphone_integrator',
         'btstack.original': ROOT / 'local_logs/wireless-btstack/files/eso/bin/apps/btstack',
-        'si_wireless.enabled': ROOT / 'deploy/native_wireless/si_wireless.enabled',
         'install_native_wireless.sh': ROOT / 'deploy/native_wireless/install_native_wireless.sh',
         'OPUS-COPYING': wireless / 'OPUS-COPYING',
         'FDK-AAC-NOTICE': wireless / 'FDK-AAC-NOTICE',
@@ -302,7 +301,6 @@ def package(baseline, migration_capture=None):
             require(sha(stage / name) == source_hashes[name], "Source changed during package copy: " + name)
         token = secrets.token_hex(16)
         (stage / 'transaction-token').write_text(token + '\n')
-        (stage / 'bt_loader_probe.arm').write_text(token + '\n')
         single.write_contract(stage)
         (stage / 'bundle-manifest.json').write_text(json.dumps({
             'status': 'EXPERIMENTAL_READY_FOR_MANUAL_HU_VALIDATION',
@@ -312,7 +310,7 @@ def package(baseline, migration_capture=None):
             'java_main_presentation': 'native-si-legacy-fallback-removed-v1',
             'main_presentation': main_presentation,
             'limitations': ['No HU validation', 'Prepared SI PF_W loader mapping is experimental pending HU validation', 'Exact USB/wireless serial match physically confirmed only for Pavel',
-                            'Self-contained native SI profile; restore returns the reviewed app.img base',
+                            'Self-contained native SI profile; restore returns the factory state, including stock PF without SSH',
                             'Type102 media uses supervised AAC/QNX output; physical route, audible music and continuity require manual HU validation', 'Legacy type100/101 PCM remains diagnostic discard; PCM telephone input is unsupported; type103 supports buffered AAC stereo; Opus16 clock needs phone validation', 'Ambiguous retired same-type HMI ACK requires a new client proxy'],
             'files': {p.name: sha(p) for p in sorted(stage.iterdir())},
         }, indent=2) + '\n')
@@ -321,7 +319,7 @@ def package(baseline, migration_capture=None):
             crc = subprocess.check_output(['cksum'], input=p.read_bytes())
             (stage / (p.name + '.cksum')).write_bytes(crc)
         for name, target, permissions in single.TARGETS:
-            if not (stage / (name + '.retired')).is_file():
+            if name not in single.RETIRED:
                 (stage / name).chmod(int(permissions, 8))
         (stage / 'install_native_wireless.sh').chmod(0o755)
         (stage / 'SHA256SUMS').write_text(''.join(sha(p) + '  ' + p.name + '\n' for p in sorted(stage.iterdir())))
