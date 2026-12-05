@@ -34,6 +34,38 @@ are private to [the video service](../carplay_video_service/README.md).
 | `carplay_control_target.h` | Token-bound selected-phone IPC shape and MAC normalization shared by Bluetooth hook and receiver |
 | `wireless_file.h` | File operations shared by receiver and Bluetooth hook |
 
+## ExitView connection model
+
+`navigation/exit_model.*` is the port of the stock ExitView connection model
+from P5092 `libPathfinderApp.so`: per-lane records (entrance lane, exit
+direction, exit lane, recommendation and kind flags) for up to two linked
+maneuvers, the native identifier text grammar, its validation codes, prepared
+lane rows (positions, fork/merge width rules, edge-fork flags, additional
+lanes) and lane-marking events. It is pure data with fixed capacities and is
+shared by the manager (record building) and the renderer (geometry). Its event
+style names describe the native condition that emits them; their drawing
+meaning is not established.
+
+`scripts/test_exit_model.sh` checks it against saved native results
+(`tests/fixtures/exit-model-native.jsonl`) under ASan/UBSan and builds it as a
+QNX ARMv7 object. The full differential run executes the native code on the
+saved HUD identifier dictionary plus generated layouts and mutations:
+
+```sh
+cc -std=c99 tests/exit_model_dump.c src/common/navigation/exit_model.c -o /tmp/exit_model_dump
+PYTHONPATH=build/firmware-python:build/host-python-deps \
+python3 tools/firmware/compare_exit_model.py \
+  local_logs/stock-rgi-20261108/files/navigation/libPathfinderApp.so \
+  local_logs/stock-rgi-20261108/files/navigation/resources/app/au/eu/HUD/exitview_id_map.txt.gz \
+  /tmp/exit_model_dump
+```
+
+Native code reads before its row vector when an additional lane names a
+direction absent from its leg; the port refuses that input
+(`CP_EXIT_MODEL_UNSUPPORTED`). The validity rules that choose and reduce lanes
+before records exist (`MR::ExitViews::ValidityRules`) are not part of this
+model.
+
 Keep implementation inside its owning library. Add a utility at this level only
 when multiple components need it. Both transports can share code within
 [carplay_manager](../carplay_manager/README.md).

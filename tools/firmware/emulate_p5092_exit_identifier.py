@@ -25,6 +25,9 @@ MODEL_OFFSET = 8
 DESCRIPTOR_OFFSET = 0x18
 LANE_VECTOR = 0x1C
 PREPARED_VECTOR = 0x50
+DIRECTION_VECTOR, EXTRA_VECTOR = 8, 0x28
+PREPARED_EXTRA_VECTOR, PREPARED_LEG_STRIDE = 0x5C, 0x18
+EVENT_VECTOR, EVENT_LEG_STRIDE, EVENT_BYTES = 0x80, 0x0C, 20
 LANE_BYTES, PREPARED_BYTES = 20, 32
 MAX_RECORDS, MAX_LEGS = 64, 4
 STRING_INPUT, ARRAY_STRINGS = INPUT + 0x5000, INPUT + 0x6000
@@ -62,7 +65,58 @@ def corpus(path):
     return rows
 
 
-def run(elf, identifier):
+def _vector(m, address, size, unpack):
+    begin, end = m.read_words(address, 2)
+    if end < begin or (end - begin) % size or end - begin > MAX_RECORDS * size:
+        raise ValueError('Malformed native vector')
+    return [list(unpack(bytes(m.u.mem_read(at, size)))) for at in range(begin, end, size)]
+
+
+def _signed(value):
+    return value - (1 << 32) if value & (1 << 31) else value
+
+
+def _record(raw):
+    from_lane, direction, to_lane, forced, recommended, kind = struct.unpack('<III BB 2x I', raw)
+    return [from_lane, direction, to_lane, forced, recommended, kind]
+
+
+def _row(raw):
+    _, first, last, entrance, outgoing, entrance_width, outgoing_width, opening, closing = \
+        struct.unpack('<Iii ff II BB 2x', raw)
+    return [first, last, entrance, outgoing, entrance_width, outgoing_width, opening, closing]
+
+
+def _event(raw):
+    return list(struct.unpack('<f iiii', raw))
+
+
+def full_state(m):
+    """Complete decoded model and prepared output, for port differential tests."""
+    model = OBJECT + MODEL_OFFSET
+    legs, descriptor, seen = [], model + DESCRIPTOR_OFFSET, set()
+    while descriptor:
+        if descriptor in seen or len(legs) == MAX_LEGS:
+            raise ValueError('Malformed/cyclic model output')
+        seen.add(descriptor)
+        _, recommended, route = m.read_words(descriptor + 16, 3)
+        legs.append(dict(
+            header=m.u.mem_read(descriptor + 4, 1)[0],
+            directions=[d[0] for d in _vector(m, descriptor + DIRECTION_VECTOR, 4, lambda r: struct.unpack('<I', r))],
+            recommended=_signed(recommended), route=_signed(route),
+            records=_vector(m, descriptor + LANE_VECTOR, LANE_BYTES, _record),
+            extras=_vector(m, descriptor + EXTRA_VECTOR, LANE_BYTES, _record)))
+        descriptor = m.read_words(descriptor, 1)[0]
+    prepared = []
+    for leg in range(2):
+        prepared.append(dict(
+            rows=_vector(m, model + PREPARED_VECTOR + leg * PREPARED_LEG_STRIDE, PREPARED_BYTES, _row),
+            extras=_vector(m, model + PREPARED_EXTRA_VECTOR + leg * PREPARED_LEG_STRIDE, PREPARED_BYTES, _row),
+            events=_vector(m, model + EVENT_VECTOR + leg * EVENT_LEG_STRIDE, EVENT_BYTES, _event)))
+    return dict(legs=legs, prepared=prepared)
+
+
+def run(elf, identifier, full=False):
     if not identifier or len(identifier) > 1024 or any(c not in '0123456789abcdefABCDEF-+' for c in identifier):
         raise ValueError('Unsupported audit input')
     m = machine(elf)
@@ -152,6 +206,8 @@ def run(elf, identifier):
     })
     m.execute(INITIALIZE_IDENTIFIER, OBJECT + MODEL_OFFSET, STRING_INPUT)
     result = m.u.reg_read(m.regs[0])
+    if full:
+        return dict(identifier=identifier, result=result, **full_state(m))
     legs, descriptor = [], OBJECT + MODEL_OFFSET + DESCRIPTOR_OFFSET
     seen = set()
     while descriptor:
