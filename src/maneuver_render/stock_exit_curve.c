@@ -38,7 +38,7 @@ static int rigid(const float *m) {
 }
 /* EB0438: normalize both tangent directions and give each arm a fixed
  * fraction of the endpoint chord. Used by construction and terminal extension. */
-static int normalize_arms(cr_stock_exit_curve_t *c) {
+int cr_stock_exit_curve_normalize(cr_stock_exit_curve_t *c) {
     const float factor = 0.390524297952652f;
     float arm = distance(c->p[0], c->p[3]) * factor;
     float first = distance(c->p[0], c->p[1]), last = distance(c->p[3], c->p[2]);
@@ -79,7 +79,7 @@ int cr_stock_exit_curve_build(float start, float length, float angle, float pivo
         c.p[i].x = parent[0] * x + parent[1] * y + parent[3];
         c.p[i].y = parent[4] * x + parent[5] * y + parent[7];
     }
-    if (!normalize_arms(&c)) {
+    if (!cr_stock_exit_curve_normalize(&c)) {
         return 0;
     }
     if (!valid(&c)) {
@@ -267,7 +267,7 @@ int cr_stock_exit_curve_arrow_cut(const cr_stock_exit_curve_t *c, unsigned depth
             result.head.p[i].x += extra * dx;
             result.head.p[i].y += extra * dy;
         }
-        if (!normalize_arms(&result.head)) {
+        if (!cr_stock_exit_curve_normalize(&result.head)) {
             return 0;
         }
     }

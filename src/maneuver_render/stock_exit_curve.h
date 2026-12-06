@@ -13,6 +13,9 @@ typedef struct {
  * Output is unchanged on failure. Input/output aliasing is safe. */
 int cr_stock_exit_curve_build(float start, float length, float angle, float pivot_x,
                               const float parent[16], cr_stock_exit_curve_t *out);
+/* Native EB0438: each control arm keeps its direction and gets a fixed
+ * fraction of the endpoint chord. Fails on a zero arm or chord. */
+int cr_stock_exit_curve_normalize(cr_stock_exit_curve_t *);
 /* Native EAECA4 endpoint frame (t=1); suitable as the next segment's parent. */
 int cr_stock_exit_curve_end_frame(const cr_stock_exit_curve_t *, float out[16]);
 /* De Casteljau split, t in [0,1]. Outputs must be distinct; either may alias

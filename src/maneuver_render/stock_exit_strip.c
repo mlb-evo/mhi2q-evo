@@ -84,11 +84,19 @@ static float area(cr_stock_kdk_point_t a, cr_stock_kdk_point_t b, cr_stock_kdk_p
 int cr_stock_exit_strip_compile(const cr_stock_exit_curve_t *c, unsigned depth, float lower_start,
                                 float lower_end, float upper_start, float upper_end, float pattern,
                                 cr_stock_exit_strip_t *out) {
+    return cr_stock_exit_strip_offset_compile(c, depth, lower_start, lower_end, upper_start,
+                                              upper_end, pattern, 0, out);
+}
+int cr_stock_exit_strip_offset_compile(const cr_stock_exit_curve_t *c, unsigned depth,
+                                       float lower_start, float lower_end, float upper_start,
+                                       float upper_end, float pattern, float offset,
+                                       cr_stock_exit_strip_t *out) {
     cr_stock_exit_strip_t result = {0};
     cr_stock_exit_curve_t lower, upper;
     cr_stock_kdk_path_t l, u;
-    if (!out || !isfinite(pattern) || pattern <= 0 || lower_start > upper_start ||
-        lower_end > upper_end || (lower_start == upper_start && lower_end == upper_end) ||
+    if (!out || !isfinite(pattern) || pattern <= 0 || !isfinite(offset) ||
+        lower_start > upper_start || lower_end > upper_end ||
+        (lower_start == upper_start && lower_end == upper_end) ||
         !cr_stock_exit_curve_offset(c, lower_start, lower_end, &lower) ||
         !cr_stock_exit_curve_offset(c, upper_start, upper_end, &upper) ||
         !cr_stock_exit_curve_native_sample(&lower, depth, &l) ||
@@ -119,10 +127,33 @@ int cr_stock_exit_strip_compile(const cr_stock_exit_curve_t *c, unsigned depth, 
         }
         result.uv[i][0] = 0;
         result.uv[i + result.count][0] = 1;
-        result.uv[i][1] = result.uv[i + result.count][1] = along / pattern;
+        result.uv[i][1] = result.uv[i + result.count][1] = (along + offset) / pattern;
         if (!isfinite(result.uv[i][1])) {
             return 0;
         }
+    }
+    *out = result;
+    return 1;
+}
+int cr_stock_exit_strip_range_compile(const cr_stock_exit_curve_t *c, unsigned depth,
+                                      float lower_start, float lower_end, float upper_start,
+                                      float upper_end, float v_start, float v_end,
+                                      cr_stock_exit_strip_t *out) {
+    cr_stock_exit_strip_t result;
+    if (!out || !isfinite(v_start) || !isfinite(v_end) || v_start == v_end ||
+        !cr_stock_exit_strip_offset_compile(c, depth, lower_start, lower_end, upper_start,
+                                            upper_end, 1, 0, &result)) {
+        return 0;
+    }
+    /* Unit pattern: V holds the distance along the strip. */
+    float period = result.uv[result.count - 1][1] / (v_end - v_start);
+    float offset = v_start * period;
+    for (unsigned i = 0; i < result.count; ++i) {
+        float v = (offset + result.uv[i][1]) / period;
+        if (!isfinite(v)) {
+            return 0;
+        }
+        result.uv[i][1] = result.uv[i + result.count][1] = v;
     }
     *out = result;
     return 1;
