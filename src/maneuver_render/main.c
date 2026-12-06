@@ -439,10 +439,7 @@ static void engine_receive_decision(cr_nav_context_t *slot, const maneuver_state
             memset(&slot->style, 0, sizeof(slot->style));
             memset(&slot->lanes, 0, sizeof(slot->lanes));
             slot->view = CP_VIEW_NONE;
-            slot->exit_recommended = 0;
-            slot->exit_direction = 0;
-            memset(slot->exit_directions, 0, sizeof(slot->exit_directions));
-            memset(slot->exit_secondary, 0, sizeof(slot->exit_secondary));
+            slot->exit_identifier[0] = 0;
             memset(&slot->diagram, 0, sizeof(slot->diagram));
         }
         return;
@@ -452,20 +449,8 @@ static void engine_receive_decision(cr_nav_context_t *slot, const maneuver_state
     slot->style = s->style;
     slot->lanes = s->lanes;
     slot->view = s->view;
-    slot->exit_recommended = s->exit_recommended;
-    slot->exit_direction = s->exit_direction;
-    memcpy(slot->exit_directions, s->exit_directions, sizeof(slot->exit_directions));
-    memcpy(slot->exit_secondary, s->exit_secondary, sizeof(slot->exit_secondary));
+    memcpy(slot->exit_identifier, s->exit_identifiers.general, sizeof(slot->exit_identifier));
     slot->diagram = s->diagram;
-}
-static void draw_owned_exit(const cr_nav_context_t *c, const maneuver_state_t *m, unsigned slot) {
-    cp_exit_lane_fan_t fan = {0};
-    fan.count = c->lanes.count;
-    fan.recommended = c->exit_recommended;
-    memcpy(fan.directions, c->exit_directions, sizeof(fan.directions));
-    memcpy(fan.secondary, c->exit_secondary, sizeof(fan.secondary));
-    fan.selected = c->exit_direction;
-    render_exitview(&fan, cr_nav_context_map(c, m), slot);
 }
 static void engine_draw_presentation(void) {
     int current_exit = g_engine.current_navigation.view == CP_VIEW_EXIT;
@@ -481,7 +466,7 @@ static void engine_draw_presentation(void) {
     if (t < 1) {
         if (current_exit) {
             render_set_global_alpha(alpha * (1 - t));
-            draw_owned_exit(&g_engine.current_navigation, &g_engine.current, 0);
+            render_exitview(g_engine.current_navigation.exit_identifier, 0);
         } else {
             maneuver_draw_settled(&g_engine.current, g_distance_current, alpha * (1 - t));
         }
@@ -489,7 +474,7 @@ static void engine_draw_presentation(void) {
     if (t > 0) {
         if (next_exit) {
             render_set_global_alpha(alpha * t);
-            draw_owned_exit(&g_engine.next_navigation, &g_engine.next, 1);
+            render_exitview(g_engine.next_navigation.exit_identifier, 1);
         } else {
             maneuver_draw_settled(&g_engine.next, g_distance_next, alpha * t);
         }

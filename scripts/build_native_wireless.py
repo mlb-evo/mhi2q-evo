@@ -122,17 +122,17 @@ def verify_guidance_ownership(package):
                 'cr_stock_psf_catalog_scan_stock', 'cr_stock_psf_catalog_open', 'cr_map_match_traced', 'cr_stock_psf_lane_split',
                 'cr_stock_psf_scene_lane_split'}
     renderer_required = {'cp_scene_receive',
-                         'cr_stock_exit_fan_compile',
-                         'cr_stock_exit_strip_compile', 'cr_stock_exit_curve_arrow_cut',
+                         'cr_stock_exit_road_scene', 'cr_stock_exit_road_emit',
+                         'cr_stock_exit_road_camera_center', 'cr_stock_exit_curve_arrow_cut',
                          'cr_stock_runtime_native_road_mesh', 'render_exitview'}
     if not required.issubset(manager) or not renderer_required.issubset(renderer):
         raise ValueError('Manager-owned guidance or ordinary ExitView renderer missing')
     return {'owner': 'carplay_manager', 'renderer_map_io_and_matching': 'absent',
             'renderer_scene_consumer': 'present',
             'psf_lane_split': 'manager-owned PSF reader and resolved lane publication',
-            'ordinary_exitview': 'manager branch admission and renderer fan compiler present',
+            'ordinary_exitview': 'manager identifier admission and renderer scene generator present',
             'phone_diagram': 'manager schematic and independent HUD source',
-            'single_exitview_geometry': 'native curve clipping and indexed road strips present'}
+            'exitview_geometry': 'stock model, axes, strips, markings, arrows and still camera present'}
 
 
 def verify_package(stage_count=9):

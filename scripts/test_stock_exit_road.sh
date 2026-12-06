@@ -5,6 +5,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/stock-exit-road.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     tests/stock_exit_road_test.c src/maneuver_render/stock_exit_road.c \
+    src/maneuver_render/stock_exit_road_scene.c \
     src/maneuver_render/stock_exit_strip.c src/maneuver_render/stock_exit_curve.c \
     src/maneuver_render/stock_exit_axis.c src/maneuver_render/stock_exitview.c \
     src/maneuver_render/stock_resources.c src/maneuver_render/stock_material.c \

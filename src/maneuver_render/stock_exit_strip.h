@@ -45,12 +45,13 @@ int cr_stock_exit_strip_compile(const cr_stock_exit_curve_t *, unsigned depth, f
                                 float pattern_length, cr_stock_exit_strip_t *out);
 /* The same strip with a longitudinal texture offset in world units: V is
  * (distance + offset) / pattern_length. The native strip pass carries the
- * road length drawn before this strip (13FF674, 136DBEC). */
+ * road length drawn before this strip (13FF674, 136DBEC). As native EA46F8,
+ * it keeps folds: the inner edge of a sharp bend may cross itself. */
 int cr_stock_exit_strip_offset_compile(const cr_stock_exit_curve_t *, unsigned depth,
                                        float lower_start, float lower_end, float upper_start,
                                        float upper_end, float pattern_length, float offset,
                                        cr_stock_exit_strip_t *out);
-/* The same strip with the explicit V range of a marking style (EA17D4 with
+/* The offset strip with the explicit V range of a marking style (EA17D4 with
  * +24 set): V runs from v_start to v_end in proportion to the distance
  * along the strip. Requires v_start != v_end. */
 int cr_stock_exit_strip_range_compile(const cr_stock_exit_curve_t *, unsigned depth,

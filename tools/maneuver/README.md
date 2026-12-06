@@ -14,6 +14,9 @@ to the head unit. Production scene preparation lives in
   Run `sh scripts/test_stock_live_animation.sh` to regenerate it.
 - `preview_stock_live_geometry.cpp` captures the actual production geometry and
   compares camera views. Run `sh scripts/test_stock_live_geometry.sh`.
+- `preview_exit_road_scene.py` with `export_exit_road_scene.c` rasterizes the
+  production ExitView scene of stock layout identifiers in software, with the
+  original textures and a stand-in for the original shading.
 - `verify_stock_runtime_resources.py` checks embedded original resource identity.
 - `verify_stock_arrow_color.py` compares original XML/native color binding.
 

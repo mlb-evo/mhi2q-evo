@@ -29,16 +29,6 @@ int main(void) {
         top = fmaxf(top, mesh.vertices[i].z);
     }
     assert(bottom == 0 && fabsf(top - 3.3f) < .00001f);
-    static cr_stock_exit_scene_t scene;
-    for (unsigned lanes = 1; lanes <= 8; ++lanes) {
-        for (unsigned mask = 1; mask < (1u << lanes); ++mask) {
-            assert(cr_stock_exitview_compile(doc, lanes, mask, 328, 153, &scene));
-            assert(scene.count == lanes && scene.quad_count == 2 * lanes + 1);
-            assert(fabsf(scene.quads[0].xyz[0] + 8.25f) < .00001f);
-            assert(fabsf(scene.arrows[lanes - 1].tip.x - (lanes - 1) * 21.5f) < .00001f);
-        }
-    }
-    assert(!cr_stock_exitview_compile(doc, 3, 8, 328, 153, &scene));
     cr_stock_kdk_camera_t camera, shifted;
     assert(cr_stock_exitview_camera(doc, 0, 210, 153, &camera));
     assert(cr_stock_exitview_camera(doc, 21.5f, 210, 153, &shifted));

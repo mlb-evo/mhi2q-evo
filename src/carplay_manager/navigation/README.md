@@ -31,35 +31,26 @@ matching implementation and acquisition worker belong only to this component.
 
 ## ExitView on P5092
 
-The manager publishes the iPhone's ordered lanes and recommendation mask
-together with the matched junction's entrance, selected exit and road axes.
-The renderer checks branch bearings and lane counts against the resolved lane
-plan and fits the approach and both branches in one frame from the PSF axes.
-This supports two-lane forks, including one shared lane, and dedicated
-three-lane forks with two lanes continuing straight and one leading to either
-a left or a right exit. The three-lane view requires a complete iPhone plan
-with a single branch per lane. Blue marks the iPhone's recommended lanes,
-and gray marks the other possible arrows. If the geometry cannot be combined
-with the lane plan, the renderer uses the existing schematic ExitView.
-
-With the ExitView selected, the scene (version 7) also carries the stock
-general and reduced layout identifiers. They are built in the manager from
-the same lane panel (`exit_junction.c`, then the ported construction in
-`exit_identifier.c`), as the stock ExitView receives them from navigation. Each
-is uppercase ASCII in a 244-byte zero-padded field and is empty when the
-stock model rejects the panel, for example a single lane. The renderer
-still draws from the lane fan fields until it lays out roads from the model.
+The manager builds the stock general and reduced ExitView layout identifiers
+from the resolved lane panel (`exit_junction.c`, then the ported construction
+in `exit_identifier.c`), as the stock ExitView receives them from navigation.
+The scene (version 7) carries both, each uppercase ASCII in a 244-byte
+zero-padded field. The ExitView is offered only when the general identifier
+is built: the renderer lays out the whole view from it with the ported stock
+generator (`src/maneuver_render/README.md`). The stock model rejects some
+panels, for example a single lane; the view then stays unavailable. The scene
+still carries the lane fan fields, which the renderer no longer reads.
 
 A complete phone lane panel takes priority. When the iPhone supplies no panel,
 the manager can use verified PSF lane connections for supported dedicated or
 shared-lane two-lane splits. An explicit hide request takes precedence.
 
 Host checks include `scripts/test_guidance_scene.sh` and
-`scripts/test_stock_psf_lane_split.sh /path/to/BalticStates_Basic.psf /path/to/saved/exitview`.
-The latter uses a separately supplied P470 map and the saved P5092
-`exitviewconfig_210x153.evx`. It replays both route choices through lane
-resolution, scene transport and mesh creation, including four measured
-three-lane forks with controlled phone lane plans. On-unit validation is pending.
+`scripts/test_stock_psf_lane_split.sh /path/to/BalticStates_Basic.psf`.
+The latter uses a separately supplied P470 map. It replays both route choices
+through map matching, lane splits, lane resolution and scene transport,
+including four measured three-lane forks with controlled phone lane plans.
+On-unit validation is pending.
 
 ## Automatic PSF map selection
 

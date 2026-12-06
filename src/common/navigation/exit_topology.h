@@ -19,15 +19,6 @@ typedef struct {
 } cp_exit_lane_span_t;
 /* first/last are the native inclusive envelope. members retains holes: the
  * envelope alone does not establish that every enclosed lane uses this exit. */
-/* Resolved one-to-one group: the same ordered lanes survive both endpoints.
- * Origins are native lane-position units, not meters or CarPlay lane IDs.
- * This cannot represent a merge, split, opening/closing lane, or holes in branch membership. The
- * recommendation mask may still be sparse. The semantic owner must establish affiliation before
- * supplying this geometry. */
-typedef struct {
-    unsigned count, recommended;
-    float entrance_origin, outgoing_origin;
-} cp_exit_lane_group_t;
 /* Ordered physical lanes. A boundary lane may also feed one second branch;
  * that branch shares the same entrance/outgoing lane position. No lane opening,
  * closing or inferred lateral transition. IDs are native model directions. */
@@ -36,14 +27,6 @@ typedef struct {
     float entrance_origin, outgoing_origin;
     unsigned secondary[CR_LANE_CAPACITY], selected;
 } cp_exit_lane_fan_t;
-/* Explicit prepared-row evidence for one opening/closing outer lane. These
- * width rules are geometry data, not a selectable runtime configuration. */
-enum { CP_EXIT_WIDTH_PRESENT, CP_EXIT_WIDTH_LANE_THEN_GAP, CP_EXIT_WIDTH_GAP_THEN_LANE };
-typedef struct {
-    unsigned count, recommended, direction;
-    float entrance[CR_LANE_CAPACITY], outgoing[CR_LANE_CAPACITY];
-    unsigned entrance_width[CR_LANE_CAPACITY], outgoing_width[CR_LANE_CAPACITY];
-} cp_exit_lane_layout_t;
 /* Topological validation shared by the semantic owner and geometry consumer.
  * Ordered branch intervals may touch at a shared lane, never cross. */
 static inline unsigned cp_exit_fan_branches(const cp_exit_lane_fan_t *fan) {

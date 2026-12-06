@@ -294,22 +294,25 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
                     compatible = 0;
                 }
             }
+            int route_angle;
+            if (compatible &&
+                (!cp_guidance_selected_angle(type, !!(next.flags & CR_NAV_HAS_EXIT),
+                                             (int)next.maneuver.exit_angle, lanes, &route_angle) ||
+                 !cp_exit_junction_from_lanes(lanes, route_angle, &g->junction) ||
+                 cp_exit_identifiers_build(&g->junction, &g->decision.exit_identifiers) !=
+                     CP_EXIT_IDENTIFIER_BUILT)) {
+                memset(&g->decision.exit_identifiers, 0, sizeof(g->decision.exit_identifiers));
+            }
+            /* The renderer draws ExitView from the general identifier only. */
             if (compatible) {
                 g->decision.lanes = *lanes;
+            }
+            if (compatible && g->decision.exit_identifiers.general[0]) {
                 g->decision.exit_recommended = fan.recommended;
                 memcpy(g->decision.exit_directions, fan.directions, sizeof(fan.directions));
                 memcpy(g->decision.exit_secondary, fan.secondary, sizeof(fan.secondary));
                 g->decision.exit_direction = fan.selected;
                 available |= CP_VIEW_AVAILABLE(CP_VIEW_EXIT);
-                int route_angle;
-                if (cp_guidance_selected_angle(type, !!(next.flags & CR_NAV_HAS_EXIT),
-                                               (int)next.maneuver.exit_angle, lanes,
-                                               &route_angle) &&
-                    cp_exit_junction_from_lanes(lanes, route_angle, &g->junction) &&
-                    cp_exit_identifiers_build(&g->junction, &g->decision.exit_identifiers) !=
-                        CP_EXIT_IDENTIFIER_BUILT) {
-                    memset(&g->decision.exit_identifiers, 0, sizeof(g->decision.exit_identifiers));
-                }
             }
         }
     }

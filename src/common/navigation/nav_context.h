@@ -10,8 +10,8 @@ typedef struct {
     cr_stock_road_style_t style;
     unsigned valid;
     cp_guidance_view_t view;
-    unsigned exit_recommended, exit_direction, exit_directions[CR_LANE_CAPACITY];
-    unsigned exit_secondary[CR_LANE_CAPACITY];
+    /* General ExitView identifier of the scene decision; "" without one. */
+    char exit_identifier[CP_EXIT_IDENTIFIER_CAPACITY];
     cp_guidance_diagram_t diagram;
     cr_lane_guidance_t lanes;
     /* Static geometry belongs to this maneuver, independently of fix freshness.

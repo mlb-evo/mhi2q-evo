@@ -126,13 +126,13 @@ static int border(const road_config_t *cfg, const cr_stock_exit_road_strip_t *s,
     }
     cr_stock_exit_strip_t strip;
     float lower[2] = {s->edge[0] - start, s->edge[1] - end};
-    return cr_stock_exit_strip_compile(&s->curve, s->depth, s->edge[0], s->edge[1],
-                                       s->edge[0] + cfg->border, s->edge[1] + cfg->border,
-                                       cfg->border_pattern, &strip) &&
+    return cr_stock_exit_strip_offset_compile(&s->curve, s->depth, s->edge[0], s->edge[1],
+                                              s->edge[0] + cfg->border, s->edge[1] + cfg->border,
+                                              cfg->border_pattern, 0, &strip) &&
            append(mesh, &strip, 0) &&
-           cr_stock_exit_strip_compile(&s->curve, s->depth, lower[0] - cfg->border,
-                                       lower[1] - cfg->border, lower[0], lower[1],
-                                       cfg->border_pattern, &strip) &&
+           cr_stock_exit_strip_offset_compile(&s->curve, s->depth, lower[0] - cfg->border,
+                                              lower[1] - cfg->border, lower[0], lower[1],
+                                              cfg->border_pattern, 0, &strip) &&
            append(mesh, &strip, 1);
 }
 /* 136DBEC (kinds 0, 9) or 136DB34 (kinds 7, 6, 10) over one group. */
@@ -769,4 +769,16 @@ int cr_stock_exit_road_center(const cr_stock_kdk_t *doc, const cp_exit_model_t *
         insert_sorted(all, &count, x);
     }
     return cr_stock_exitview_center(preferred, n, all, count, metrics.half_width, out);
+}
+int cr_stock_exit_road_camera_center(const cr_stock_kdk_t *doc, const cp_exit_model_t *model,
+                                     float *out) {
+    cr_stock_exitview_metrics_t metrics;
+    float entrance, outgoing;
+    if (!out || !cr_stock_exit_road_center(doc, model, CP_EXIT_STAGE_ENTRANCE, &entrance) ||
+        !cr_stock_exit_road_center(doc, model, CP_EXIT_STAGE_OUTGOING, &outgoing) ||
+        !cr_stock_exitview_metrics(doc, &metrics)) {
+        return 0;
+    }
+    *out = metrics.pitch < fabsf(outgoing - entrance) ? (entrance + outgoing) * 0.5f : entrance;
+    return 1;
 }

@@ -120,9 +120,10 @@ int main(void) {
     s->lane_cache[2].lanes[0].direction = 0;
     s->lane_cache[2].lanes[0].angles[0] = 0;
     d = cp_guidance_update(g, s, 10004);
-    assert(d->view == CP_VIEW_EXIT && d->exit_direction == CP_EXIT_DIRECTION_STRAIGHT &&
-           d->exit_recommended == 1 && d->lanes.count == 1);
-    /* One lane, one direction: no stock model, so no identifiers. */
+    /* One lane, one direction: no stock model, so no identifiers and no
+     * ExitView, which the renderer draws from the general identifier. */
+    assert(d->view == CP_VIEW_KDK && !d->exit_direction && !d->exit_recommended &&
+           d->lanes.count == 1);
     assert(!d->exit_identifiers.general[0] && !d->exit_identifiers.reduced[0]);
     s->update_cache.lane_showing = 0;
     d = cp_guidance_update(g, s, 10004);

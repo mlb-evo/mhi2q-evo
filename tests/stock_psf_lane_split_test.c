@@ -3,7 +3,6 @@
 #include "../src/carplay_manager/navigation/stock_psf.c"
 #include "../src/carplay_manager/navigation/view_selection.h"
 #include "../src/common/iap2/route_guidance.h"
-#include "../src/maneuver_render/stock_exit_scene.h"
 #include <assert.h>
 
 static void check_p470(cr_stock_psf_t *reader) {
@@ -117,35 +116,6 @@ static void check_forward(cr_stock_psf_t *reader) {
            split.edge_id[1] == 0x90bb8b && split.members[1] == 1);
     cr_stock_psf_area_free(&area);
 }
-static cr_stock_exit_single_scene_t rendered_straight, rendered_exit;
-static void check_exit_geometry(const cr_stock_kdk_t *doc, const cp_exit_lane_fan_t *fan,
-                                cp_scene_decision_t *rendered, unsigned ramp) {
-    cr_stock_exit_single_scene_t *scene = ramp ? &rendered_exit : &rendered_straight;
-    assert(cr_stock_exit_psf_compile(doc, fan, &rendered->map, 328, 153, scene));
-    assert(scene->count == 3 && scene->surface_count == 19);
-    assert(scene->recommended_arrows == (ramp ? 2 : 1));
-    const cr_stock_kdk_entry_t *recommended = cr_stock_kdk_find(doc, "RecommendedArrowFillColor");
-    const uint32_t gray = 0x999999;
-    assert(recommended && recommended->colors[0] != gray);
-    assert(scene->arrows[0].color == (ramp ? gray : recommended->colors[0]));
-    assert(scene->arrows[1].color == (ramp ? recommended->colors[0] : gray));
-    assert(scene->arrows[2].color == gray);
-    if (ramp) {
-        assert(!memcmp(rendered_straight.surfaces, scene->surfaces,
-                       scene->surface_count * sizeof(scene->surfaces[0])));
-        assert(!memcmp(&rendered_straight.routes[2], &scene->routes[1], sizeof(scene->routes[1])));
-        assert(!memcmp(&rendered_straight.routes[1], &scene->routes[2], sizeof(scene->routes[2])));
-        /* A scene where the matched exit has been relabeled cannot send the
-         * phone's recommendation down the other map branch. */
-        rendered->map.exit = rendered->map.entrance;
-        assert(!cr_stock_exit_psf_compile(doc, fan, &rendered->map, 328, 153, scene));
-        assert(!scene->count && !scene->surface_count);
-        assert(cr_stock_exit_fan_compile(doc, fan, 328, 153, scene));
-        assert(memcmp(rendered_straight.surfaces, scene->surfaces,
-                      scene->surface_count * sizeof(scene->surfaces[0])));
-    }
-}
-
 /* Replay measured road geometry with a controlled iPhone fix and lane plan. */
 static cr_map_match_t match_fork(const cr_stock_psf_area_t *area, const cr_nav_snapshot_t *source,
                                  cr_map_match_trace_t *trace) {
@@ -185,7 +155,7 @@ static void transmit_exit(cp_scene_decision_t *scene, const cp_exit_lane_fan_t *
            !memcmp(rendered->exit_secondary, fan->secondary, sizeof(fan->secondary)));
 }
 
-static void check_shared(cr_stock_psf_t *reader, const cr_stock_kdk_t *doc) {
+static void check_shared(cr_stock_psf_t *reader) {
     static const struct {
         int32_t latitude, longitude, course;
         int distance;
@@ -242,33 +212,28 @@ static void check_shared(cr_stock_psf_t *reader, const cr_stock_kdk_t *doc) {
                    fan.recommended == (ramp ? 2 : 3));
             /* A complete phone plan can recommend a single through lane,
              * even when both PSF lanes are connected to the straight branch. */
-            if (doc) {
-                memset(&scene.lanes, 0, sizeof(scene.lanes));
-                scene.lanes.event_index = 50;
-                scene.lanes.count = 2;
-                scene.lanes.complete = scene.lanes.showing = 1;
-                scene.lanes.lanes[0] =
-                    (cr_lane_record_t){.position = 0,
-                                       .status = ramp ? CR_LANE_POSSIBLE : CR_LANE_RECOMMENDED,
-                                       .primary = 0,
-                                       .angle_count = 1,
-                                       .angles = {0}};
-                scene.lanes.lanes[1] =
-                    (cr_lane_record_t){.position = 1,
-                                       .status = ramp ? CR_LANE_RECOMMENDED : CR_LANE_POSSIBLE,
-                                       .primary = ramp ? 45 : 0,
-                                       .angle_count = 2,
-                                       .angles = {0, 45}};
-                unsigned phone_type = ramp ? type : IAP2_RGD_MT_STRAIGHT_AHEAD;
-                assert(cp_guidance_resolve_fan(phone_type, 1, (int)source.maneuver.exit_angle,
-                                               &scene.lanes, &fan));
-                assert(fan.recommended == (ramp ? 2 : 1));
-            }
+            memset(&scene.lanes, 0, sizeof(scene.lanes));
+            scene.lanes.event_index = 50;
+            scene.lanes.count = 2;
+            scene.lanes.complete = scene.lanes.showing = 1;
+            scene.lanes.lanes[0] =
+                (cr_lane_record_t){.position = 0,
+                                   .status = ramp ? CR_LANE_POSSIBLE : CR_LANE_RECOMMENDED,
+                                   .primary = 0,
+                                   .angle_count = 1,
+                                   .angles = {0}};
+            scene.lanes.lanes[1] =
+                (cr_lane_record_t){.position = 1,
+                                   .status = ramp ? CR_LANE_RECOMMENDED : CR_LANE_POSSIBLE,
+                                   .primary = ramp ? 45 : 0,
+                                   .angle_count = 2,
+                                   .angles = {0, 45}};
+            unsigned phone_type = ramp ? type : IAP2_RGD_MT_STRAIGHT_AHEAD;
+            assert(cp_guidance_resolve_fan(phone_type, 1, (int)source.maneuver.exit_angle,
+                                           &scene.lanes, &fan));
+            assert(fan.recommended == (ramp ? 2 : 1));
             cp_scene_decision_t rendered;
             transmit_exit(&scene, &fan, &rendered);
-            if (doc) {
-                check_exit_geometry(doc, &fan, &rendered, ramp);
-            }
 
             size_t j = 0;
             while (j < area.graph.count && area.edges[j].id != cases[i].straight) {
@@ -287,7 +252,7 @@ static void check_shared(cr_stock_psf_t *reader, const cr_stock_kdk_t *doc) {
         cr_stock_psf_area_free(&area);
     }
 }
-static void check_dedicated_three(cr_stock_psf_t *reader, const cr_stock_kdk_t *doc) {
+static void check_dedicated_three(cr_stock_psf_t *reader) {
     static const struct {
         int32_t latitude, longitude, course;
         int distance, side;
@@ -354,55 +319,21 @@ static void check_dedicated_three(cr_stock_psf_t *reader, const cr_stock_kdk_t *
 
             const unsigned exit_mask = 1u << exit_lane;
             const unsigned all_lanes = (1u << fan.count) - 1;
-            const unsigned expected = ramp ? exit_mask : all_lanes ^ exit_mask;
-            cr_stock_exit_single_scene_t *mesh = ramp ? &rendered_exit : &rendered_straight;
-            assert(cr_stock_exit_psf_compile(doc, &fan, &rendered.map, 328, 153, mesh));
-            assert(mesh->count == 3 && mesh->surface_count == 19);
-            assert(mesh->recommended_arrows == expected);
-            if (ramp) {
-                assert(!memcmp(mesh->surfaces, rendered_straight.surfaces,
-                               mesh->surface_count * sizeof(mesh->surfaces[0])));
-                assert(!memcmp(mesh->routes, rendered_straight.routes,
-                               mesh->count * sizeof(mesh->routes[0])));
-
-                /* An incompatible width or an extra lane membership must not
-                 * reuse the geometry. The phone diagram remains available. */
-                unsigned width = rendered.map.roads[rendered.map.exit].lane_count;
-                assert(width == 1);
-                rendered.map.roads[rendered.map.exit].lane_count = 2;
-                assert(!cr_stock_exit_psf_compile(doc, &fan, &rendered.map, 328, 153, mesh));
-                assert(!mesh->count && !mesh->surface_count);
-                rendered.map.roads[rendered.map.exit].lane_count = width;
-                fan.secondary[1] = fan.selected;
-                assert(!cr_stock_exit_psf_compile(doc, &fan, &rendered.map, 328, 153, mesh));
-                assert(cr_stock_exit_fan_compile(doc, &fan, 328, 153, mesh));
-            }
+            assert(fan.count == 3 && fan.recommended == (ramp ? exit_mask : all_lanes ^ exit_mask));
         }
         cr_stock_psf_area_free(&area);
     }
-    puts("P470 ExitView: four dedicated 2+1 forks, both route choices and fallback passed");
+    puts("P470 lane plans: four dedicated 2+1 forks and both route choices passed");
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 2 || argc == 3);
-    cr_stock_kdk_t *doc = NULL;
-    if (argc == 3) {
-        cr_stock_blob_t blob;
-        assert(cr_stock_resource_read(argv[2], "exitviewconfig_210x153.evx", &blob));
-        assert(cr_stock_kdk_parse(blob.data, blob.size, &doc));
-        cr_stock_blob_free(&blob);
-    }
+    assert(argc == 2);
     cr_stock_psf_t *reader = cr_stock_psf_open(argv[1]);
     assert(reader);
     check_p470(reader);
     check_forward(reader);
-    check_shared(reader, doc);
-    if (doc) {
-        check_dedicated_three(reader, doc);
-        cr_stock_kdk_free(doc);
-        puts("P470 ExitView: stable PSF geometry, phone lane highlights and schematic fallback "
-             "passed");
-    }
+    check_shared(reader);
+    check_dedicated_three(reader);
     cr_stock_psf_close(reader);
     puts("P470 lane splits: dedicated/shared, both route choices, scene transport and refusal "
          "passed");

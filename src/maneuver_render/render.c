@@ -34,7 +34,8 @@
 #include "stock_runtime.h"
 #include "stock_original.h"
 #include "stock_bitmap.h"
-#include "stock_exit_scene.h"
+#include "stock_exit_road_scene.h"
+#include "../common/navigation/exit_identifier.h"
 #include "stock_kdk_camera.h"
 #include "visual_style.h"
 #include "protocol.h"
@@ -1228,9 +1229,12 @@ static void exit_declined(const char *operation) {
     g_exit_failed = 1;
     render_geometry_failed();
 }
-static cr_stock_exit_single_scene_t *g_exit_scenes[2];
-static cp_exit_lane_fan_t g_exit_keys[2];
-static uint64_t g_exit_map_keys[2];
+static cr_stock_exit_road_scene_t *g_exit_scenes[2];
+/* Identifier each slot's scene was last built from, "" while it holds none,
+ * and whether that build was refused: a refused identifier is not rebuilt on
+ * every frame. */
+static char g_exit_keys[2][CP_EXIT_IDENTIFIER_CAPACITY];
+static int g_exit_refused[2];
 static int load_exit_textures(void) {
     const cr_stock_exitview_resource_t *r = cr_stock_original_exitview_resources();
     for (unsigned i = 0; i < CR_EXIT_TEXTURES; ++i) {
@@ -1278,11 +1282,11 @@ static int exit_target(int w, int h) {
     g_exit_height = h;
     return 1;
 }
-void render_exitview(const cp_exit_lane_fan_t *fan, const cr_stock_psf_scene_t *map,
-                     unsigned slot) {
+void render_exitview(const char *identifier, unsigned slot) {
     const cr_stock_exitview_resource_t *r = cr_stock_original_exitview_resources();
-    if (slot >= 2 || !fan || !fan->count || fan->count > CR_LANE_CAPACITY) {
-        render_geometry_failed();
+    if (slot >= 2 || !identifier || !identifier[0] ||
+        strlen(identifier) >= sizeof(g_exit_keys[slot])) {
+        exit_declined("identifier");
         return;
     }
     if (!g_exit_scenes[slot]) {
@@ -1292,25 +1296,19 @@ void render_exitview(const cp_exit_lane_fan_t *fan, const cr_stock_psf_scene_t *
         render_geometry_failed();
         return;
     }
-    uint64_t map_key = map ? map->key : 0;
-    if (g_exit_map_keys[slot] != map_key || memcmp(&g_exit_keys[slot], fan, sizeof(*fan))) {
-        const cr_stock_kdk_t *doc = cr_stock_original_exitview();
-        int mapped = map_key && cr_stock_exit_psf_compile(doc, fan, map, r->width, r->height,
-                                                          g_exit_scenes[slot]);
-        if (!mapped &&
-            !cr_stock_exit_fan_compile(doc, fan, r->width, r->height, g_exit_scenes[slot])) {
-            memset(&g_exit_keys[slot], 0, sizeof(g_exit_keys[slot]));
-            exit_declined("compile");
-            return;
-        }
-        cp_log_printf("render: ExitView compiled slot=%u lanes=%u recommended=0x%x "
-                      "geometry=%s viewport=%dx%d\n",
-                      slot, fan->count, fan->recommended, mapped ? "PSF" : "schematic", r->width,
-                      r->height);
-        g_exit_keys[slot] = *fan;
-        g_exit_map_keys[slot] = map_key;
+    if (strcmp(g_exit_keys[slot], identifier)) {
+        strcpy(g_exit_keys[slot], identifier);
+        g_exit_refused[slot] = !cr_stock_exit_road_scene(cr_stock_original_exitview(), identifier,
+                                                         r->width, r->height, g_exit_scenes[slot]);
+        cp_log_printf("render: ExitView %s slot=%u identifier=%s arrows=%u viewport=%dx%d\n",
+                      g_exit_refused[slot] ? "refused" : "compiled", slot, identifier,
+                      g_exit_scenes[slot]->arrow_count, r->width, r->height);
     }
-    cr_stock_exit_single_scene_t *scene = g_exit_scenes[slot];
+    if (g_exit_refused[slot]) {
+        exit_declined("compile");
+        return;
+    }
+    cr_stock_exit_road_scene_t *scene = g_exit_scenes[slot];
     int w = (int)lroundf((float)g_ss_w * r->width / CR_DEFAULT_WIDTH);
     int h = (int)lroundf((float)g_ss_h * r->height / CR_DEFAULT_HEIGHT);
     int valid = exit_target(w, h);
@@ -1325,22 +1323,20 @@ void render_exitview(const cp_exit_lane_fan_t *fan, const cr_stock_psf_scene_t *
         glDisable(GL_BLEND);
         glClearColor(0, 0, 0, 0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        for (unsigned i = 0; valid && i < scene->surface_count; ++i) {
-            const cr_stock_exit_surface_t *surface = &scene->surfaces[i];
-            const cr_stock_exit_surface_mesh_t *mesh = &surface->mesh;
+        cr_stock_exit_scene_layer_t layers[CR_EXIT_SCENE_LAYERS];
+        cr_stock_exit_road_scene_layers(scene, layers);
+        for (unsigned i = 0; valid && i < CR_EXIT_SCENE_LAYERS; ++i) {
+            const cr_stock_exit_road_mesh_t *mesh = layers[i].mesh;
+            if (!mesh->index_count) {
+                continue;
+            }
             valid = cr_stock_runtime_native_road_mesh(
-                g_exit_bitmaps[surface->texture].texture, &mesh->positions[0].x, &mesh->uv[0][0],
+                g_exit_bitmaps[layers[i].texture].texture, &mesh->positions[0].x, &mesh->uv[0][0],
                 mesh->vertex_count, mesh->indices, mesh->index_count, &scene->road,
                 scene->camera.view_projection);
         }
-        /* At a shared approach the recommendation stays on top of the
-         * identical section of a possible arrow. */
-        for (unsigned recommended = 0; valid && recommended <= 1; ++recommended) {
-            for (unsigned i = 0; valid && i < scene->count; ++i) {
-                if (((scene->recommended_arrows >> i) & 1u) == recommended) {
-                    valid = cr_stock_runtime_native_arrow(&scene->arrows[i], &scene->uniforms[i]);
-                }
-            }
+        for (unsigned i = 0; valid && i < scene->arrow_count; ++i) {
+            valid = cr_stock_runtime_native_arrow(&scene->arrows[i], &scene->uniforms[i]);
         }
     }
     glBindFramebuffer(GL_FRAMEBUFFER, g_ss_fbo);
@@ -1457,8 +1453,8 @@ void render_shutdown(void) {
     for (unsigned i = 0; i < 2; ++i) {
         free(g_exit_scenes[i]);
         g_exit_scenes[i] = NULL;
-        memset(&g_exit_keys[i], 0, sizeof(g_exit_keys[i]));
-        g_exit_map_keys[i] = 0;
+        g_exit_keys[i][0] = 0;
+        g_exit_refused[i] = 0;
     }
 
     fbos_shutdown();

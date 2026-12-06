@@ -37,13 +37,20 @@ from tools.firmware.emulate_p5092_exit_identifier import (
     run as decode, OBJECT, MODEL_OFFSET, DESCRIPTOR_OFFSET, NATIVE_SUCCESS)
 from tools.firmware.emulate_p5092_exit_axis_layout import (
     apply_config, rows as segments, PATHFINDER_SHA256, COLLECTION_INIT)
-from tools.firmware.emulate_p5092_exit_single_scene import ARROW_MESH
 from tools.firmware.emulate_p5092_exit_center import number, XML_SHA256
-from tools.firmware.emulate_p5092_kdk_input import INPUT
+from tools.firmware.emulate_p5092_kdk_input import INPUT, OUTPUT
 from tools.firmware import emulate_p5092_exit_config as config
+
+# ArrowMesh builder 0xEAC044, called by the 3D arrow branch of 13737AC.
+ARROW_MESH = 0xEAC044
 
 REBUILD_AXES, ARM_VIEW, BUILD_GEOMETRY = 0x13795F8, 0x136FF64, 0x1376524
 STAGE_CENTER, STAGES = 0x136DF38, 5
+# Camera slot (vtable[4]): (object, out, t, mode). The ExitView build task
+# 0x137DE6C evaluates it once, with t = 0 and mode 2, before rendering the
+# scene; out+28 is the eye and out+40 the target.
+CAMERA_EVAL, CAMERA_MODE_STILL = 0x136E1F8, 2
+CAMERA_EYE, CAMERA_TARGET = 28, 40
 # Strip passes of 0x1376524: one kind of one strip object (mesh, UV offset),
 # and the two border strips of one strip object.
 STRIP_PASS, BORDER_PASS = 0x13FF674, 0x13FF51C
@@ -191,7 +198,10 @@ def run(elf, root, identifier):
         for stage in range(STAGES):
             m.execute(STAGE_CENTER, OBJECT, 0, stage)
             centers.append(number(m.u.reg_read(m.regs[0])))
+        m.execute(CAMERA_EVAL, OBJECT, OUTPUT, 0, CAMERA_MODE_STILL)
+        camera = [number(w) for w in m.read_words(OUTPUT + CAMERA_EYE, 6)]
         out.update(meshes=meshes, arrows=arrows, centers=centers, collections=collections,
+                   eye=camera[:3], target=camera[3:],
                    strips=sorted(strips.values(), key=lambda x: x['index']), passes=passes)
         return result
 
@@ -228,7 +238,7 @@ def _floats(values):
 
 def fixture(rows):
     """C fixture of complete native scenes: strip objects, slot meshes in flat
-    arrays, 3D arrow inputs and stage centers."""
+    arrays, 3D arrow inputs, stage centers and the still camera."""
     slots = [SLOTS[o] for o in sorted(SLOTS)]
     positions, uvs, indices, points, scenes = [], [], [], [], []
     for row in rows:
@@ -262,11 +272,11 @@ def fixture(rows):
                         g['depth'], g['source_mark'], g['stage'][0], g['stage'][1])
                     for g in c['segments'])))
         groups = _groups(row)
-        scenes.append('    {"%s", %d, {\n      %s}, %d, %d, {%s}, {\n      %s}, {%s}, %d, {%s}, %s},' % (
+        scenes.append('    {"%s", %d, {\n      %s}, %d, %d, {%s}, {\n      %s}, {%s}, %d, {%s}, %s, %s, %s},' % (
             row['identifier'], len(collections), ',\n      '.join(collections),
             len(row['strips']), len(groups), ', '.join(map(str, groups)),
             ',\n      '.join(strips), ', '.join(meshes), len(arrows), ', '.join(arrows),
-            _floats(row['centers'])))
+            _floats(row['centers']), _floats(row['eye']), _floats(row['target'])))
     limits = dict(strips=max(len(r['strips']) for r in rows),
                   bands=max(len(s['bands']) for r in rows for s in r['strips']),
                   arrows=max(len(r['arrows']) for r in rows), groups=max(len(_groups(r)) for r in rows))
@@ -314,6 +324,7 @@ def fixture(rows):
              '        float tip[3], width, head_width, height, bevel;',
              '    } arrows[NATIVE_MODEL_ARROWS];',
              '    float centers[NATIVE_MODEL_STAGES];',
+             '    float eye[3], target[3]; /* still camera: CAMERA_EVAL at t = 0, mode 2 */',
              '} native_model_scene_t;',
              'static const float native_model_positions[][3] = {']
     lines += ['    ' + _floats(p) + ',' for p in positions]

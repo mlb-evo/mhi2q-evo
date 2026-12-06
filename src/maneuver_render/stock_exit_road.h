@@ -10,7 +10,8 @@
  * 0x1376524). A strip is an axis segment with the upper offsets of its bands
  * at both ends and a band vector, walked downward from that edge. Band kinds
  * beyond those in stock_exit_strip.h are named by the pattern length their
- * pass uses (13FF674); kind 10's visual meaning is unconfirmed. */
+ * pass uses (13FF674). Kind 10's mesh builder takes BetweenMarkingTextureSolid
+ * (material 8, EB0854): a solid line between lanes. */
 enum {
     CR_EXIT_BAND_RAMP = 6,     /* RampMarkingPatternLength */
     CR_EXIT_BAND_HOV = 9,      /* HOVLanePatternLength */
@@ -128,6 +129,12 @@ int cr_stock_exit_road_arrows(const cr_stock_kdk_t *, const cp_exit_model_t *,
  * scaled by the lane pitch, sorted and distinct (cr_stock_exitview_center). */
 int cr_stock_exit_road_center(const cr_stock_kdk_t *, const cp_exit_model_t *, unsigned stage,
                               float *out);
+/* The still camera's x offset, as ARM_VIEW 136FF64 passes it to the camera
+ * tracks: the entrance centre, or the mean of the entrance and outgoing
+ * centres when they lie more than the lane pitch (EB06B8) apart. The stock
+ * build task 137DE6C evaluates the tracks once, at t = 0, where they return
+ * this point; the side-road offset only bends the tracks after t = 0. */
+int cr_stock_exit_road_camera_center(const cr_stock_kdk_t *, const cp_exit_model_t *, float *out);
 /* Draws every strip as 0x1376524 does. Repeating kinds carry the road length
  * drawn before the strip: along the prefix, then along each branch from the
  * prefix end (13FFDF4). Strips whose start coincides with another control

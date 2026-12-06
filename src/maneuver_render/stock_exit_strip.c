@@ -81,16 +81,9 @@ static float area(cr_stock_kdk_point_t a, cr_stock_kdk_point_t b, cr_stock_kdk_p
     volatile float second = (b.y - a.y) * (c.x - a.x);
     return first - second;
 }
-int cr_stock_exit_strip_compile(const cr_stock_exit_curve_t *c, unsigned depth, float lower_start,
-                                float lower_end, float upper_start, float upper_end, float pattern,
-                                cr_stock_exit_strip_t *out) {
-    return cr_stock_exit_strip_offset_compile(c, depth, lower_start, lower_end, upper_start,
-                                              upper_end, pattern, 0, out);
-}
-int cr_stock_exit_strip_offset_compile(const cr_stock_exit_curve_t *c, unsigned depth,
-                                       float lower_start, float lower_end, float upper_start,
-                                       float upper_end, float pattern, float offset,
-                                       cr_stock_exit_strip_t *out) {
+static int compile(const cr_stock_exit_curve_t *c, unsigned depth, float lower_start,
+                   float lower_end, float upper_start, float upper_end, float pattern, float offset,
+                   int reject_folds, cr_stock_exit_strip_t *out) {
     cr_stock_exit_strip_t result = {0};
     cr_stock_exit_curve_t lower, upper;
     cr_stock_kdk_path_t l, u;
@@ -113,9 +106,10 @@ int cr_stock_exit_strip_offset_compile(const cr_stock_exit_curve_t *c, unsigned 
             float a = length(l.points[i - 1], l.points[i]);
             float b = length(u.points[i - 1], u.points[i]);
             along += (a + b) * .5f;
-            if (!isfinite(along) || a <= 0 || b <= 0 ||
-                area(l.points[i - 1], u.points[i - 1], l.points[i]) < 0 ||
-                area(u.points[i - 1], u.points[i], l.points[i]) < 0) {
+            if (!isfinite(along) ||
+                (reject_folds &&
+                 (a <= 0 || b <= 0 || area(l.points[i - 1], u.points[i - 1], l.points[i]) < 0 ||
+                  area(u.points[i - 1], u.points[i], l.points[i]) < 0))) {
                 return 0;
             }
             unsigned n = result.count;
@@ -134,6 +128,18 @@ int cr_stock_exit_strip_offset_compile(const cr_stock_exit_curve_t *c, unsigned 
     }
     *out = result;
     return 1;
+}
+int cr_stock_exit_strip_compile(const cr_stock_exit_curve_t *c, unsigned depth, float lower_start,
+                                float lower_end, float upper_start, float upper_end, float pattern,
+                                cr_stock_exit_strip_t *out) {
+    return compile(c, depth, lower_start, lower_end, upper_start, upper_end, pattern, 0, 1, out);
+}
+int cr_stock_exit_strip_offset_compile(const cr_stock_exit_curve_t *c, unsigned depth,
+                                       float lower_start, float lower_end, float upper_start,
+                                       float upper_end, float pattern, float offset,
+                                       cr_stock_exit_strip_t *out) {
+    return compile(c, depth, lower_start, lower_end, upper_start, upper_end, pattern, offset, 0,
+                   out);
 }
 int cr_stock_exit_strip_range_compile(const cr_stock_exit_curve_t *c, unsigned depth,
                                       float lower_start, float lower_end, float upper_start,
@@ -166,8 +172,8 @@ int cr_stock_exit_strip_band(const cr_stock_exit_curve_t *c, unsigned depth, flo
     if (!out || !isfinite(lane_width) || lane_width <= 0 ||
         (band != CR_EXIT_BAND_LANE && band != CR_EXIT_BAND_DASH && band != CR_EXIT_BAND_TAPER_GAP &&
          (band < CR_EXIT_BAND_GROW_LANE_FIRST || band > CR_EXIT_BAND_SHRINK_GAP_FIRST)) ||
-        !cr_stock_exit_strip_compile(c, depth, lower_start, lower_end, upper_start, upper_end,
-                                     pattern, &result)) {
+        !compile(c, depth, lower_start, lower_end, upper_start, upper_end, pattern, 0, 0,
+                 &result)) {
         return 0;
     }
     if (band != CR_EXIT_BAND_LANE && band != CR_EXIT_BAND_DASH) {

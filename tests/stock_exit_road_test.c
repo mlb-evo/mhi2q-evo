@@ -1,4 +1,4 @@
-#include "../src/maneuver_render/stock_exit_road.h"
+#include "../src/maneuver_render/stock_exit_road_scene.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -234,11 +234,93 @@ static void compare_centers(const cr_stock_kdk_t *doc, const native_model_scene_
         }
     }
 }
+static void same_mesh(const char *id, const cr_stock_exit_road_mesh_t *a,
+                      const cr_stock_exit_road_mesh_t *b) {
+    assert(a->vertex_count == b->vertex_count && a->index_count == b->index_count);
+    assert(!memcmp(a->indices, b->indices, a->index_count * sizeof(a->indices[0])));
+    for (unsigned v = 0; v < a->vertex_count; ++v) {
+        if (!near(a->positions[v].x, b->positions[v].x) ||
+            !near(a->positions[v].y, b->positions[v].y) || !near(a->uv[v][0], b->uv[v][0]) ||
+            !near(a->uv[v][1], b->uv[v][1])) {
+            fprintf(stderr, "%s scene vertex %u differs\n", id, v);
+            assert(0);
+        }
+    }
+}
+/* Four lanes into the sharp left direction 2: the body of the innermost arrow
+ * folds back inside the bend (its native samples match above), and no arrow
+ * mesh is built from it, so the scene is refused whole. */
+#define FOLDED_ARROW "80-0203-1213-2223-3233"
+/* The renderer's scene from the identifier alone: the meshes emitted from the
+ * native strips, the native markings and arrows, and the native still camera.
+ * Returns 1 when built. */
+static unsigned compare_scene(const cr_stock_kdk_t *doc, const native_model_scene_t *ref) {
+    static cr_stock_exit_road_scene_t scene;
+    static cr_stock_exit_markings_t markings;
+    cr_stock_exit_collection_t built[CR_EXIT_ROAD_GROUP_CAPACITY];
+    cr_stock_exit_scene_layer_t layers[CR_EXIT_SCENE_LAYERS];
+    cr_stock_kdk_camera_t camera;
+    unsigned count;
+    if (!strcmp(ref->identifier, FOLDED_ARROW)) {
+        assert(!cr_stock_exit_road_scene(doc, ref->identifier, 210, 153, &scene) &&
+               !scene.arrow_count && !scene.meshes.slots[CR_EXIT_SLOT_ROAD].vertex_count);
+        return 0;
+    }
+    assert(cr_stock_exit_road_scene(doc, ref->identifier, 210, 153, &scene));
+    assert(cr_stock_exit_road_axes(doc, &model, built, &count));
+    assert(cr_stock_exit_road_markings(doc, &model.prepared[0], &built[0], &markings));
+    cr_stock_exit_road_scene_layers(&scene, layers);
+    static const struct {
+        unsigned slot, texture;
+    } slots[] = {{CR_EXIT_SLOT_ROAD, CR_EXIT_TEXTURE_RAMP},
+                 {CR_EXIT_SLOT_HOV, CR_EXIT_TEXTURE_HOV_LANE},
+                 {CR_EXIT_SLOT_TRANSITION, CR_EXIT_TEXTURE_RAMP},
+                 {CR_EXIT_SLOT_BORDER, CR_EXIT_TEXTURE_BORDER},
+                 {CR_EXIT_SLOT_BETWEEN, CR_EXIT_TEXTURE_DASH},
+                 {CR_EXIT_SLOT_KIND_10, CR_EXIT_TEXTURE_SOLID}};
+    for (unsigned l = 0; l < sizeof(slots) / sizeof(slots[0]); ++l) {
+        assert(layers[l].mesh == &scene.meshes.slots[slots[l].slot] &&
+               layers[l].texture == slots[l].texture);
+        same_mesh(ref->identifier, layers[l].mesh, &meshes.slots[slots[l].slot]);
+    }
+    assert(layers[6].mesh == &scene.markings.ramp &&
+           layers[6].texture == CR_EXIT_TEXTURE_DASHRAMP &&
+           layers[7].mesh == &scene.markings.triangle &&
+           layers[7].texture == CR_EXIT_TEXTURE_TRIANGLE);
+    same_mesh(ref->identifier, &scene.markings.ramp, &markings.ramp);
+    same_mesh(ref->identifier, &scene.markings.triangle, &markings.triangle);
+    assert(scene.arrow_count == ref->arrow_count);
+    for (unsigned a = 0; a < scene.arrow_count; ++a) {
+        assert(scene.arrows[a].vertex_count && scene.arrows[a].color == 0x61b2f0 &&
+               scene.arrows[a].tip.x == scene.routes[a].tip.x &&
+               scene.arrows[a].tip.y == scene.routes[a].tip.y);
+    }
+    /* The native still camera is the configured pose moved along x only. */
+    const cr_stock_kdk_entry_t *eye = cr_stock_kdk_find(doc, "CameraPosition");
+    const cr_stock_kdk_entry_t *target = cr_stock_kdk_find(doc, "CameraTarget");
+    float center;
+    assert(eye && target && eye->count == 3 && target->count == 3 && !eye->numbers[0] &&
+           !target->numbers[0]);
+    assert(cr_stock_exit_road_camera_center(doc, &model, &center));
+    if (!near(center, ref->eye[0]) || !near(center, ref->target[0])) {
+        fprintf(stderr, "%s camera centre %g / %g\n", ref->identifier, center, ref->eye[0]);
+        assert(0);
+    }
+    for (unsigned i = 1; i < 3; ++i) {
+        assert(near(eye->numbers[i], ref->eye[i]) && near(target->numbers[i], ref->target[i]));
+    }
+    assert(cr_stock_exitview_camera(doc, ref->eye[0], 210, 153, &camera));
+    for (unsigned i = 0; i < 16; ++i) {
+        assert(near(scene.camera.view_projection[i], camera.view_projection[i]));
+    }
+    assert(scene.road.fog_start > 0 && scene.road.fog_end > scene.road.fog_start);
+    return 1;
+}
 int main(void) {
     cr_stock_blob_t blob;
     cr_stock_kdk_t *doc;
     unsigned scenes = sizeof(native_model_scenes) / sizeof(native_model_scenes[0]), vertices = 0,
-             arrow_points = 0;
+             arrow_points = 0, built_scenes = 0;
     assert(cr_stock_resource_read(
         "local_logs/stock-rgi-20261108/files/navigation/resources/app/au/eu/exitview",
         "exitviewconfig_210x153.evx", &blob));
@@ -251,7 +333,12 @@ int main(void) {
         vertices += compare_markings(doc, &native_model_scenes[i]);
         arrow_points += compare_arrows(doc, &native_model_scenes[i]);
         compare_centers(doc, &native_model_scenes[i]);
+        built_scenes += compare_scene(doc, &native_model_scenes[i]);
     }
+    static cr_stock_exit_road_scene_t refused;
+    assert(!cr_stock_exit_road_scene(doc, "80-0X03", 210, 153, &refused) && !refused.arrow_count &&
+           !refused.meshes.slots[CR_EXIT_SLOT_ROAD].vertex_count);
+    assert(!cr_stock_exit_road_scene(doc, "", 210, 153, &refused));
     load(&native_model_scenes[0]);
     road.groups[0] += 1;
     assert(!cr_stock_exit_road_emit(doc, &road, &meshes));
@@ -263,7 +350,7 @@ int main(void) {
     printf("Exit road strips: %u native scenes built from the identifier model and native axis "
            "collections; %u vertices in road, HOV, marking, transition, border, ramp and triangle "
            "slots, %u arrow body points and every stage centre matched "
-           "with accumulated texture offsets\n",
-           scenes, vertices, arrow_points);
+           "with accumulated texture offsets; %u renderer scenes matched\n",
+           scenes, vertices, arrow_points, built_scenes);
     return 0;
 }

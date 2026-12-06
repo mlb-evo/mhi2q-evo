@@ -99,20 +99,19 @@ BAP interface.
 | --- | --- |
 | ![KDK preview of a right turn with a blue 3D arrow over the junction](assets/rgi/kdk.png) | ![ExitView preview of two through lanes and one recommended right-hand exit lane](assets/rgi/exitview.png) |
 
-*Local previews of project-generated scenes. The ExitView example pairs a
-saved P470 junction with a test iPhone lane plan. In-car validation on P5092 is
-pending.*
+*Local previews of project-generated scenes. The ExitView example is the
+scene of a stock layout identifier, rasterized on the host without the
+original shaders. In-car validation on P5092 is pending.*
 
 - **KDK** shows a 3D arrow through the maneuver and the junction approaches.
   When the current position, course and maneuver match a compatible PSF road
   graph, KDK can use the junction geometry from the car's navigation database.
-- **ExitView** combines the iPhone's lane plan with the road axes from PSF
-  for confirmed two-lane forks and dedicated three-lane splits with two lanes
-  continuing straight and one taking the exit. The recommended arrows are blue
-  and the other possible arrows are gray. Where the map and lane plan cannot
-  be combined, ExitView uses its schematic view. Verified PSF lane connections
-  can also supply a missing lane panel for supported two-lane splits. An
-  explicit hide request from CarPlay takes precedence.
+- **ExitView** turns the iPhone's lane plan into the stock layout identifier
+  and draws it with the generator ported from the stock firmware: lane
+  openings and closings, forks, bifurcations, markings and a blue arrow on
+  each recommended lane. Verified PSF lane connections can also supply a
+  missing lane panel for supported two-lane splits. An explicit hide request
+  from CarPlay takes precedence.
 - **Automatic map selection** checks the coverage of installed regional Basic
   PSFs and uses map data when only one candidate matches. With ambiguous maps
   or no match, the manager uses the guidance available from the phone.
