@@ -25,7 +25,7 @@ int cr_stock_exit_bifurcation_angle(const cr_stock_kdk_t *, unsigned direction, 
 /* Resolved geometric roles, not selectable deployment modes or lane inference.
  * These implement the actual stock EVX virtual-getter branch (constant true).
  * All lengths come from the original EVX; parent is a planar rigid frame.
- * Failure preserves output. Nonzero parallel-road model family is unsupported. */
+ * Failure preserves output. */
 int cr_stock_exit_axis_single(const cr_stock_kdk_t *, float angle, const float parent[16],
                               cr_stock_exit_axis_t *out);
 int cr_stock_exit_axis_bifurcation(const cr_stock_kdk_t *, float angle, const float parent[16],
@@ -34,4 +34,11 @@ int cr_stock_exit_axis_linked_entry(const cr_stock_kdk_t *, float angle, const f
                                     cr_stock_exit_axis_t *out);
 int cr_stock_exit_axis_linked_exit(const cr_stock_kdk_t *, float angle, const float parent[16],
                                    cr_stock_exit_axis_t *out);
+/* 13719B8 parallel-road entrance of a second maneuver (predicate 13692C4):
+ * the first leg's route leaves a straight road to one side. One cubic of
+ * Bend1LengthParallelRoad + Shoulder2LengthParallelRoad moves the road by
+ * ParallelRoadDistance (side < 0: left) without turning it, split after the
+ * bend; Ramp2LengthParallelRoad follows straight. */
+int cr_stock_exit_axis_parallel_entry(const cr_stock_kdk_t *, int side, const float parent[16],
+                                      cr_stock_exit_axis_t *out);
 #endif

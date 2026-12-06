@@ -789,6 +789,218 @@ fail:
     memset(out, 0, sizeof(*out));
     return 0;
 }
+/* Proximity of the native contour cleanups (literals at EAB598, EAA46C). */
+static const float contour_proximity = 0.1f;
+/* Binary64 literal at EB3CB8. */
+static const double collinear_area = 0.1;
+/* The trailing loops of EAB37C and EAA070: from the end, a point within the
+ * proximity of its predecessor on both axes is dropped while more than two
+ * remain. */
+static void drop_near(cr_stock_kdk_path_t *path) {
+    for (size_t k = path->count - 1; k > 0 && path->count > 2; --k) {
+        cr_stock_kdk_point_t a = path->points[k - 1], b = path->points[k];
+        if (fabsf(b.x - a.x) <= contour_proximity && fabsf(b.y - a.y) <= contour_proximity) {
+            memmove(path->points + k, path->points + k + 1,
+                    (path->count - k - 1) * sizeof(path->points[0]));
+            --path->count;
+        }
+    }
+}
+/* EB3AC8: drops an interior point between its neighbours on both axes, at
+ * their height, whose triangle with them is below the proximity. */
+static void drop_collinear(cr_stock_kdk_path_t *path) {
+    for (size_t i = 1; i + 1 < path->count;) {
+        cr_stock_kdk_point_t a = path->points[i - 1], b = path->points[i], c = path->points[i + 1];
+        int between = ((a.x <= b.x && b.x <= c.x) || (a.x >= b.x && b.x >= c.x)) &&
+                      ((a.y <= b.y && b.y <= c.y) || (a.y >= b.y && b.y >= c.y)) && a.z == b.z &&
+                      b.z == c.z;
+        if (between) {
+            volatile float first = (c.y - a.y) * (b.x - a.x);
+            float twice = (b.y - a.y) * (c.x - a.x) - first;
+            if ((double)fabsf(twice) < collinear_area) {
+                memmove(path->points + i, path->points + i + 1,
+                        (path->count - i - 1) * sizeof(path->points[0]));
+                --path->count;
+                continue;
+            }
+        }
+        ++i;
+    }
+}
+/* EAA070 offset: one side contour of the shaft, cleaned up as native. */
+static int shaft_contour(const cr_stock_kdk_path_t *path, float offset, cr_stock_kdk_path_t *out) {
+    if (!miter(path, offset, out)) {
+        return 0;
+    }
+    drop_collinear(out);
+    drop_near(out);
+    return out->count >= 2;
+}
+/* The rails of EA9E84, walked from their ends: a step along `a` while its
+ * next point is no farther from the current `b` point than the reverse. */
+static int strip_back(cr_stock_kdk_arrow_t *out, size_t a, size_t ac, size_t b, size_t bc) {
+    size_t i = ac - 1, j = bc - 1;
+    while (i || j) {
+        if (!j || (i && distance_squared(out->vertices[a + i - 1], out->vertices[b + j]) <=
+                            distance_squared(out->vertices[a + i], out->vertices[b + j - 1]))) {
+            if (!emit(out, a + i - 1, b + j, a + i)) {
+                return 0;
+            }
+            --i;
+        } else {
+            if (!emit(out, a + i, b + j - 1, b + j)) {
+                return 0;
+            }
+            --j;
+        }
+    }
+    return 1;
+}
+static size_t contour_vertices(cr_stock_kdk_arrow_t *out, const cr_stock_kdk_path_t *path,
+                               float z) {
+    size_t offset = out->vertex_count;
+    if (path->count > CR_STOCK_KDK_ARROW_VERTICES - offset) {
+        return CR_STOCK_KDK_ARROW_VERTICES;
+    }
+    for (size_t i = 0; i < path->count; ++i) {
+        size_t k = i < out->body.count ? i : out->body.count - 1;
+        out->vertices[offset + i] = (cr_stock_kdk_point_t){path->points[i].x, path->points[i].y, z};
+        out->distances[offset + i] = out->body_distances[k];
+    }
+    out->vertex_count += path->count;
+    return offset;
+}
+int cr_stock_arrow_shaft_from_parameters(const cr_stock_kdk_path_t *body,
+                                         const cr_stock_kdk_point_t *tip, float width, float height,
+                                         float bevel, uint32_t color, cr_stock_kdk_arrow_t *out) {
+    static const unsigned char rear_faces[] = {0, 6, 1, 6, 7, 1, 1, 7, 2, 7, 8, 2, 8, 3, 2,
+                                               8, 4, 3, 9, 5, 8, 5, 4, 8, 6, 9, 8, 6, 8, 7};
+    cr_stock_kdk_path_t outer[2], inner[2];
+    size_t ur, ul, ol, ll, lr, orr, tail, start, i;
+    if (!out) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!body || !tip || body->count < 2 || body->count > CR_STOCK_KDK_MAX_POINTS ||
+        !isfinite(tip->x) || !isfinite(tip->y) || !isfinite(tip->z) || !isfinite(width) ||
+        !isfinite(height) || !isfinite(bevel) || bevel <= 0 || width <= 2 * bevel || height <= 0) {
+        goto fail;
+    }
+    for (i = 0; i < body->count; ++i) {
+        cr_stock_kdk_point_t p = body->points[i];
+        if (!isfinite(p.x) || !isfinite(p.y) || p.z != 0) {
+            goto fail;
+        }
+        out->body.points[i] = p;
+    }
+    out->body.count = body->count;
+    /* EAB37C cleans the body before choosing the builder. */
+    drop_near(&out->body);
+    drop_collinear(&out->body);
+    if (!body_distances(out) || !shaft_contour(&out->body, -width * .5f, &outer[0]) ||
+        !shaft_contour(&out->body, width * .5f, &outer[1]) ||
+        !shaft_contour(&outer[0], bevel, &inner[0]) ||
+        !shaft_contour(&outer[1], -bevel, &inner[1])) {
+        goto fail;
+    }
+    ur = contour_vertices(out, &inner[1], height + bevel);
+    ul = contour_vertices(out, &inner[0], height + bevel);
+    ol = contour_vertices(out, &outer[0], height);
+    ll = contour_vertices(out, &outer[0], 0);
+    lr = contour_vertices(out, &outer[1], 0);
+    orr = contour_vertices(out, &outer[1], height);
+    if (orr >= CR_STOCK_KDK_ARROW_VERTICES) {
+        goto fail;
+    }
+    for (i = 0; i < ol; ++i) {
+        out->normals[i] = (cr_stock_kdk_point_t){0, 0, 1};
+    }
+    if (!strip_back(out, ul, inner[0].count, ur, inner[1].count)) {
+        goto fail;
+    }
+    start = out->index_count;
+    if (!strip_back(out, ll, outer[0].count, ol, outer[0].count)) {
+        goto fail;
+    }
+    face_normals(out, start, out->index_count, ol, lr);
+    for (i = 0; i < outer[0].count; ++i) {
+        out->normals[ll + i] = out->normals[ol + i];
+    }
+    start = out->index_count;
+    if (!strip_back(out, orr, outer[1].count, lr, outer[1].count)) {
+        goto fail;
+    }
+    face_normals(out, start, out->index_count, lr, out->vertex_count);
+    for (i = 0; i < outer[1].count; ++i) {
+        out->normals[orr + i] = out->normals[lr + i];
+    }
+    if (!strip_back(out, ol, outer[0].count, ul, inner[0].count) ||
+        !strip_back(out, ur, inner[1].count, orr, outer[1].count)) {
+        goto fail;
+    }
+    {
+        /* The rear closure of the 3D arrow: the end of each contour, then
+         * the top edge moved back by the bevel at height and on the ground. */
+        cr_stock_kdk_point_t rear[10], back = {out->body.points[0].x - out->body.points[1].x,
+                                               out->body.points[0].y - out->body.points[1].y, 0};
+        if (!normalize(&back) || out->vertex_count + 10 > CR_STOCK_KDK_ARROW_VERTICES) {
+            goto fail;
+        }
+        cr_stock_kdk_point_t tl = out->vertices[ul], tr = out->vertices[ur];
+        cr_stock_kdk_point_t bl = {tl.x + bevel * back.x, tl.y + bevel * back.y, 0},
+                             br = {tr.x + bevel * back.x, tr.y + bevel * back.y, 0};
+        rear[0] = out->vertices[ll];
+        rear[1] = out->vertices[ol];
+        rear[2] = tl;
+        rear[3] = tr;
+        rear[4] = out->vertices[orr];
+        rear[5] = out->vertices[lr];
+        rear[6] = bl;
+        bl.z = height;
+        rear[7] = bl;
+        br.z = height;
+        rear[8] = br;
+        br.z = 0;
+        rear[9] = br;
+        tail = out->vertex_count;
+        for (i = 0; i < 10; ++i) {
+            out->vertices[tail + i] = rear[i];
+            out->distances[tail + i] = i < 6 ? 0 : -bevel;
+            out->normals[tail + i] = i < 2   ? out->normals[ol]
+                                     : i < 4 ? (cr_stock_kdk_point_t){0, 0, 1}
+                                     : i < 6 ? out->normals[lr]
+                                             : back;
+        }
+        out->vertex_count += 10;
+        for (i = 0; i < sizeof(rear_faces); i += 3) {
+            if (!emit(out, tail + rear_faces[i], tail + rear_faces[i + 1],
+                      tail + rear_faces[i + 2])) {
+                goto fail;
+            }
+        }
+    }
+    {
+        /* EA8C50 writes the head direction over the first lower right
+         * normal; here the tip is the unset one and the body lies at the
+         * height, as ExitView passes it. */
+        cr_stock_kdk_point_t last = out->body.points[out->body.count - 1],
+                             direction = {tip->x - last.x, tip->y - last.y, tip->z - height};
+        if (!normalize(&direction)) {
+            goto fail;
+        }
+        out->normals[lr] = direction;
+    }
+    for (i = 0; i < out->body.count; ++i) {
+        out->body.points[i].z = height;
+    }
+    out->tip = out->body.points[out->body.count - 1];
+    out->top_count = 0;
+    out->color = color;
+    return 1;
+fail:
+    memset(out, 0, sizeof(*out));
+    return 0;
+}
 int cr_stock_kdk_shaft_from_body(const cr_stock_kdk_t *doc, float scale,
                                  const cr_stock_kdk_path_t *body, cr_stock_kdk_arrow_t *out) {
     cr_stock_kdk_path_t left, right;

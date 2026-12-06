@@ -55,7 +55,7 @@ int cr_stock_exit_road_scene(const cr_stock_kdk_t *doc, const char *identifier, 
     }
     const cr_stock_kdk_entry_t *fill = cr_stock_kdk_find(doc, "RecommendedArrowFillColor");
     if (!cr_stock_exit_road_emit(doc, &road, &out->meshes) ||
-        !cr_stock_exit_road_markings(doc, &model.prepared[0], &collections[0], &out->markings) ||
+        !cr_stock_exit_road_markings(doc, &model, collections, count, &out->markings) ||
         !cr_stock_exit_road_arrows(doc, &model, collections, count, out->routes,
                                    &out->arrow_count) ||
         !cr_stock_exit_road_camera_center(doc, &model, &center) ||
@@ -75,8 +75,14 @@ int cr_stock_exit_road_scene(const cr_stock_kdk_t *doc, const char *identifier, 
     for (unsigned i = 0; i < out->arrow_count; ++i) {
         cr_stock_kdk_path_t body;
         arrow_body(&out->routes[i].body, &body);
-        if (!cr_stock_arrow_from_parameters(&body, &out->routes[i].tip, shaft, head_width,
-                                            arrow_height, bevel, color, &out->arrows[i]) ||
+        const cr_stock_exit_arrow_route_t *route = &out->routes[i];
+        int built =
+            route->head
+                ? cr_stock_arrow_from_parameters(&body, &route->tip, shaft, head_width,
+                                                 arrow_height, bevel, color, &out->arrows[i])
+                : cr_stock_arrow_shaft_from_parameters(&body, &route->tip, shaft, arrow_height,
+                                                       bevel, color, &out->arrows[i]);
+        if (!built ||
             !cr_stock_specular_prepare(&specular, out->camera.view, out->camera.normal,
                                        out->camera.view_projection, bgr, &out->uniforms[i])) {
             goto fail;

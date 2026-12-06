@@ -60,7 +60,8 @@ int cr_stock_exit_curve_build(float start, float length, float angle, float pivo
     const float factor = 0.390524297952652f, other = 0.6094757318496704f;
     const float radians = 0.017453292519943295f;
     if (!out || !rigid(parent) || !isfinite(start) || !isfinite(length) || length <= 0 ||
-        !isfinite(angle) || angle <= -180 || angle >= 360 || angle == 180 || !isfinite(pivot_x)) {
+        !isfinite(angle) || angle <= -180 || angle >= 720 || angle == 180 || angle == 540 ||
+        !isfinite(pivot_x)) {
         return 0;
     }
     c.p[0] = (cr_stock_kdk_point_t){0, start, 0};

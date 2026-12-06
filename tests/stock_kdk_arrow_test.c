@@ -142,6 +142,54 @@ static void scaled_geometry(const cr_stock_kdk_t *doc) {
     }
     assert(cr_stock_kdk_arrow_scale(doc, 12, 1) == 0); /* Required scale fields missing. */
 }
+/* EAA070 (ArrowMesh with the 3D flag clear) on the saved library: shaft
+ * 6.5, height 3, bevel 0.3, the tip unset as ExitView passes it. */
+static void native_shaft_vectors(void) {
+    static const unsigned short faces[] = {
+        4,  2,  5,  4,  1,  2,  4,  0,  1,  3,  0,  4,  10, 8,  11, 10, 7,  8,  9,  7,  10, 9,  6,
+        7,  16, 14, 17, 16, 13, 14, 15, 13, 16, 15, 12, 13, 7,  5,  8,  7,  4,  5,  7,  3,  4,  6,
+        3,  7,  1,  17, 2,  1,  16, 17, 1,  15, 16, 0,  15, 1,  18, 24, 19, 24, 25, 19, 19, 25, 20,
+        25, 26, 20, 26, 21, 20, 26, 22, 21, 27, 23, 26, 23, 22, 26, 24, 27, 26, 24, 26, 25};
+    static const struct {
+        unsigned index;
+        float vertex[3], normal[3];
+    } samples[] = {{0, {2.95f, 0, 3.3f}, {0, 0, 1}},
+                   {2, {-17.3614388f, 91.3192825f, 3.3f}, {0, 0, 1}},
+                   {7, {-3.25f, 49.2327766f, 3}, {-0.988273084f, -0.152696595f, 0}},
+                   {12, {3.25f, 0, 0}, {0.21681571f, -0.975670695f, -0.032522358f}},
+                   {13, {3.25f, 50.7672234f, 0}, {0.988273084f, 0.15269658f, 0}},
+                   {24, {-2.95f, -0.3f, 0}, {0, -1, 0}}};
+    static cr_stock_kdk_arrow_t shaft;
+    cr_stock_kdk_path_t body = {0};
+    const cr_stock_kdk_point_t unset = {0, 0, 0};
+    body.count = 3;
+    body.points[1] = (cr_stock_kdk_point_t){0, 50, 0};
+    body.points[2] = (cr_stock_kdk_point_t){-20, 90, 0};
+    assert(cr_stock_arrow_shaft_from_parameters(&body, &unset, 6.5f, 3, .3f, 0x123456, &shaft));
+    assert(shaft.vertex_count == 28 && shaft.index_count == sizeof(faces) / sizeof(faces[0]) &&
+           !memcmp(shaft.indices, faces, sizeof(faces)) && !shaft.top_count &&
+           shaft.color == 0x123456);
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
+        const cr_stock_kdk_point_t v = shaft.vertices[samples[i].index],
+                                   n = shaft.normals[samples[i].index];
+        assert(fabsf(v.x - samples[i].vertex[0]) < 1e-4f &&
+               fabsf(v.y - samples[i].vertex[1]) < 1e-4f &&
+               fabsf(v.z - samples[i].vertex[2]) < 1e-4f);
+        assert(fabsf(n.x - samples[i].normal[0]) < 1e-5f &&
+               fabsf(n.y - samples[i].normal[1]) < 1e-5f &&
+               fabsf(n.z - samples[i].normal[2]) < 1e-5f);
+    }
+    /* Near and collinear samples are dropped as native does: 22 vertices. */
+    body.count = 5;
+    body.points[1] = (cr_stock_kdk_point_t){0, .05f, 0};
+    body.points[2] = (cr_stock_kdk_point_t){0, 40, 0};
+    body.points[3] = (cr_stock_kdk_point_t){.02f, 40.03f, 0};
+    body.points[4] = (cr_stock_kdk_point_t){0, 80, 0};
+    assert(cr_stock_arrow_shaft_from_parameters(&body, &unset, 6.5f, 3, .3f, 0, &shaft) &&
+           shaft.vertex_count == 22 && shaft.index_count == 60);
+    assert(!cr_stock_arrow_shaft_from_parameters(&body, &unset, .6f, 3, .3f, 0, &shaft) &&
+           !shaft.vertex_count);
+}
 int main(void) {
     cr_stock_kdk_t *doc = NULL;
     size_t i;
@@ -208,5 +256,6 @@ int main(void) {
     scaled_geometry(doc);
     cr_stock_kdk_free(doc);
     native_width_vectors();
+    native_shaft_vectors();
     return 0;
 }

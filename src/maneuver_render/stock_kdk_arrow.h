@@ -55,6 +55,14 @@ int cr_stock_kdk_arrow_from_body(const cr_stock_kdk_t *doc, float scale,
 int cr_stock_arrow_from_parameters(const cr_stock_kdk_path_t *body, const cr_stock_kdk_point_t *tip,
                                    float width, float head_width, float height, float bevel,
                                    uint32_t color, cr_stock_kdk_arrow_t *out);
+/* ArrowMesh input without the 3D flag (EAA070): the beveled shaft along the
+ * body, open at its front end and below, with the rear closure of the 3D
+ * arrow. The body is cleaned as native (EAB37C, EB3AC8); `tip` is the unset
+ * head position ExitView passes, which only sets the first lower right normal
+ * (EA8C50) with the body at `height`. */
+int cr_stock_arrow_shaft_from_parameters(const cr_stock_kdk_path_t *body,
+                                         const cr_stock_kdk_point_t *tip, float width, float height,
+                                         float bevel, uint32_t color, cr_stock_kdk_arrow_t *out);
 /* Same open-bottom beveled shaft section, with closed cut ends and no head.
  * Used for animation windows that do not contain an arrow tip. */
 int cr_stock_kdk_shaft_from_body(const cr_stock_kdk_t *doc, float scale,

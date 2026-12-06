@@ -34,6 +34,9 @@ static void load(const native_model_scene_t *ref) {
     road.count = ref->strip_count;
     road.group_count = ref->group_count;
     memcpy(road.groups, ref->groups, sizeof(ref->groups));
+    for (unsigned g = 0; g < ref->group_count; ++g) {
+        road.group_legs[g] = ref->collections[g].leg;
+    }
     for (unsigned i = 0; i < ref->strip_count; ++i) {
         cr_stock_exit_road_strip_t *s = &road.strips[i];
         for (unsigned p = 0; p < 4; ++p) {
@@ -80,11 +83,19 @@ static void axes(const cr_stock_kdk_t *doc, const native_model_scene_t *ref) {
     cr_stock_exit_collection_t built[CR_EXIT_ROAD_GROUP_CAPACITY], c;
     unsigned count;
     assert(cr_stock_exit_road_axes(doc, &model, built, &count));
-    assert(count == ref->collection_count);
+    if (count != ref->collection_count) {
+        fprintf(stderr, "%s: %u/%u collections\n", ref->identifier, count, ref->collection_count);
+        assert(0);
+    }
     for (unsigned i = 0; i < count; ++i) {
         collection(ref, i, &c);
-        assert(built[i].leg == c.leg && built[i].first_row == c.first_row &&
-               built[i].last_row == c.last_row && built[i].axis.count == c.axis.count);
+        if (!(built[i].leg == c.leg && built[i].first_row == c.first_row &&
+              built[i].last_row == c.last_row && built[i].axis.count == c.axis.count)) {
+            fprintf(stderr, "%s collection %u: leg %u/%u rows %u-%u/%u-%u segments %u/%u\n",
+                    ref->identifier, i, built[i].leg, c.leg, built[i].first_row, c.first_row,
+                    built[i].last_row, c.last_row, built[i].axis.count, c.axis.count);
+            assert(0);
+        }
         for (unsigned g = 0; g < c.axis.count; ++g) {
             const cr_stock_exit_axis_segment_t *a = &built[i].axis.segments[g],
                                                *b = &c.axis.segments[g];
@@ -96,9 +107,18 @@ static void axes(const cr_stock_kdk_t *doc, const native_model_scene_t *ref) {
                     assert(0);
                 }
             }
-            assert(near(a->nominal_length, b->nominal_length) && a->depth == b->depth &&
-                   a->source_mark == b->source_mark && a->stage_begin == b->stage_begin &&
-                   a->stage_end == b->stage_end);
+            if (!(near(a->nominal_length, b->nominal_length) && a->depth == b->depth &&
+                  a->source_mark == b->source_mark && a->stage_begin == b->stage_begin &&
+                  a->stage_end == b->stage_end)) {
+                fprintf(stderr,
+                        "%s collection %u segment %u: length %g/%g depth %u/%u mark %u/%u "
+                        "stages %u-%u/%u-%u\n",
+                        ref->identifier, i, g, a->nominal_length, b->nominal_length,
+                        (unsigned)a->depth, (unsigned)b->depth, (unsigned)a->source_mark,
+                        (unsigned)b->source_mark, (unsigned)a->stage_begin,
+                        (unsigned)b->stage_begin, (unsigned)a->stage_end, (unsigned)b->stage_end);
+                assert(0);
+            }
         }
     }
 }
@@ -111,7 +131,7 @@ static void produce(const cr_stock_kdk_t *doc, const native_model_scene_t *ref) 
     memset(&built, 0, sizeof(built));
     for (unsigned i = 0; i < ref->collection_count; ++i) {
         collection(ref, i, &c);
-        assert(cr_stock_exit_road_collection(doc, &model.prepared[0], &c, &built));
+        assert(cr_stock_exit_road_collection(doc, &model.prepared[c.leg], &c, &built));
     }
     assert(built.count == road.count && built.group_count == road.group_count);
     for (unsigned g = 0; g < road.group_count; ++g) {
@@ -137,8 +157,8 @@ static void produce(const cr_stock_kdk_t *doc, const native_model_scene_t *ref) 
         }
     }
     cr_stock_exit_road_t copy = built;
-    c.last_row = model.prepared[0].row_count;
-    assert(!cr_stock_exit_road_collection(doc, &model.prepared[0], &c, &copy));
+    c.last_row = model.prepared[c.leg].row_count;
+    assert(!cr_stock_exit_road_collection(doc, &model.prepared[c.leg], &c, &copy));
     assert(copy.count == built.count && copy.group_count == built.group_count);
 }
 static unsigned compare_mesh(const native_model_scene_t *ref, unsigned slot,
@@ -181,12 +201,12 @@ static unsigned compare(const native_model_scene_t *ref) {
     return vertices;
 }
 static cr_stock_exit_markings_t markings;
-/* Ramp and triangle markings from the C model and the C prefix collection. */
+/* Ramp and triangle markings from the C model and the C collections. */
 static unsigned compare_markings(const cr_stock_kdk_t *doc, const native_model_scene_t *ref) {
     cr_stock_exit_collection_t built[CR_EXIT_ROAD_GROUP_CAPACITY];
     unsigned count;
     assert(cr_stock_exit_road_axes(doc, &model, built, &count));
-    assert(cr_stock_exit_road_markings(doc, &model.prepared[0], &built[0], &markings));
+    assert(cr_stock_exit_road_markings(doc, &model, built, count, &markings));
     return compare_mesh(ref, 100, &markings.ramp, NATIVE_RAMP_MARKING) +
            compare_mesh(ref, 101, &markings.triangle, NATIVE_TRIANGLE_MARKING);
 }
@@ -219,6 +239,7 @@ static unsigned compare_arrows(const cr_stock_kdk_t *doc, const native_model_sce
             }
         }
         assert(near(c->tip.x, ref->arrows[a].tip[0]) && near(c->tip.y, ref->arrows[a].tip[1]));
+        assert(c->head == (int)ref->arrows[a].head);
         points += c->body.count;
     }
     return points;
@@ -268,7 +289,7 @@ static unsigned compare_scene(const cr_stock_kdk_t *doc, const native_model_scen
     }
     assert(cr_stock_exit_road_scene(doc, ref->identifier, 210, 153, &scene));
     assert(cr_stock_exit_road_axes(doc, &model, built, &count));
-    assert(cr_stock_exit_road_markings(doc, &model.prepared[0], &built[0], &markings));
+    assert(cr_stock_exit_road_markings(doc, &model, built, count, &markings));
     cr_stock_exit_road_scene_layers(&scene, layers);
     static const struct {
         unsigned slot, texture;
@@ -291,9 +312,13 @@ static unsigned compare_scene(const cr_stock_kdk_t *doc, const native_model_scen
     same_mesh(ref->identifier, &scene.markings.triangle, &markings.triangle);
     assert(scene.arrow_count == ref->arrow_count);
     for (unsigned a = 0; a < scene.arrow_count; ++a) {
+        /* A headless route into a linked maneuver ends at its body. */
+        const cr_stock_exit_arrow_route_t *route = &scene.routes[a];
+        cr_stock_kdk_point_t end =
+            route->head ? route->tip : route->body.points[route->body.count - 1];
         assert(scene.arrows[a].vertex_count && scene.arrows[a].color == 0x61b2f0 &&
-               scene.arrows[a].tip.x == scene.routes[a].tip.x &&
-               scene.arrows[a].tip.y == scene.routes[a].tip.y);
+               near(scene.arrows[a].tip.x, end.x) && near(scene.arrows[a].tip.y, end.y));
+        assert(route->head ? scene.arrows[a].top_count > 0 : !scene.arrows[a].top_count);
     }
     /* The native still camera is the configured pose moved along x only. */
     const cr_stock_kdk_entry_t *eye = cr_stock_kdk_find(doc, "CameraPosition");

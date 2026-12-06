@@ -115,3 +115,47 @@ int cr_stock_exit_axis_linked_exit(const cr_stock_kdk_t *doc, float bend, const 
     return size(doc, "Bend2Length", &first) && size(doc, "ExitLength", &last) &&
            pair(first, last, bend, parent, out);
 }
+int cr_stock_exit_axis_parallel_entry(const cr_stock_kdk_t *doc, int side, const float parent[16],
+                                      cr_stock_exit_axis_t *out) {
+    /* Original binary32 arm fractions of the straight constructor. */
+    const float factor = 0.390524297952652f, other = 0.6094757318496704f;
+    static const char *const names[CR_EXIT_AXIS_SEGMENTS] = {
+        "Bend1LengthParallelRoad", "Shoulder2LengthParallelRoad", "Ramp2LengthParallelRoad"};
+    cr_stock_exit_axis_t result = {0};
+    cr_stock_exit_curve_t whole;
+    float lengths[CR_EXIT_AXIS_SEGMENTS], distance, frame[16];
+    if (!out || !parent || !side) {
+        return 0;
+    }
+    for (unsigned i = 0; i < CR_EXIT_AXIS_SEGMENTS; ++i) {
+        if (!size(doc, names[i], &lengths[i])) {
+            return 0;
+        }
+    }
+    if (!size(doc, "ParallelRoadDistance", &distance)) {
+        return 0;
+    }
+    float total = lengths[0] + lengths[1], x = side < 0 ? -distance : distance;
+    const float local[4][2] = {{0, 0}, {0, factor * total}, {x, other * total}, {x, total}};
+    for (unsigned i = 0; i < 4; ++i) {
+        whole.p[i] = (cr_stock_kdk_point_t){
+            parent[0] * local[i][0] + parent[1] * local[i][1] + parent[3],
+            parent[4] * local[i][0] + parent[5] * local[i][1] + parent[7], 0};
+    }
+    if (!cr_stock_exit_curve_split(&whole, lengths[0] / total, &result.segments[0].curve,
+                                   &result.segments[1].curve) ||
+        !cr_stock_exit_curve_end_frame(&result.segments[1].curve, frame) ||
+        !cr_stock_exit_curve_build(0, lengths[2], 0, 0, frame, &result.segments[2].curve)) {
+        return 0;
+    }
+    for (unsigned i = 0; i < CR_EXIT_AXIS_SEGMENTS; ++i) {
+        result.segments[i].nominal_length = lengths[i];
+        result.segments[i].depth = CR_EXIT_CURVE_BEND_DEPTH;
+        result.segments[i].stage_begin = i;
+        result.segments[i].stage_end = i + 1;
+    }
+    result.segments[1].source_mark = 1; /* Raw native +3C metadata, not a lane role. */
+    result.count = CR_EXIT_AXIS_SEGMENTS;
+    *out = result;
+    return 1;
+}

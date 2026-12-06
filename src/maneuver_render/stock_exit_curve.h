@@ -8,8 +8,10 @@ typedef struct {
 /* Native 137AE5C + EB0438. Positive angle bends to the right. Parent is a
  * row-major rigid planar transform; pivot is (pivot_x, start+length/2).
  * Length is the configured nominal length, not measured curve arc length.
- * Finite angles strictly between -180 and 360 degrees, except 180, are
- * supported. Values above 180 preserve the original OEM angle representation.
+ * Finite angles strictly between -180 and 720 degrees, except the half
+ * turns 180 and 540, are supported. Values above 180 preserve the original
+ * OEM angle representation; a second leg after a parallel road passes the
+ * sum of two such angles unwrapped, whose binary32 sine at 360 is not zero.
  * Output is unchanged on failure. Input/output aliasing is safe. */
 int cr_stock_exit_curve_build(float start, float length, float angle, float pivot_x,
                               const float parent[16], cr_stock_exit_curve_t *out);

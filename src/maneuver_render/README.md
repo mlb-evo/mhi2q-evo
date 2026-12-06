@@ -148,8 +148,10 @@ it uses. XYZ positions remain in the stock Z-up coordinate system.
 `stock_exit_road.c/h` draws stock ExitView road strips into the stock mesh
 slots, as the P5092 scene builder does: road and HOV lanes, between, ramp and
 kind 10 markings, lane transitions and borders. `cr_stock_exit_road_axes` builds
-the axis collections of an ordinary single-leg identifier model (prefix, then one
-branch per direction); `cr_stock_exit_road_collection` turns each collection into
+the axis collections of an identifier model (prefix, then one branch per
+direction; for a linked maneuver, two exits in succession, the first leg's
+route direction becomes the second leg's entrance, followed by the second
+leg's branches); `cr_stock_exit_road_collection` turns each collection into
 strips with the edge offset and band vector of its rows and boundary events;
 `cr_stock_exit_road_markings` draws the ramp and triangle event markings,
 `cr_stock_exit_road_arrows` collects the 3D arrow bodies and tips of the
@@ -157,9 +159,14 @@ recommended (or, when present, forced) rows, `cr_stock_exit_road_center`
 gives each stage's camera centre and `cr_stock_exit_road_camera_center` the
 still camera's offset.
 Repeating textures continue along the prefix and then along each branch from the
-prefix end. `scripts/test_stock_exit_road.sh` checks the collections, strips and
-every slot of 97 identifiers, including 90-degree turns, against the stock
-build chain
+prefix end; the second leg continues from the end of its entrance. Each leg
+draws its event markings along its own entrance. The first leg's arrow into a
+linked maneuver ends at the prefix without a head: native builds it with the
+3D flag clear (EAA070, `cr_stock_arrow_shaft_from_parameters`), an open
+beveled shaft with the 3D rear closure, and the second leg's arrow continues
+from there. `scripts/test_stock_exit_road.sh` checks the collections, strips
+and every slot of 129 identifiers, including 90-degree turns and 32 linked
+maneuvers, against the stock build chain
 (`tools/firmware/emulate_p5092_exit_model_scene.py`), together with the arrow
 bodies, stage centres and the native still camera.
 

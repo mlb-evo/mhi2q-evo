@@ -282,58 +282,125 @@ static int prefix_axis(const cr_stock_kdk_t *doc, cr_stock_exit_axis_t *out) {
     *out = result;
     return 1;
 }
+/* A2532C: the direction's first and last record. */
+static int direction_rows(const cp_exit_leg_t *leg, unsigned direction, unsigned *first,
+                          unsigned *last) {
+    int found = 0;
+    for (unsigned r = 0; r < leg->record_count; ++r) {
+        if (leg->records[r].direction == direction) {
+            if (!found) {
+                *first = r;
+            }
+            *last = r;
+            found = 1;
+        }
+    }
+    return found;
+}
+static int leg_valid(const cp_exit_leg_t *leg, const cp_exit_prepared_t *prepared) {
+    return leg->record_count && !leg->extra_count && prepared->row_count == leg->record_count &&
+           !(leg->header & (CP_EXIT_HEADER_BIT1 | CP_EXIT_HEADER_BIT2)) && leg->direction_count &&
+           leg->direction_count <= CP_EXIT_MODEL_DIRECTION_CAPACITY;
+}
+/* 13692C4: the route leaves a straight road to the bifurcation side. */
+static int parallel_road(const cp_exit_leg_t *leg) {
+    if (leg->direction_count != 2 || leg->directions[1] - leg->directions[0] != 1) {
+        return 0;
+    }
+    if (leg->directions[0] == CP_EXIT_DIRECTION_STRAIGHT &&
+        leg->recommended == CP_EXIT_DIRECTION_BIFURCATION_RIGHT) {
+        return 1;
+    }
+    if (leg->directions[1] == CP_EXIT_DIRECTION_STRAIGHT &&
+        leg->recommended == CP_EXIT_DIRECTION_BIFURCATION_LEFT) {
+        return -1;
+    }
+    return 0;
+}
+/* OEM [0,360) angle of two successive turns. */
+/* A26678: exactly bifurcation left, then right. */
+/* A first leg whose directions are exactly bifurcation left then right
+ * takes the bifurcation angles. Only a single maneuver also takes the
+ * one-segment bifurcation axes; a linked one keeps the exit axes, and its
+ * second leg the exit angles. */
+static int bifurcation(const cp_exit_leg_t *leg) {
+    return leg->direction_count == 2 && leg->directions[0] == CP_EXIT_DIRECTION_BIFURCATION_LEFT &&
+           leg->directions[1] == CP_EXIT_DIRECTION_BIFURCATION_RIGHT;
+}
 int cr_stock_exit_road_axes(const cr_stock_kdk_t *doc, const cp_exit_model_t *model,
                             cr_stock_exit_collection_t out[CR_EXIT_ROAD_GROUP_CAPACITY],
                             unsigned *count) {
     cr_stock_exit_collection_t result[CR_EXIT_ROAD_GROUP_CAPACITY];
-    float frame[16];
-    if (!model || !out || !count || model->result != CP_EXIT_MODEL_OK || model->leg_count != 1) {
+    float frame[16], linked_frame[16];
+    if (!model || !out || !count || model->result != CP_EXIT_MODEL_OK || !model->leg_count ||
+        model->leg_count > CP_EXIT_MODEL_LEG_CAPACITY) {
         return 0;
     }
-    const cp_exit_leg_t *leg = &model->legs[0];
-    const cp_exit_prepared_t *prepared = &model->prepared[0];
-    if (!leg->record_count || leg->extra_count || prepared->row_count != leg->record_count ||
-        (leg->header & (CP_EXIT_HEADER_BIT1 | CP_EXIT_HEADER_BIT2)) || !leg->direction_count ||
-        leg->direction_count > CP_EXIT_MODEL_DIRECTION_CAPACITY) {
+    const cp_exit_leg_t *leg = &model->legs[0], *second = &model->legs[1];
+    int linked = model->leg_count == 2;
+    if (!leg_valid(leg, &model->prepared[0]) ||
+        (linked && (!leg_valid(second, &model->prepared[1]) || leg->recommended < 0)) ||
+        1 + leg->direction_count + (linked ? second->direction_count : 0) >
+            CR_EXIT_ROAD_GROUP_CAPACITY) {
         return 0;
     }
     memset(result, 0, sizeof(result));
-    result[0].last_row = prepared->row_count - 1;
+    result[0].last_row = model->prepared[0].row_count - 1;
     if (!prefix_axis(doc, &result[0].axis) ||
         !cr_stock_exit_curve_end_frame(&result[0].axis.segments[CR_EXIT_AXIS_SEGMENTS - 1].curve,
                                        frame)) {
         return 0;
     }
-    /* A26678: exactly bifurcation left, then right. */
-    int bifurcation = leg->direction_count == 2 &&
-                      leg->directions[0] == CP_EXIT_DIRECTION_BIFURCATION_LEFT &&
-                      leg->directions[1] == CP_EXIT_DIRECTION_BIFURCATION_RIGHT;
+    /* 13795F8: the first leg's branches in direction order; with a second
+     * maneuver, its route direction is that leg's entrance, then the second
+     * leg's branches leave from the entrance's end. */
+    unsigned n = 1;
+    int side = 0;
+    float turn = 0;
     for (unsigned d = 0; d < leg->direction_count; ++d) {
-        cr_stock_exit_collection_t *c = &result[1 + d];
+        cr_stock_exit_collection_t *c = &result[n++];
         unsigned direction = leg->directions[d];
         float angle;
-        int first = -1, last = -1;
-        /* A2532C: the direction's first and last record. */
-        for (unsigned r = 0; r < leg->record_count; ++r) {
-            if (leg->records[r].direction == direction) {
-                if (first < 0) {
-                    first = (int)r;
-                }
-                last = (int)r;
-            }
-        }
-        if (first < 0 ||
-            !(bifurcation ? cr_stock_exit_bifurcation_angle(doc, direction, &angle)
-                          : cr_stock_exit_direction_angle(doc, direction, &angle)) ||
-            !(bifurcation ? cr_stock_exit_axis_bifurcation(doc, angle, frame, &c->axis)
-                          : cr_stock_exit_axis_single(doc, angle, frame, &c->axis))) {
+        if (!(bifurcation(leg) ? cr_stock_exit_bifurcation_angle(doc, direction, &angle)
+                               : cr_stock_exit_direction_angle(doc, direction, &angle))) {
             return 0;
         }
-        c->first_row = (unsigned)first;
-        c->last_row = (unsigned)last;
+        if (linked && direction == (unsigned)leg->recommended) {
+            c->leg = 1;
+            c->first_row = 0;
+            c->last_row = model->prepared[1].row_count - 1;
+            side = parallel_road(leg);
+            if (!(side ? cr_stock_exit_axis_parallel_entry(doc, side, frame, &c->axis)
+                       : cr_stock_exit_axis_linked_entry(doc, angle, frame, &c->axis)) ||
+                !cr_stock_exit_curve_end_frame(&c->axis.segments[c->axis.count - 1].curve,
+                                               linked_frame)) {
+                return 0;
+            }
+            /* The parallel road keeps its heading: the second leg's
+             * branches add the route angle to their own, unwrapped. */
+            turn = side ? angle : 0;
+            continue;
+        }
+        if (!direction_rows(leg, direction, &c->first_row, &c->last_row) ||
+            !(bifurcation(leg) && !linked
+                  ? cr_stock_exit_axis_bifurcation(doc, angle, frame, &c->axis)
+                  : cr_stock_exit_axis_single(doc, angle, frame, &c->axis))) {
+            return 0;
+        }
+    }
+    for (unsigned d = 0; linked && d < second->direction_count; ++d) {
+        cr_stock_exit_collection_t *c = &result[n++];
+        unsigned direction = second->directions[d];
+        float angle;
+        c->leg = 1;
+        if (!direction_rows(second, direction, &c->first_row, &c->last_row) ||
+            !cr_stock_exit_direction_angle(doc, direction, &angle) ||
+            !cr_stock_exit_axis_linked_exit(doc, angle + turn, linked_frame, &c->axis)) {
+            return 0;
+        }
     }
     memcpy(out, result, sizeof(result));
-    *count = 1 + leg->direction_count;
+    *count = n;
     return 1;
 }
 int cr_stock_exit_road_collection(const cr_stock_kdk_t *doc, const cp_exit_prepared_t *prepared,
@@ -348,8 +415,8 @@ int cr_stock_exit_road_collection(const cr_stock_kdk_t *doc, const cp_exit_prepa
                     {CP_EXIT_STYLE_KIND, CR_EXIT_BAND_KIND_10}};
     road_config_t cfg;
     if (!road || !prepared || !c || !c->axis.count || c->axis.count > CR_EXIT_AXIS_SEGMENTS ||
-        c->leg || c->first_row > c->last_row || c->last_row >= prepared->row_count ||
-        road->group_count == CR_EXIT_ROAD_GROUP_CAPACITY ||
+        c->leg >= CP_EXIT_MODEL_LEG_CAPACITY || c->first_row > c->last_row ||
+        c->last_row >= prepared->row_count || road->group_count == CR_EXIT_ROAD_GROUP_CAPACITY ||
         c->axis.count > CR_EXIT_ROAD_STRIP_CAPACITY - road->count || !config(doc, &cfg)) {
         return 0;
     }
@@ -391,6 +458,7 @@ int cr_stock_exit_road_collection(const cr_stock_kdk_t *doc, const cp_exit_prepa
         }
     }
     road->count += count;
+    road->group_legs[road->group_count] = c->leg;
     road->groups[road->group_count++] = count;
     return 1;
 }
@@ -401,6 +469,9 @@ static int valid(const cr_stock_exit_road_t *road) {
         return 0;
     }
     for (unsigned g = 0; g < road->group_count; ++g) {
+        if (road->group_legs[g] >= CP_EXIT_MODEL_LEG_CAPACITY || (!g && road->group_legs[g])) {
+            return 0;
+        }
         total += road->groups[g];
     }
     if (total != road->count) {
@@ -442,10 +513,15 @@ int cr_stock_exit_road_emit(const cr_stock_kdk_t *doc, const cr_stock_exit_road_
     if (!road || !valid(road) || !config(doc, &cfg)) {
         return 0;
     }
-    float prefix_road = 0, prefix_marking = 0;
+    /* V offsets where each leg's groups start: the prefix end, and for the
+     * second leg the end of its entrance, its first group. */
+    float road_start[CP_EXIT_MODEL_LEG_CAPACITY] = {0},
+          marking_start[CP_EXIT_MODEL_LEG_CAPACITY] = {0};
+    int entered[CP_EXIT_MODEL_LEG_CAPACITY] = {0};
     unsigned first = 0;
     for (unsigned g = 0; g < road->group_count; ++g) {
-        float road_offset = prefix_road, marking_offset = prefix_marking;
+        unsigned leg = road->group_legs[g];
+        float road_offset = road_start[leg], marking_offset = marking_start[leg];
         if (!group(&cfg, road, first, road->groups[g], road_kinds, road_slots, 2, &road_offset,
                    out) ||
             !group(&cfg, road, first, road->groups[g], marking_kinds, marking_slots, 3,
@@ -453,8 +529,15 @@ int cr_stock_exit_road_emit(const cr_stock_kdk_t *doc, const cr_stock_exit_road_
             goto fail;
         }
         if (!g) {
-            prefix_road = road_offset;
-            prefix_marking = marking_offset;
+            for (unsigned l = 0; l < CP_EXIT_MODEL_LEG_CAPACITY; ++l) {
+                road_start[l] = road_offset;
+                marking_start[l] = marking_offset;
+            }
+            entered[0] = 1;
+        } else if (!entered[leg]) {
+            road_start[leg] = road_offset;
+            marking_start[leg] = marking_offset;
+            entered[leg] = 1;
         }
         first += road->groups[g];
     }
@@ -563,25 +646,16 @@ static int marking(const road_config_t *cfg, const cr_stock_exit_axis_t *path, f
     }
     return 1;
 }
-int cr_stock_exit_road_markings(const cr_stock_kdk_t *doc, const cp_exit_prepared_t *prepared,
-                                const cr_stock_exit_collection_t *prefix,
-                                cr_stock_exit_markings_t *out) {
-    road_config_t cfg;
-    marking_config_t m;
-    float share;
-    if (!out) {
+/* 137566C for one leg's events along its entrance path. */
+static int leg_markings(const road_config_t *cfg, const marking_config_t *m, float share,
+                        const cp_exit_prepared_t *prepared, const cr_stock_exit_axis_t *path,
+                        cr_stock_exit_markings_t *out) {
+    if (!path->count || path->count > CR_EXIT_AXIS_SEGMENTS ||
+        prepared->event_count > CP_EXIT_MODEL_EVENT_CAPACITY) {
         return 0;
     }
-    out->ramp.vertex_count = out->ramp.index_count = 0;
-    out->triangle.vertex_count = out->triangle.index_count = 0;
-    if (!prepared || !prefix || prefix->leg || !prefix->axis.count ||
-        prefix->axis.count > CR_EXIT_AXIS_SEGMENTS ||
-        prepared->event_count > CP_EXIT_MODEL_EVENT_CAPACITY || !config(doc, &cfg) ||
-        !marking_config(doc, &m) || !ramp_share(&cfg, &m, &share)) {
-        return 0;
-    }
-    /* The ramp path: the prefix's last marked segment alone. */
-    cr_stock_exit_axis_t shoulder = {1, {prefix->axis.segments[marked(&prefix->axis)]}};
+    /* The ramp path: the entrance's last marked segment alone. */
+    cr_stock_exit_axis_t shoulder = {1, {path->segments[marked(path)]}};
     for (unsigned i = 0; i < prepared->event_count; ++i) {
         const cp_exit_event_t *e = &prepared->events[i];
         int ok = 1;
@@ -591,21 +665,53 @@ int cr_stock_exit_road_markings(const cr_stock_kdk_t *doc, const cp_exit_prepare
         }
         if (e->row < 0 || (unsigned)e->row >= prepared->row_count || e->first_stage < 0 ||
             e->last_stage < 0) {
-            goto fail;
+            return 0;
         }
         const cp_exit_row_t *row = &prepared->rows[e->row];
         float a = row_position(row, (unsigned)e->first_stage) + e->position;
         float b = row_position(row, (unsigned)e->last_stage) + e->position;
         if (e->style == CP_EXIT_STYLE_BRANCH_BOUNDARY) {
-            ok = marking(&cfg, &prefix->axis, a, b, m.triangle_length, m.triangle_width, 0,
-                         m.triangle_length, &out->triangle);
-        } else if (m.ramps) {
-            float length = share * m.shoulder;
-            ok = marking(&cfg, &shoulder, a, b, length, m.ramp_width, -length,
-                         e->style == CP_EXIT_STYLE_EDGE_FORK_BRANCH ? cfg.ramp : cfg.between,
+            ok = marking(cfg, path, a, b, m->triangle_length, m->triangle_width, 0,
+                         m->triangle_length, &out->triangle);
+        } else if (m->ramps) {
+            float length = share * m->shoulder;
+            ok = marking(cfg, &shoulder, a, b, length, m->ramp_width, -length,
+                         e->style == CP_EXIT_STYLE_EDGE_FORK_BRANCH ? cfg->ramp : cfg->between,
                          &out->ramp);
         }
         if (!ok) {
+            return 0;
+        }
+    }
+    return 1;
+}
+int cr_stock_exit_road_markings(const cr_stock_kdk_t *doc, const cp_exit_model_t *model,
+                                const cr_stock_exit_collection_t *collections, unsigned count,
+                                cr_stock_exit_markings_t *out) {
+    road_config_t cfg;
+    marking_config_t m;
+    float share;
+    if (!out) {
+        return 0;
+    }
+    out->ramp.vertex_count = out->ramp.index_count = 0;
+    out->triangle.vertex_count = out->triangle.index_count = 0;
+    if (!model || !collections || !count || collections[0].leg || !model->leg_count ||
+        model->leg_count > CP_EXIT_MODEL_LEG_CAPACITY || !config(doc, &cfg) ||
+        !marking_config(doc, &m) || !ramp_share(&cfg, &m, &share)) {
+        return 0;
+    }
+    /* Each leg along its entrance: the prefix, then the first collection of
+     * the second leg, which enters it. */
+    for (unsigned leg = 0; leg < model->leg_count; ++leg) {
+        const cr_stock_exit_collection_t *entrance = NULL;
+        for (unsigned i = 0; i < count && !entrance; ++i) {
+            if (collections[i].leg == leg) {
+                entrance = &collections[i];
+            }
+        }
+        if (!entrance ||
+            !leg_markings(&cfg, &m, share, &model->prepared[leg], &entrance->axis, out)) {
             goto fail;
         }
     }
@@ -679,53 +785,77 @@ int cr_stock_exit_road_arrows(const cr_stock_kdk_t *doc, const cp_exit_model_t *
         return 0;
     }
     *arrow_count = 0;
-    if (!out || !model || !model->leg_count || !collections || !count || collections[0].leg ||
-        !arrow_profile(doc) || !config(doc, &cfg) || !scalar(doc, "ArrowLength", &length) ||
-        !scalar(doc, "ArrowHeadLength", &head)) {
+    if (!out || !model || !model->leg_count || model->leg_count > CP_EXIT_MODEL_LEG_CAPACITY ||
+        !collections || !count || collections[0].leg || !arrow_profile(doc) || !config(doc, &cfg) ||
+        !scalar(doc, "ArrowLength", &length) || !scalar(doc, "ArrowHeadLength", &head)) {
         return 0;
     }
-    const cp_exit_leg_t *leg = &model->legs[0];
-    const cp_exit_prepared_t *prepared = &model->prepared[0];
-    if (prepared->row_count != leg->record_count) {
-        return 0;
-    }
-    /* 13691F0: a forced row anywhere. */
+    /* 13691F0: a forced row on any leg. */
     int forced = 0;
-    for (unsigned r = 0; r < leg->record_count; ++r) {
-        forced |= leg->records[r].forced;
+    for (unsigned l = 0; l < model->leg_count; ++l) {
+        if (model->prepared[l].row_count != model->legs[l].record_count) {
+            return 0;
+        }
+        for (unsigned r = 0; r < model->legs[l].record_count; ++r) {
+            forced |= model->legs[l].records[r].forced;
+        }
+    }
+    /* The second leg's entrance: its first collection, on the first leg's
+     * route (13735D8 matches it by the linked direction). */
+    unsigned entrance = count;
+    for (unsigned c = 1; c < count && entrance == count; ++c) {
+        if (collections[c].leg) {
+            entrance = c;
+        }
+    }
+    if ((model->leg_count > 1) != (entrance < count)) {
+        return 0;
     }
     float step = pitch(&cfg);
     unsigned n = 0;
-    for (unsigned r = 0; r < prepared->row_count; ++r) {
-        const cp_exit_record_t *record = &leg->records[r];
-        const cp_exit_row_t *row = &prepared->rows[r];
-        if (!record->recommended || (forced && !record->forced)) {
-            continue;
-        }
-        if (n == CR_EXIT_ROAD_ARROW_CAPACITY) {
-            return 0;
-        }
-        cr_stock_exit_arrow_route_t *arrow = &out[n];
-        int done = 0;
-        arrow->row = r;
-        arrow->body.count = 0;
-        if (!arrow_collection(&collections[0], row, step, 0, head, arrow, &done)) {
-            return 0;
-        }
-        /* The branch collections of the row's direction (A2557C +24). */
-        for (unsigned c = 1; c < count; ++c) {
-            if (collections[c].leg || collections[c].axis.count == 0 ||
-                prepared->rows[collections[c].first_row].direction != row->direction) {
+    /* 13737AC: the recommended rows of each leg in order, each along its own
+     * leg (13735D8): the first leg along the prefix, the second along its
+     * entrance, then the branch of the row's direction up to ArrowLength. */
+    for (unsigned l = 0; l < model->leg_count; ++l) {
+        const cp_exit_leg_t *leg = &model->legs[l];
+        const cp_exit_prepared_t *prepared = &model->prepared[l];
+        for (unsigned r = 0; r < prepared->row_count; ++r) {
+            const cp_exit_record_t *record = &leg->records[r];
+            const cp_exit_row_t *row = &prepared->rows[r];
+            if (!record->recommended || (forced && !record->forced)) {
                 continue;
             }
-            if (!arrow_collection(&collections[c], row, step, length, head, arrow, &done)) {
+            if (n == CR_EXIT_ROAD_ARROW_CAPACITY) {
                 return 0;
             }
+            cr_stock_exit_arrow_route_t *arrow = &out[n];
+            int done = 0;
+            memset(arrow, 0, sizeof(*arrow));
+            arrow->leg = l;
+            arrow->row = r;
+            if (!arrow_collection(&collections[l ? entrance : 0], row, step, 0, head, arrow,
+                                  &done)) {
+                return 0;
+            }
+            /* The branch collections of the row's direction on its leg (A2557C +24). */
+            for (unsigned c = 1; c < count; ++c) {
+                if (c == entrance || collections[c].leg != l || collections[c].axis.count == 0 ||
+                    prepared->rows[collections[c].first_row].direction != row->direction) {
+                    continue;
+                }
+                if (!arrow_collection(&collections[c], row, step, length, head, arrow, &done)) {
+                    return 0;
+                }
+            }
+            /* Only the first leg's route into a linked maneuver ends without
+             * a head: native passes it to ArrowMesh with its 3D flag clear
+             * and the tip unset. */
+            if (!done && (l || model->leg_count == 1 || row->direction != leg->recommended)) {
+                return 0;
+            }
+            arrow->head = done;
+            ++n;
         }
-        if (!done) {
-            return 0;
-        }
-        ++n;
     }
     *arrow_count = n;
     return 1;

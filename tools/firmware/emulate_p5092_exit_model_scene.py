@@ -18,7 +18,9 @@ arrow only on recommended lanes. Meshes are read from the builders that
 coordinates are accumulated along each road collection, as the stock strip
 passes do. Each strip object (segment, edge offsets, band vector) and each
 strip and border pass over it are recorded as well. Bifurcations are laid out
-by the stock axis rebuild. Single maneuvers only (one leg). The fixture output
+by the stock axis rebuild. Linked maneuvers (two legs) are built too: the
+rebuild stores the second leg's branches in a second vector after the first
+leg's. The fixture output
 is tests/exit_model_scene_native.h. Local saved firmware; no HU, GPU or live
 admission.
 """
@@ -34,14 +36,21 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.firmware.inspect_p5092_wireless_path import SavedELF
 from tools.firmware.emulate_p5092_exit_identifier import (
-    run as decode, OBJECT, MODEL_OFFSET, DESCRIPTOR_OFFSET, NATIVE_SUCCESS)
+    run as decode, OBJECT, NATIVE_SUCCESS)
 from tools.firmware.emulate_p5092_exit_axis_layout import (
     apply_config, rows as segments, PATHFINDER_SHA256, COLLECTION_INIT)
 from tools.firmware.emulate_p5092_exit_center import number, XML_SHA256
 from tools.firmware.emulate_p5092_kdk_input import INPUT, OUTPUT
 from tools.firmware import emulate_p5092_exit_config as config
+from tools.firmware import emulate_p5092_kdk_geometry as geometry
 
-# ArrowMesh builder 0xEAC044, called by the 3D arrow branch of 13737AC.
+# A linked scene builds about twice the meshes of a single one; the shared
+# default budget stops it in the geometry slot.
+geometry.MAX_STEPS = 20_000_000
+
+# ArrowMesh builder 0xEAC044, called by the 3D arrow branch of 13737AC. Its
+# input flag selects the 3D arrow with a head (0xEAAFB8) or the shaft alone
+# (0xEAA070), which the first leg's route into a linked maneuver takes.
 ARROW_MESH = 0xEAC044
 
 REBUILD_AXES, ARM_VIEW, BUILD_GEOMETRY = 0x13795F8, 0x136FF64, 0x1376524
@@ -61,7 +70,9 @@ STRIP_BANDS, STRIP_BAND_BYTES, STRIP_EDGES = 0x40, 12, 0x58
 MAX_BANDS = 64
 # Axis collections the strips are produced from (1370CEC): the prefix and a
 # vector of branch collections, each with its leg and inclusive row range.
-PREFIX_COLLECTION, BRANCH_VECTOR, BRANCH_BYTES = 0x14C, 0x184, 0x38
+# The rebuild fills the first leg's branches (the linked one as the second
+# leg's entrance) into BRANCH_VECTOR and the second leg's into LINKED_VECTOR.
+PREFIX_COLLECTION, BRANCH_VECTOR, LINKED_VECTOR, BRANCH_BYTES = 0x14C, 0x184, 0x190, 0x38
 COLLECTION_LEG, COLLECTION_FIRST_ROW, COLLECTION_LAST_ROW = 40, 44, 48
 ROAD_KIND, MARKING_KIND = 0, 7  # first kinds of the road and marking passes
 ARRAY_DESTRUCTOR = 0xAA940C  # temporary binder arrays, as in the single-scene emulator
@@ -108,8 +119,6 @@ def run(elf, root, identifier):
     def scene(m, result):
         if result != NATIVE_SUCCESS:
             return result
-        if m.read_words(OBJECT + MODEL_OFFSET + DESCRIPTOR_OFFSET, 1)[0]:
-            raise ValueError('Linked maneuvers are not supported')
         apply_config(m, {}, {'AnglesExit': _element(root, 'AnglesExit'),
                              'AnglesBifurcation': _element(root, 'AnglesBifurcation')})
         config.load(m, root, INPUT)
@@ -121,8 +130,10 @@ def run(elf, root, identifier):
             raise ValueError('ExitView was not armed')
         builders, arrows = {}, []
         begin, end = m.read_words(OBJECT + BRANCH_VECTOR, 2)
+        linked_begin, linked_end = m.read_words(OBJECT + LINKED_VECTOR, 2)
         collections = []
-        for address in [OBJECT + PREFIX_COLLECTION, *range(begin, end, BRANCH_BYTES)]:
+        for address in [OBJECT + PREFIX_COLLECTION, *range(begin, end, BRANCH_BYTES),
+                        *range(linked_begin, linked_end, BRANCH_BYTES)]:
             leg, first, last = m.read_words(address + COLLECTION_LEG, 3)
             collections.append(dict(leg=leg, first=first, last=last,
                                     segments=segments(m, address)))
@@ -140,7 +151,8 @@ def run(elf, root, identifier):
                 width=number(m.read_words(params + 0x34, 1)[0]),
                 head_width=number(m.read_words(params + 0x2c, 1)[0]),
                 height=number(m.read_words(params + 0x38, 1)[0]),
-                bevel=number(m.read_words(params + 0x3c, 1)[0])))
+                bevel=number(m.read_words(params + 0x3c, 1)[0]),
+                head=m.u.mem_read(params + geometry.PARAM_USE_3D, 1)[0]))
             m.ret()
 
         strips, passes = {}, []
@@ -259,9 +271,10 @@ def fixture(rows):
                           for b in strip['bands'])))
         arrows = []
         for arrow in row['arrows']:
-            arrows.append('{%d, %d, %s, %s, %s, %s, %s}' % (
+            arrows.append('{%d, %d, %s, %s, %s, %s, %s, %d}' % (
                 len(points), len(arrow['body']), _floats(arrow['tip']),
-                *(_float(arrow[k]) for k in ('width', 'head_width', 'height', 'bevel'))))
+                *(_float(arrow[k]) for k in ('width', 'head_width', 'height', 'bevel')),
+                arrow['head']))
             points += arrow['body']
         collections = []
         for c in row['collections']:
@@ -322,6 +335,7 @@ def fixture(rows):
              '    struct {',
              '        unsigned point, point_count;',
              '        float tip[3], width, head_width, height, bevel;',
+             '        unsigned head; /* ArrowMesh 3D flag: 0 for the shaft alone */',
              '    } arrows[NATIVE_MODEL_ARROWS];',
              '    float centers[NATIVE_MODEL_STAGES];',
              '    float eye[3], target[3]; /* still camera: CAMERA_EVAL at t = 0, mode 2 */',
