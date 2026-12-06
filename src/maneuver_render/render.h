@@ -29,6 +29,8 @@ int render_init(int fb_width, int fb_height);
 
 /* Begin frame -- clear screen. */
 void render_begin_frame(void);
+/* Draws the stock ExitView of a general exit identifier into the slot. */
+void render_exitview(const char *identifier, unsigned slot);
 
 /* End frame (no-op, swap is done by platform). */
 void render_end_frame(void);

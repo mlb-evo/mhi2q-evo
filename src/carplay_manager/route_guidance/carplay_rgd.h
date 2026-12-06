@@ -12,7 +12,9 @@
 #include "../../common/carplay_nav.h"
 
 struct carplay_rgd;
-typedef void (*carplay_rgd_publish_fn)(void *, const char *, size_t);
+/* type: CPHB_EVT_RGD_UPDATE (sticky text), CPHB_EVT_GUIDANCE_SCENE (sticky
+ * binary scene) or CPHB_EVT_GUIDANCE_ALIVE (non-sticky binary liveness). */
+typedef void (*carplay_rgd_publish_fn)(void *, unsigned type, const void *, size_t);
 struct carplay_rgd *carplay_rgd_start(carplay_rgd_publish_fn, void *context);
 void carplay_rgd_stop(struct carplay_rgd *);
 /* Start of a phone session: clear stale guidance. */

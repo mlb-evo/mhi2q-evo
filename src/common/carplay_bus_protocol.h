@@ -35,9 +35,21 @@ enum cphb_type {
     CPHB_EVT_SYNC_BEGIN = 0x0002,
     CPHB_EVT_SYNC_END = 0x0003,
     CPHB_EVT_RGD_UPDATE = 0x0020, /* text key:type:value lines */
+    /* Binary, sticky: u32 scene sequence + complete manager scene, sent on change. */
+    CPHB_EVT_GUIDANCE_SCENE = 0x0021,
+    /* Binary, not sticky: u32 sequence of the unchanged live scene (liveness). */
+    CPHB_EVT_GUIDANCE_ALIVE = 0x0022,
     CPHB_EVT_TEL_LISTS = 0x0040,
     CPHB_EVT_TEL_COMM = 0x0041,
     CPHB_CMD_TEL = 0x0117,
     CPHB_CMD_SYNC_REQ = 0x0100
+};
+
+/* Guidance scene/alive payload layout (big-endian). Sequence 0 is never used. */
+enum {
+    CPHB_GUIDANCE_SEQUENCE_OFFSET = 0,
+    CPHB_GUIDANCE_SEQUENCE_BYTES = 4,
+    CPHB_GUIDANCE_SCENE_OFFSET = CPHB_GUIDANCE_SEQUENCE_OFFSET + CPHB_GUIDANCE_SEQUENCE_BYTES,
+    CPHB_GUIDANCE_ALIVE_BYTES = CPHB_GUIDANCE_SEQUENCE_BYTES
 };
 #endif

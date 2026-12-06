@@ -34,6 +34,8 @@
 #include "stock_runtime.h"
 #include "stock_original.h"
 #include "stock_bitmap.h"
+#include "stock_exit_road_scene.h"
+#include "../common/navigation/exit_identifier.h"
 #include "stock_kdk_camera.h"
 #include "visual_style.h"
 #include "protocol.h"
@@ -1217,8 +1219,162 @@ int render_masks_dirty(void) {
  * Original arrival artwork
  * ================================================================ */
 
-static cr_stock_bitmap_t g_arrival_bitmaps[3];
+static cr_stock_bitmap_t g_arrival_bitmaps[3], g_exit_bitmaps[CR_EXIT_TEXTURES];
+static GLuint g_exit_fbo, g_exit_texture, g_exit_depth;
+static int g_exit_width, g_exit_height, g_exit_failed;
+static void exit_declined(const char *operation) {
+    if (!g_exit_failed) {
+        cp_log_printf("render: ExitView declined operation=%s\n", operation);
+    }
+    g_exit_failed = 1;
+    render_geometry_failed();
+}
+static cr_stock_exit_road_scene_t *g_exit_scenes[2];
+/* Identifier each slot's scene was last built from, "" while it holds none,
+ * and whether that build was refused: a refused identifier is not rebuilt on
+ * every frame. */
+static char g_exit_keys[2][CP_EXIT_IDENTIFIER_CAPACITY];
+static int g_exit_refused[2];
+static int load_exit_textures(void) {
+    const cr_stock_exitview_resource_t *r = cr_stock_original_exitview_resources();
+    for (unsigned i = 0; i < CR_EXIT_TEXTURES; ++i) {
+        cr_stock_image_t image;
+        if (!cr_stock_image_png(r->textures[i].bytes, r->textures[i].size, &image)) {
+            return 0;
+        }
+        int ok = cr_stock_bitmap_upload(image.rgba, image.width, image.height, image.bytes,
+                                        &g_exit_bitmaps[i]);
+        cr_stock_image_free(&image);
+        if (!ok) {
+            return 0;
+        }
+        glBindTexture(GL_TEXTURE_2D, g_exit_bitmaps[i].texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    }
+    return glGetError() == GL_NO_ERROR;
+}
+static int exit_target(int w, int h) {
+    if (g_exit_fbo && w == g_exit_width && h == g_exit_height) {
+        return 1;
+    }
+    if (!g_exit_fbo) {
+        glGenFramebuffers(1, &g_exit_fbo);
+        glGenTextures(1, &g_exit_texture);
+        glGenRenderbuffers(1, &g_exit_depth);
+    }
+    glBindTexture(GL_TEXTURE_2D, g_exit_texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindRenderbuffer(GL_RENDERBUFFER, g_exit_depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_FBO, w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_exit_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_exit_texture, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_exit_depth);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE ||
+        glGetError() != GL_NO_ERROR) {
+        return 0;
+    }
+    g_exit_width = w;
+    g_exit_height = h;
+    return 1;
+}
+void render_exitview(const char *identifier, unsigned slot) {
+    const cr_stock_exitview_resource_t *r = cr_stock_original_exitview_resources();
+    if (slot >= 2 || !identifier || !identifier[0] ||
+        strlen(identifier) >= sizeof(g_exit_keys[slot])) {
+        exit_declined("identifier");
+        return;
+    }
+    if (!g_exit_scenes[slot]) {
+        g_exit_scenes[slot] = calloc(1, sizeof(*g_exit_scenes[slot]));
+    }
+    if (!g_exit_scenes[slot]) {
+        render_geometry_failed();
+        return;
+    }
+    if (strcmp(g_exit_keys[slot], identifier)) {
+        strcpy(g_exit_keys[slot], identifier);
+        g_exit_refused[slot] = !cr_stock_exit_road_scene(cr_stock_original_exitview(), identifier,
+                                                         r->width, r->height, g_exit_scenes[slot]);
+        cp_log_printf("render: ExitView %s slot=%u identifier=%s arrows=%u viewport=%dx%d\n",
+                      g_exit_refused[slot] ? "refused" : "compiled", slot, identifier,
+                      g_exit_scenes[slot]->arrow_count, r->width, r->height);
+    }
+    if (g_exit_refused[slot]) {
+        exit_declined("compile");
+        return;
+    }
+    cr_stock_exit_road_scene_t *scene = g_exit_scenes[slot];
+    int w = (int)lroundf((float)g_ss_w * r->width / CR_DEFAULT_WIDTH);
+    int h = (int)lroundf((float)g_ss_h * r->height / CR_DEFAULT_HEIGHT);
+    int valid = exit_target(w, h);
+    if (valid) {
+        glBindFramebuffer(GL_FRAMEBUFFER, g_exit_fbo);
+        glViewport(0, 0, w, h);
+        glDisable(GL_SCISSOR_TEST);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LEQUAL);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        cr_stock_exit_scene_layer_t layers[CR_EXIT_SCENE_LAYERS];
+        cr_stock_exit_road_scene_layers(scene, layers);
+        for (unsigned i = 0; valid && i < CR_EXIT_SCENE_LAYERS; ++i) {
+            const cr_stock_exit_road_mesh_t *mesh = layers[i].mesh;
+            if (!mesh->index_count) {
+                continue;
+            }
+            valid = cr_stock_runtime_native_road_mesh(
+                g_exit_bitmaps[layers[i].texture].texture, &mesh->positions[0].x, &mesh->uv[0][0],
+                mesh->vertex_count, mesh->indices, mesh->index_count, &scene->road,
+                scene->camera.view_projection);
+        }
+        for (unsigned i = 0; valid && i < scene->arrow_count; ++i) {
+            valid = cr_stock_runtime_native_arrow(&scene->arrows[i], &scene->uniforms[i]);
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, g_ss_fbo);
+    glViewport(0, 0, g_ss_w, g_ss_h);
+    if (!valid) {
+        exit_declined("target-or-native-pass");
+        return;
+    }
+    g_exit_failed = 0;
+    cr_rect_t clip = g_visible_area.current;
+    render_begin_overlay(clip);
+    use_flat_program(4);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, g_exit_texture);
+    float left = 2.f * r->x / CR_DEFAULT_WIDTH - 1,
+          right = 2.f * (r->x + r->width) / CR_DEFAULT_WIDTH - 1;
+    float top = 1 - 2.f * r->y / CR_DEFAULT_HEIGHT,
+          bottom = 1 - 2.f * (r->y + r->height) / CR_DEFAULT_HEIGHT;
+    vb_reset();
+    /* FBO origin is bottom-left; unlike PNG uploads it must be inverted. */
+    vb_v(left, top, 0, 0, 1, 0);
+    vb_v(right, top, 0, 1, 1, 0);
+    vb_v(right, bottom, 0, 1, 0, 0);
+    vb_v(left, top, 0, 0, 1, 0);
+    vb_v(right, bottom, 0, 1, 0, 0);
+    vb_v(left, bottom, 0, 0, 0, 0);
+    glVertexAttribPointer(g_flat_attr_pos, 3, GL_FLOAT, GL_FALSE, 24, g_vbuf);
+    glVertexAttribPointer(g_flat_attr_uv, 3, GL_FLOAT, GL_FALSE, 24, g_vbuf + 3);
+    glEnableVertexAttribArray(g_flat_attr_pos);
+    glEnableVertexAttribArray(g_flat_attr_uv);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    render_end_overlay();
+}
+
 int render_load_stock_arrivals(void) {
+    if (!load_exit_textures()) {
+        return -1;
+    }
     int directions[] = {0, -1, 1};
     unsigned i;
     for (i = 0; i < 3; ++i) {
@@ -1280,6 +1436,27 @@ void render_sprite_arrival(int direction) {
 }
 
 void render_shutdown(void) {
+    if (g_exit_fbo) {
+        glDeleteFramebuffers(1, &g_exit_fbo);
+    }
+    if (g_exit_texture) {
+        glDeleteTextures(1, &g_exit_texture);
+    }
+    if (g_exit_depth) {
+        glDeleteRenderbuffers(1, &g_exit_depth);
+    }
+    g_exit_fbo = g_exit_texture = g_exit_depth = 0;
+    g_exit_width = g_exit_height = 0;
+    for (unsigned i = 0; i < CR_EXIT_TEXTURES; ++i) {
+        cr_stock_bitmap_free(&g_exit_bitmaps[i]);
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        free(g_exit_scenes[i]);
+        g_exit_scenes[i] = NULL;
+        g_exit_keys[i][0] = 0;
+        g_exit_refused[i] = 0;
+    }
+
     fbos_shutdown();
     /* SSAA FBO */
     if (g_ss_fbo) {

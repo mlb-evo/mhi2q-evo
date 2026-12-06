@@ -14,6 +14,22 @@ from tools.firmware.extract_p5092_guidance_resources import read_cff, png_dimens
 from tools.firmware.inspect_p5092_kdk_material import decode_material, ARCHIVE_SHA256, MATERIAL_SHA256
 from tools.firmware.prepare_stock_kdk_resources import KDX
 ROOT = Path(__file__).resolve().parents[2]
+EXIT_XML = 'resources/app/au/eu/exitview/exitviewconfig_210x153.evx'
+EXIT_SHA256 = 'b518cf7b23dec89aa61e5bf14db25d6e78b5074eaa9c471cfde2492d8b62ebe0'
+EXIT_LAYOUT = 'resources/app/au/eu/guidanceview/guidanceview_exitview_328x181.xml'
+EXIT_LAYOUT_SHA256 = '37ee165254c452b661700a31980691ed81d5eda1776111694c35720433d8fffd'
+# In the order of the CR_EXIT_TEXTURE_* enum (stock_original.h): name, SHA-256,
+# PNG dimensions. RoadTexture is empty in the profile, so native draws the road
+# in RoadColor 0x222222; RampTexture is that colour throughout.
+EXIT_TEXTURES = (
+    ('ramp_210x153.png','3354707b5c6714e5d24cb35ec891f1d30fa22474584dd59e54d764c83a8cda98',(64,64)),
+    ('dash_210x153.png','fbf8fc4d308856210e5f1afa9dacffe6d504d15ad80eba1e9b1dec7cc45e0de4',(64,64)),
+    ('border_210x153.png','e635a0c0b141f24f0eadebb4515d8372ec4b2f33607582b10d2e7ba42ad0217a',(64,64)),
+    ('solid_210x153.png','5245ac57ab4122744c12ee2408e2aaf483a4eca092ffbf9435b304fe1e4a5e95',(64,64)),
+    ('dashramp_210x153.png','5b1bee0158904f3fe3d4378be6779f4b98e11eace5a68b1549644cca7a524734',(16,64)),
+    ('triangle_210x153.png','06b8d4976e523cf8b9cc387c4256093772a3a2605707e6ccaa2d14cfda29897d',(32,128)),
+    ('hovlane_210x153.png','2ce080ba405ec2c820b126dd9d4e61622879ecf0c947c46ab977744aa1a753bb',(64,256)),
+)
 KDK_SHA256 = '673cb605f469931532f2a4e19c17da9d45b5e6ed49d8cdc067b2b44c46f9d073'
 GUIDANCE_ARCHIVE = 'resources/app/au/eu/guidanceview/guidanceviewcommon_328x181.cff'
 GUIDANCE_SHA256 = '04fd4692ac7ef67c9229152f71a46dc163252a38e2d061348c5223a47a6dab8c'
@@ -41,7 +57,20 @@ def payloads(navigation):
     if sha(archive) != ARCHIVE_SHA256 or sha(xml) != KDK_SHA256:
         raise ValueError('Unsupported original renderer resources')
     members = {e['name']: archive[e['offset']:e['offset'] + e['size']] for e in read_cff(archive)}
-    payloads = [('kdk.xml', 'cr_embedded_kdk', xml)]
+    exit_xml = (navigation / EXIT_XML).read_bytes()
+    if sha(exit_xml) != EXIT_SHA256:
+        raise ValueError('Changed original ExitView profile')
+    payloads = [('kdk.xml', 'cr_embedded_kdk', xml),
+                ('exitview.evx', 'cr_embedded_exitview', exit_xml)]
+    layout = (navigation / EXIT_LAYOUT).read_bytes()
+    if sha(layout) != EXIT_LAYOUT_SHA256:
+        raise ValueError('Changed original ExitView layout')
+    payloads.append(('exitview-layout.xml','cr_embedded_exit_layout',layout))
+    for index,(name,expected,dimensions) in enumerate(EXIT_TEXTURES):
+        data = (navigation / 'resources/app/au/eu/exitview' / name).read_bytes()
+        if sha(data) != expected or png_dimensions(data) != dimensions:
+            raise ValueError('Changed original ExitView texture: '+name)
+        payloads.append((name,'cr_embedded_exit_texture_%d'%index,data))
     for name, symbol, expected in RESOURCES:
         data = members[name]
         if sha(data) != expected:
@@ -139,6 +168,17 @@ def prepare(navigation, output):
         lines.append('    { cr_embedded_arrival_xml, sizeof(cr_embedded_arrival_xml), cr_embedded_arrival_%d, sizeof(cr_embedded_arrival_%d), %s },' %
                      (index, index, layout))
     lines.append('};')
+    exit_layout = next(data for name, _, data in originals if name == 'exitview-layout.xml')
+    component = ET.fromstring(exit_layout).find("./component[@name='exitview']")
+    if component.find('config').get('filename') != 'exitviewconfig_210x153.evx':
+        raise ValueError('ExitView layout/profile binding changed')
+    rect = ', '.join(component.find('position').get(k) for k in ('x','y','width','height'))
+    lines.append('static const cr_stock_exitview_resource_t cr_embedded_exit_resources = {')
+    lines.append('    cr_embedded_exit_layout, sizeof(cr_embedded_exit_layout), '+rect+',')
+    lines.append('    {')
+    for i in range(len(EXIT_TEXTURES)):
+        lines.append('        { cr_embedded_exit_texture_%d, sizeof(cr_embedded_exit_texture_%d) },'%(i,i))
+    lines.extend(['    }','};'])
     lines.append('#endif')
     output.mkdir(parents=True, exist_ok=True)
     (output / 'stock_embedded_resources.h').write_text('\n'.join(lines) + '\n')

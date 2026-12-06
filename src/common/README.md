@@ -34,6 +34,127 @@ are private to [the video service](../carplay_video_service/README.md).
 | `carplay_control_target.h` | Token-bound selected-phone IPC shape and MAC normalization shared by Bluetooth hook and receiver |
 | `wireless_file.h` | File operations shared by receiver and Bluetooth hook |
 
+## ExitView connection model
+
+`navigation/exit_model.*` is the port of the stock ExitView connection model
+from P5092 `libPathfinderApp.so`: per-lane records (entrance lane, exit
+direction, exit lane, recommendation and kind flags) for up to two linked
+maneuvers, the native identifier text grammar, its validation codes, prepared
+lane rows (positions, fork/merge width rules, edge-fork flags, additional
+lanes) and lane-marking events. It is pure data with fixed capacities and is
+shared by the manager (record building) and the renderer (geometry). Its event
+style names describe the native condition that emits them; their drawing
+meaning is not established.
+
+`scripts/test_exit_model.sh` checks it against saved native results
+(`tests/fixtures/exit-model-native.jsonl`) under ASan/UBSan and builds it as a
+QNX ARMv7 object. The full differential run executes the native code on the
+saved HUD identifier dictionary plus generated layouts and mutations:
+
+```sh
+cc -std=c99 tests/exit_model_dump.c src/common/navigation/exit_model.c -o /tmp/exit_model_dump
+PYTHONPATH=build/firmware-python:build/host-python-deps \
+python3 tools/firmware/compare_exit_model.py \
+  local_logs/stock-rgi-20261108/files/navigation/libPathfinderApp.so \
+  local_logs/stock-rgi-20261108/files/navigation/resources/app/au/eu/HUD/exitview_id_map.txt.gz \
+  /tmp/exit_model_dump
+```
+
+Native code reads before its row vector when an additional lane names a
+direction absent from its leg; the port refuses that input
+(`CP_EXIT_MODEL_UNSUPPORTED`). The validity rules that reduce a decoded model
+are the separate `navigation/exit_rules.*` port below.
+
+`navigation/exit_records.*` ports the native record builder (`0x3FAFB8`) that
+feeds the model from one junction's lane data. It has three paths:
+
+- explicit lane connections (`NLLaneConnectionInfo`), sorted and with special
+  exit lanes on the route flagged;
+- a two-direction split of the entrance lanes over each direction's exit lane
+  count, used when there are no usable connections;
+- a straight special-lane layout from the entrance and exit lane masks.
+
+A positive lane override is the native reduced entrance count. Results beyond
+the port's fixed record capacity, or values that do not fit a byte, are
+refused with `CP_EXIT_MODEL_CAPACITY`. `scripts/test_exit_model.sh` also
+checks the builder against `tests/fixtures/exit-records-native.jsonl`. The full
+differential run uses generated junctions:
+
+```sh
+cc -std=c99 tests/exit_records_dump.c src/common/navigation/exit_records.c \
+  src/common/navigation/exit_model.c -o /tmp/exit_records_dump
+PYTHONPATH=build/firmware-python:build/host-python-deps \
+python3 tools/firmware/compare_exit_records.py \
+  local_logs/stock-rgi-20261108/files/navigation/libPathfinderApp.so /tmp/exit_records_dump
+```
+
+`navigation/exit_rules.*` ports the native validity rules
+(`MR::ExitViews::ValidityRules`, `0xA2A278`) that reduce a decoded model before
+its identifier is built. Per leg, in native order:
+
+- at most the configured number of extra branches per forking entrance lane
+  and merging exit lane; without middle-lane splits, an entrance lane shared
+  by adjacent directions keeps one record;
+- a two-direction pair becomes the closest configured exit combination;
+- exit lanes per direction and entrance lanes are trimmed from the middle,
+  keeping the recommended lane; the route direction is cleared by a
+  combination;
+- side-road header bits, forced lanes and HOV kinds follow the rule flags.
+
+The rule values are the saved `validityrules.xml`, embedded as
+`cp_exit_rules_table`. The XML turns complete lane reduction off, so only the
+general and reduced rule types are reachable. A second leg whose entrance lanes
+no longer match the first leg's recommended exit lanes yields result
+`CP_EXIT_RULES_LINK_MISMATCH` (11). The rules edit the legs only: the stock
+code (`0x3FB670`) applies general rules, encodes the identifier
+(`cp_exit_model_identifier`, native `0xA258D0`), then applies reduced rules to
+the same model and encodes again. Decoding that identifier yields the prepared
+rows the renderer draws.
+`scripts/test_exit_model.sh` checks the port against
+`tests/fixtures/exit-rules-native.jsonl` and the table against
+`tests/fixtures/exit-rules-table.jsonl`. The full differential run compares
+each rule type alone and the stock sequence, including the encoded
+identifiers, and checks the embedded table against the XML:
+
+```sh
+cc -std=c99 tests/exit_rules_dump.c src/common/navigation/exit_rules.c \
+  src/common/navigation/exit_model.c -o /tmp/exit_rules_dump
+N=local_logs/stock-rgi-20261108/files/navigation
+PYTHONPATH=build/firmware-python:build/host-python-deps \
+python3 tools/firmware/compare_exit_rules.py $N/libPathfinderApp.so \
+  $N/resources/app/au/eu/exitview/validityrules.xml \
+  $N/resources/app/au/eu/HUD/exitview_id_map.txt.gz /tmp/exit_rules_dump
+```
+
+`navigation/exit_identifier.*` ports the single-maneuver construction
+(`0x3FBC28`) that joins these steps: junction lane data → records → model
+(header bit 7 marks records built from lane connections) → general rules →
+identifier, then reduced rules on the same model → identifier. Junctions with
+special lanes take native paths that are not ported and are refused with
+`CP_EXIT_MODEL_UNSUPPORTED`. `scripts/test_exit_model.sh` checks the port
+against `tests/fixtures/exit-identifier-native.jsonl`; the full differential
+run emulates `0x3FBC28` on generated junctions:
+
+```sh
+cc -std=c99 tests/exit_identifier_dump.c src/common/navigation/exit_identifier.c \
+  src/common/navigation/exit_records.c src/common/navigation/exit_rules.c \
+  src/common/navigation/exit_model.c -o /tmp/exit_identifier_dump
+N=local_logs/stock-rgi-20261108/files/navigation
+PYTHONPATH=build/firmware-python:build/host-python-deps \
+python3 tools/firmware/compare_exit_junction.py $N/libPathfinderApp.so \
+  $N/resources/app/au/eu/exitview/validityrules.xml /tmp/exit_identifier_dump
+```
+
+`navigation/exit_junction.*` fills the junction lane data from a CarPlay lane
+panel, in place of the map lane connections the stock navigation core
+supplies. Directions use the core's 22.5-degree sectors (`0x1416F18`): an iAP2
+angle `a` maps to `((a + 180) * 100 + 1125) / 2250 & 15`, so straight ahead is
+8. Each lane connects to the sector of every arrow. Native lane 0 is the
+rightmost lane, and exit lanes are counted per direction in that order.
+Adapter policy, not stock data: the phone's recommended lanes become the forced
+lanes of the route direction. `tests/exit_junction_test.c` checks sample panels
+through the stock identifier construction.
+
 Keep implementation inside its owning library. Add a utility at this level only
 when multiple components need it. Both transports can share code within
 [carplay_manager](../carplay_manager/README.md).

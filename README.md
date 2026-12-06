@@ -18,6 +18,7 @@ Questions, feedback and news: Telegram channel **[@mhi2qevo](https://t.me/mhi2qe
 ## Contents
 
 - [Features](#features)
+- [CarPlay route guidance (RGI)](#carplay-route-guidance-rgi)
 - [How it differs from other solutions](#how-it-differs-from-other-solutions)
 - [Supported hardware](#supported-hardware)
 - [Building](#building)
@@ -55,9 +56,8 @@ Questions, feedback and news: Telegram channel **[@mhi2qevo](https://t.me/mhi2qe
   guidance (for example Apple Maps and Google Maps) on the HUD and in the
   cluster: maneuvers, lanes, distance bargraph,
   ETA and destination.
-- **Stock-style maneuver graphics.** A GLES renderer draws 3D junction views and
-  maneuver arrows that match Audi's own navigation. They are overlaid on the
-  CarPlay map or the stock map.
+- **Stock-style maneuver graphics.** The GLES renderer draws KDK junctions and
+  ExitView lane guidance over the CarPlay map or the stock map.
 - Now-playing **album art** in the cluster media widget.
 - Cluster **phone tab** with recents, favourites and call controls from the iPhone.
 
@@ -85,6 +85,39 @@ Questions, feedback and news: Telegram channel **[@mhi2qevo](https://t.me/mhi2qe
 - One reproducible package, with complete-file replacements, pinned hashes,
   installer locks, on-unit verification and full restore to the reviewed base.
   Firmware boot scripts and the stock framework configuration are never modified.
+
+## CarPlay route guidance (RGI)
+
+The mhi2q-evo receiver reads iAP2 route guidance from the iPhone over wired and
+wireless CarPlay. The iPhone supplies the route and upcoming maneuver. The
+CarPlay manager selects the guidance view and publishes a complete scene for the
+current maneuver. The Virtual Cockpit renderer draws that scene, and the Java
+bridge sends the corresponding maneuver descriptor to the HUD through Audi's
+BAP interface.
+
+| KDK junction view | ExitView lane guidance |
+| --- | --- |
+| ![KDK preview of a right turn with a blue 3D arrow over the junction](assets/rgi/kdk.png) | ![ExitView preview of two through lanes and one recommended right-hand exit lane](assets/rgi/exitview.png) |
+
+*Local previews of project-generated scenes. The ExitView example is the
+scene of a stock layout identifier, rasterized on the host without the
+original shaders. In-car validation on P5092 is pending.*
+
+- **KDK** shows a 3D arrow through the maneuver and the junction approaches.
+  When the current position, course and maneuver match a compatible PSF road
+  graph, KDK can use the junction geometry from the car's navigation database.
+- **ExitView** turns the iPhone's lane plan into the stock layout identifier
+  and draws it with the generator ported from the stock firmware: lane
+  openings and closings, forks, bifurcations, markings and a blue arrow on
+  each recommended lane. Verified PSF lane connections can also supply a
+  missing lane panel for supported two-lane splits. An explicit hide request
+  from CarPlay takes precedence.
+- **Automatic map selection** checks the coverage of installed regional Basic
+  PSFs and uses map data when only one candidate matches. With ambiguous maps
+  or no match, the manager uses the guidance available from the phone.
+
+See the [navigation component](src/carplay_manager/navigation/README.md) for
+supported layouts, map selection and host tests.
 
 ## How it differs from other solutions
 
@@ -192,8 +225,8 @@ example, the unit has no `printf`, `mkdir` or `cksum`.
 
 ## Roadmap
 
-1. **Enhanced route guidance.** Junction views and maneuvers built from the car's
-   own navigation database (NavDB) road geometry, matched to the CarPlay route.
+1. **Enhanced route guidance.** Validate map switching and PSF-assisted junction
+   and lane guidance on P5092, and extend coverage to more lane layouts.
 2. **CarPlay video.** Video playback from the iPhone through CarPlay.
 3. **Custom settings.** User-configurable options for the project's features.
 4. **Easier setup from an SD card.** Install, update and restore from an SD card,

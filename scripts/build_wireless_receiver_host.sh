@@ -25,4 +25,4 @@ fi
     -Isrc/carplay_manager -Isrc/common -Ithird_party/mbedtls/include -Ibuild/wireless-receiver \
     $(cat src/carplay_manager/airplay/sources.list src/carplay_manager/dsicarplay/sources.list src/carplay_manager/shared_sources.list | sed "$shared_filter") \
     $(sed "/^src\/carplay_manager\/wlan\/receiver.c$/d" src/carplay_manager/wlan/sources.list) \
-    $host_source -lz -o "$out"
+    $host_source -lz -lm -o "$out"

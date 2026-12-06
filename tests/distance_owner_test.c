@@ -41,13 +41,6 @@ int cp_log_printf(const char *format, ...) {
     (void)format;
     return 0;
 }
-static cr_nav_snapshot_t submitted;
-void cr_stock_psf_provider_submit(cr_stock_psf_provider_t *p, const cr_nav_snapshot_t *s,
-                                  uint64_t now) {
-    (void)p;
-    assert(s && cr_nav_position_fresh(s, now));
-    submitted = *s;
-}
 /* CLEAR must cancel a partially visible scene before the next reveal. */
 static float received_alpha;
 void render_set_global_alpha(float alpha) {
@@ -128,108 +121,61 @@ int main(void) {
     g_nav_snapshot.owner_route = 1;
     g_nav_snapshot.owner_maneuver = 1;
     engine_apply_maneuver(&turn);
-    cr_nav_snapshot_t evidence = {0};
-    evidence.route_generation = 1;
-    evidence.maneuver_generation = 1;
-    evidence.flags = CR_NAV_FLAGS_ALL;
-    evidence.distance_m = 40;
-    evidence.distance_ms = 9000;
-    evidence.fix = (struct cp_nav_fix){7, 9000, 0, 0, 0, 5000, 1};
-    g_nav_snapshot.current = evidence;
-    g_nav_snapshot.ready = 1;
-    engine_update_navigation(10000);
-    assert(g_engine.current_navigation.valid &&
-           g_engine.current_navigation.maneuver_generation == 1);
+    g_scene_decoder.ready = 1;
+    cp_scene_decision_t *scene = &g_scene_decoder.current;
+    scene->route = 1;
+    scene->maneuver = 1;
+    scene->active = 1;
+    scene->view = CP_VIEW_KDK;
+    scene->style.valid = 1;
+    scene->style.road_class = 3;
+    scene->lanes.count = 1;
+    scene->lanes.event_index = 11;
+    scene->lanes.showing = 1;
+    engine_update_decisions();
+    assert(g_engine.current_navigation.maneuver_generation == 1);
+    assert(g_engine.current_navigation.style.valid &&
+           g_engine.current_navigation.lanes.event_index == 11);
+    engine_refresh_maneuver(&turn);
+    assert(g_engine.current_navigation.lanes.event_index == 11);
     navigation_command(&man);
     g_nav_snapshot.owner_route = 1;
     g_nav_snapshot.owner_maneuver = 2;
     engine_apply_maneuver(&turn);
-    assert(g_engine.current_navigation.valid &&
-           g_engine.current_navigation.maneuver_generation == 1);
-    evidence.maneuver_generation = 2;
-    g_nav_snapshot.current = evidence;
-    g_nav_snapshot.ready = 1;
-    engine_update_navigation(10000);
-    assert(g_engine.next_navigation.valid && g_engine.current_navigation.valid);
+    scene->maneuver = 2;
+    scene->lanes.event_index = 22;
+    engine_update_decisions();
+    assert(g_engine.current_navigation.lanes.event_index == 11 &&
+           g_engine.next_navigation.lanes.event_index == 22);
     navigation_command(&man);
     g_nav_snapshot.owner_route = 1;
     g_nav_snapshot.owner_maneuver = 3;
     engine_apply_maneuver(&turn);
     assert(g_engine.has_pending);
-    g_nav_snapshot.current = evidence;
-    g_nav_snapshot.ready = 1;
-    engine_update_navigation(10000);
-    assert(!g_engine.pending_navigation.valid &&
-           g_engine.pending_navigation.maneuver_generation == 3);
-    evidence.maneuver_generation = 3;
-    g_nav_snapshot.current = evidence;
-    g_nav_snapshot.ready = 1;
-    engine_update_navigation(10000);
-    assert(g_engine.pending_navigation.valid);
+    engine_update_decisions();
+    assert(!g_engine.pending_navigation.lanes.count);
+    scene->maneuver = 3;
+    scene->lanes.event_index = 33;
+    engine_update_decisions();
+    assert(g_engine.pending_navigation.lanes.event_index == 33);
     engine_tick();
-    assert(g_engine.current_navigation.maneuver_generation == 2 &&
-           g_engine.next_navigation.maneuver_generation == 3);
-    assert(!g_engine.pending_navigation.maneuver_generation && g_engine.next_navigation.valid);
+    assert(g_engine.current_navigation.lanes.event_index == 22 &&
+           g_engine.next_navigation.lanes.event_index == 33);
+    assert(!g_engine.pending_navigation.maneuver_generation);
     engine_tick();
     assert(g_engine.current_navigation.maneuver_generation == 3 &&
-           g_engine.current_navigation.valid);
-    cr_nav_snapshot_t previous = evidence;
-    --previous.maneuver_generation;
-    assert(cr_nav_pair_fresh(&previous, &evidence, 9000, 1500));
-    assert(!cr_nav_pair_fresh(&previous, &evidence, 10000, 1500));
-    assert(!cr_nav_pair_fresh(&evidence, &evidence, 9000, 1500));
-    previous.fix.observed_ms = 11000;
-    assert(!cr_nav_pair_fresh(&previous, &evidence, 10000, 1500));
-    previous.fix.observed_ms = evidence.fix.observed_ms;
-    previous.fix.source_epoch++;
-    assert(!cr_nav_pair_fresh(&previous, &evidence, 9000, 1500));
-    engine_update_navigation(12001);
-    assert(!g_engine.current_navigation.valid);
-    evidence.distance_ms = evidence.fix.observed_ms = 12000;
-    evidence.fix.valid = 0;
-    g_nav_snapshot.current = evidence;
-    g_nav_snapshot.ready = 1;
-    engine_update_navigation(12001);
-    assert(!g_engine.current_navigation.valid);
+           g_engine.current_navigation.lanes.event_index == 33);
+    fixture_ms += CP_NAV_FRESH_MS + 1;
+    engine_update_decisions();
+    assert(g_engine.current_navigation.style.valid &&
+           g_engine.current_navigation.lanes.event_index == 33);
+    scene->active = 0;
+    engine_update_decisions();
+    assert(!g_engine.current_navigation.style.valid && !g_engine.current_navigation.lanes.count &&
+           g_engine.current_navigation.view == CP_VIEW_NONE);
     clear_maneuver();
     assert(!g_engine.current_navigation.route_generation &&
            !g_engine.next_navigation.route_generation &&
            !g_engine.pending_navigation.route_generation);
-    /* Missing distance may clear the junction decoder without losing the
-     * owned fresh position needed for current-road classification. */
-    g_nav_snapshot.owner_route = 7;
-    g_nav_snapshot.owner_maneuver = 8;
-    cr_nav_context_assign(&g_engine.current_navigation, 7, 8);
-    memset(&g_nav_snapshot.current, 0, sizeof(g_nav_snapshot.current));
-    g_nav_snapshot.current.route_generation = 7;
-    g_nav_snapshot.current.maneuver_generation = 8;
-    g_nav_snapshot.current.flags = CR_NAV_ACTIVE;
-    g_nav_snapshot.current.distance_m = -1;
-    g_nav_snapshot.current.fix = (struct cp_nav_fix){1, 10000, 0, 0, 0, 5000, 1};
-    g_nav_snapshot.ready = 1;
-    engine_update_navigation(10000);
-    assert(!g_nav_snapshot.ready);
-    assert(cr_nav_context_position(&g_engine.current_navigation, 10000));
-    assert(!cr_nav_context_current(&g_engine.current_navigation, 10000));
-    engine_update_navigation(10001);
-    assert(cr_nav_context_position(&g_engine.current_navigation, 10001));
-    engine_update_navigation(12001);
-    assert(!cr_nav_context_position(&g_engine.current_navigation, 12001));
-    /* A fix published during the command drain is newer than the start of
-     * that frame. Expiring it against the frame timestamp loses it entirely. */
-    g_nav_snapshot.current.route_generation = 7;
-    g_nav_snapshot.current.maneuver_generation = 8;
-    g_nav_snapshot.current.flags = CR_NAV_ACTIVE;
-    g_nav_snapshot.current.maneuver.icon = ICON_TURN;
-    g_nav_snapshot.current.distance_ms = 7000;
-    g_nav_snapshot.current.distance_m = 45;
-    g_nav_snapshot.current.fix = (struct cp_nav_fix){1, 10001, 0, 0, 0, 5000, 1};
-    g_nav_snapshot.ready = 1;
-    assert(!cr_nav_position_fresh(&g_nav_snapshot.current, fixture_ms));
-    fixture_ms = 10001;
-    assert(engine_update_map() == fixture_ms);
-    assert(submitted.fix.observed_ms == fixture_ms && submitted.distance_ms == 7000);
-    assert(submitted.flags == CR_NAV_ACTIVE && submitted.maneuver_generation == 8);
-    assert(!cr_nav_context_current(&g_engine.current_navigation, fixture_ms));
     return 0;
 }

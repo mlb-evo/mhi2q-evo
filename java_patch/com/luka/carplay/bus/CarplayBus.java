@@ -47,6 +47,14 @@ public final class CarplayBus {
     public static final int EVT_SYNC_END    = 0x0003;
     public static final int EVT_COVERART    = 0x0010;
     public static final int EVT_RGD_UPDATE  = 0x0020;
+    /* Binary guidance scene (sticky) and its liveness signal; mirror
+     * CPHB_EVT_GUIDANCE_* and CPHB_GUIDANCE_* in carplay_bus_protocol.h. */
+    public static final int EVT_GUIDANCE_SCENE = 0x0021;
+    public static final int EVT_GUIDANCE_ALIVE = 0x0022;
+    public static final int GUIDANCE_SEQUENCE_OFFSET = 0;
+    public static final int GUIDANCE_SEQUENCE_BYTES = 4;
+    public static final int GUIDANCE_SCENE_OFFSET = GUIDANCE_SEQUENCE_OFFSET + GUIDANCE_SEQUENCE_BYTES;
+    public static final int GUIDANCE_ALIVE_BYTES = GUIDANCE_SEQUENCE_BYTES;
 
     /* commands Java -> hook (mirror bus_protocol.h) */
     public static final int EVT_TEL_LISTS = 0x0040;

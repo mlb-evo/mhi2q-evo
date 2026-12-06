@@ -172,6 +172,7 @@ int cr_scene_prepare(cr_scene_t *s, const cr_scene_input_t *input, const cr_scen
     d->road_class =
         normalized.road_style.valid ? normalized.road_style.road_class : CR_STOCK_ROAD_DEFAULT_CLASS;
     d->route_elevation = b->route_elevation;
+    d->arrow_scale = rpath_arrow_scale_at(&b->path, 0);
     d->entry_road_reach = b->entry_road_reach;
     d->exit_road_reach = b->exit_road_reach;
     d->camera_x = b->camera_x;

@@ -39,8 +39,7 @@
 #include "maneuver.h"
 #include "nav_context.h"
 #include "map_diagnostics.h"
-#include "hud_map.h"
-#include "stock_psf_provider.h"
+#include "../common/navigation/scene_decision.h"
 #include "distance_guidance.h"
 #include "server.h"
 #include "scene/scene.h"
@@ -98,11 +97,8 @@ typedef struct {
 } cr_engine_t;
 
 static cr_engine_t g_engine;
-static cr_stock_psf_provider_t *g_map_provider;
-static cr_stock_psf_scene_t g_map_scene[2];
+static cp_scene_decoder_t g_scene_decoder;
 static cr_nav_decoder_t g_nav_snapshot;
-static cr_map_diagnostic_t g_map_evidence_log, g_map_transport_log;
-static cr_map_diagnostic_t g_map_handoff_log;
 enum { MAP_HANDOFF_WAIT_MS = 100, MAP_ARROW_POINTS_PER_LOG = 16 };
 static uint64_t engine_now_ms(void) {
     struct timespec now;
@@ -113,7 +109,6 @@ static uint64_t engine_now_ms(void) {
 }
 // Independent panel input. Never passed into route geometry or animation.
 static cr_lane_guidance_t g_lane_guidance;
-static cr_lane_decoder_t g_lane_decoder;
 static cr_lane_panel_t *g_lane_panel;
 
 static cr_scene_t *engine_scene(const maneuver_state_t *m) {
@@ -206,28 +201,15 @@ static void prepare_engine_scene(cr_scene_t *scene, const maneuver_state_t *m,
     cr_scene_input_t in;
     cr_scene_view_t view;
     memset(&in, 0, sizeof(in));
-    in.maneuver = *m;
     cr_nav_context_t *navigation = engine_navigation(m);
+    in.maneuver = cr_nav_context_maneuver(navigation, m);
     if (navigation) {
         in.route_generation = navigation->route_generation;
         in.maneuver_generation = navigation->maneuver_generation;
     }
     uint64_t road_now = engine_now_ms();
-    const cr_nav_snapshot_t *road_source =
-        navigation ? cr_nav_context_position(navigation, road_now) : NULL;
-    int retained =
-        g_engine.phase != ENGINE_IDLE &&
-        cr_scene_road_style(scene, in.route_generation, in.maneuver_generation, &in.road_style);
-    if (!retained && road_source) {
-        cr_stock_psf_provider_road(g_map_provider, road_source, road_now, &in.road_style);
-    }
-    if (!road_source || !in.road_style.valid ||
-        in.road_style.source_epoch != road_source->fix.source_epoch ||
-        road_now < in.road_style.fix_ms || road_now - in.road_style.fix_ms > CP_NAV_FRESH_MS ||
-        (g_engine.phase == ENGINE_IDLE &&
-         (in.route_generation != g_nav_snapshot.owner_route ||
-          in.maneuver_generation != g_nav_snapshot.owner_maneuver))) {
-        memset(&in.road_style, 0, sizeof(in.road_style));
+    if (navigation) {
+        in.road_style = navigation->style;
     }
     in.map = map;
     /* The canonical small composition paints the entire source in both stages. */
@@ -245,35 +227,34 @@ static void prepare_engine_scene(cr_scene_t *scene, const maneuver_state_t *m,
         g_engine.dirty = 1;
         cp_log_printf("scene: kind=%d fallback=%d commands=%u road-class=%u verified=%u "
                       "psf-failure=%s route=%llu maneuver=%llu epoch=%llu fix_ms=%llu "
-                      "road-input=%u\n",
+                      "road-input=%u latched=%u node=%u arrow-scale=%.6g\n",
                       info->kind, info->fallback, info->command_count, info->road_class,
                       info->road_class_verified, info->psf_failure ? info->psf_failure : "none",
                       (unsigned long long)in.route_generation,
                       (unsigned long long)in.maneuver_generation,
                       (unsigned long long)in.road_style.source_epoch,
-                      (unsigned long long)in.road_style.fix_ms, in.road_style.valid);
+                      (unsigned long long)in.road_style.fix_ms, in.road_style.valid,
+                      navigation && navigation->confirmed_map.key != 0, map ? map->node_id : 0,
+                      (double)info->arrow_scale);
     }
 }
 static void prepare_engine_scenes(void) {
     uint64_t now = engine_now_ms();
-    const cr_nav_snapshot_t *current = cr_nav_context_current(&g_engine.current_navigation, now);
-    const cr_nav_snapshot_t *next = cr_nav_context_current(&g_engine.next_navigation, now);
-    int have_current =
-        current && cr_stock_psf_provider_get(g_map_provider, current, now, g_map_scene);
-    int have_next = g_engine.has_next && next &&
-                    cr_stock_psf_provider_get(g_map_provider, next, now, g_map_scene + 1);
+    const cr_stock_psf_scene_t *current_map =
+        cr_nav_context_map(&g_engine.current_navigation, &g_engine.current);
+    const cr_stock_psf_scene_t *next_map =
+        g_engine.has_next ? cr_nav_context_map(&g_engine.next_navigation, &g_engine.next) : NULL;
+    int have_current = current_map != NULL, have_next = next_map != NULL;
     if (g_engine.phase == ENGINE_MATCHING) {
         if (have_current && have_next &&
-            cr_nav_pair_fresh(current, next, now, maneuver_handoff_duration_ms())) {
+            current_map->route_generation == next_map->route_generation) {
             g_engine.map_transition = 1;
-            g_engine.map_current_key = g_map_scene[0].key;
-            g_engine.map_next_key = g_map_scene[1].key;
+            g_engine.map_current_key = current_map->key;
+            g_engine.map_next_key = next_map->key;
             g_engine.phase = ENGINE_PUSHING;
             maneuver_start_push();
         } else if (now >= g_engine.map_deadline_ms || !have_current ||
-                   (next && (!(next->flags & CR_NAV_HAS_EXIT) ||
-                             next->fix.source_epoch != current->fix.source_epoch ||
-                             next->route_generation != current->route_generation))) {
+                   (g_engine.next_navigation.route_generation != current_map->route_generation)) {
             g_engine.map_transition = 0;
             g_engine.phase = ENGINE_PUSHING;
             maneuver_start_push();
@@ -282,28 +263,27 @@ static void prepare_engine_scenes(void) {
     int paired = g_engine.phase == ENGINE_PUSHING;
     int use_current = 0, use_next = 0;
     if (paired && g_engine.map_transition) {
-        if (!have_current || !have_next || !cr_nav_pair_fresh(current, next, now, 0) ||
-            g_map_scene[0].key != g_engine.map_current_key ||
-            g_map_scene[1].key != g_engine.map_next_key) {
+        if (!have_current || !have_next ||
+            current_map->route_generation != next_map->route_generation ||
+            current_map->key != g_engine.map_current_key ||
+            next_map->key != g_engine.map_next_key) {
             g_engine.map_transition = 0;
         }
         use_current = use_next = g_engine.map_transition;
     } else if (g_engine.phase == ENGINE_SLIDING_IN) {
-        if (!have_current || g_map_scene[0].key != g_engine.map_current_key) {
+        if (!have_current || current_map->key != g_engine.map_current_key) {
             g_engine.map_transition = 0;
         }
         use_current = g_engine.map_transition;
-    } else if (g_engine.phase == ENGINE_MATCHING) {
+    } else if (g_engine.phase == ENGINE_MATCHING || g_engine.phase == ENGINE_IDLE) {
+        /* cr_nav_context_map already binds the map to this slot's maneuver
+         * identity and geometry. */
         use_current = have_current;
-    } else if (g_engine.phase == ENGINE_IDLE) {
-        use_current = have_current && current->route_generation == g_nav_snapshot.owner_route &&
-                      current->maneuver_generation == g_nav_snapshot.owner_maneuver;
     }
     prepare_engine_scene(g_engine.current_scene, &g_engine.current,
-                         use_current ? g_map_scene : NULL);
+                         use_current ? current_map : NULL);
     if (g_engine.has_next) {
-        prepare_engine_scene(g_engine.next_scene, &g_engine.next,
-                             use_next ? g_map_scene + 1 : NULL);
+        prepare_engine_scene(g_engine.next_scene, &g_engine.next, use_next ? next_map : NULL);
     }
     /* Native geometry/framing failures decline the complete pair before draw. */
     if (paired && g_engine.map_transition &&
@@ -313,36 +293,6 @@ static void prepare_engine_scenes(void) {
         g_engine.map_transition = 0;
         prepare_engine_scene(g_engine.current_scene, &g_engine.current, NULL);
         prepare_engine_scene(g_engine.next_scene, &g_engine.next, NULL);
-    }
-}
-
-/* BAP follows the newest phone owner, independently of the outgoing picture. */
-static void publish_hud_geometry(uint64_t now) {
-    static cr_cmd_t previous;
-    static unsigned have_previous;
-    static uint64_t sent_ms;
-    cr_stock_psf_scene_t *map = NULL;
-    const cr_nav_snapshot_t *source = cr_nav_current(&g_nav_snapshot, now);
-    if (source && cr_stock_psf_provider_get(g_map_provider, source, now, g_map_scene)) {
-        map = g_map_scene;
-    }
-    cr_cmd_t packet;
-    cr_hud_map_packet(&g_nav_snapshot, map, now, &packet);
-    /* Lease time changes are not geometry updates. Identical results refresh
-     * only with a new input token; Java expires each original lease itself. */
-    int same = have_previous && !memcmp(&previous, &packet, sizeof(packet));
-    if (have_previous && packet.flags && previous.flags &&
-        !memcmp(packet.payload, previous.payload, CR_HUD_MAP_LEASE_MS) &&
-        !memcmp(packet.payload + CR_HUD_MAP_COUNT, previous.payload + CR_HUD_MAP_COUNT,
-                CR_PKT_PAYLOAD_SIZE - CR_HUD_MAP_COUNT)) {
-        same = 1;
-    }
-    if (!same || now < sent_ms || now - sent_ms >= CP_NAV_FRESH_MS) {
-        if (cr_server_send_event_packet(&packet)) {
-            previous = packet;
-            have_previous = 1;
-            sent_ms = now;
-        }
     }
 }
 
@@ -458,98 +408,97 @@ static cr_distance_t g_distance_next = {CR_DISTANCE_UNKNOWN, 0},
                      g_distance_pending = {CR_DISTANCE_UNKNOWN, 0};
 static cr_distance_snapshot_t g_distance_snapshot;
 static int navigation_command(const cr_cmd_t *cmd) {
+    if (cmd->cmd == CMD_SCENE_BEGIN || cmd->cmd == CMD_SCENE_DATA || cmd->cmd == CMD_SCENE_COMMIT) {
+        if (cp_scene_receive(&g_scene_decoder, cmd)) {
+            g_engine.dirty = 1;
+        }
+        return 1;
+    }
+    /* Retired raw GPS evidence never authorizes rendering-side map access. */
     if (cr_nav_command(cmd->cmd)) {
-        int committed = cr_nav_receive(&g_nav_snapshot, cmd);
-        uint64_t now = engine_now_ms();
-        if (cmd->cmd == CMD_NAV_COMMIT &&
-            cr_map_diagnostic_changed(&g_map_transport_log, (unsigned)committed, now)) {
-            cp_log_puts(committed ? "map: navigation transaction received"
-                                  : "map: navigation transaction rejected");
-        }
-        if (committed &&
-            cr_map_diagnostic_changed(&g_map_evidence_log,
-                                      cr_map_diagnostic_status(&g_nav_snapshot, now), now)) {
-            const cr_nav_snapshot_t *s = &g_nav_snapshot.current;
-            cp_log_printf("map: evidence owner=%s active=%u fix=%s fix-time=%s distance-time=%s "
-                          "exit=%s sides=%s side-count=%d distance=%s maneuver=%s\n",
-                          s->route_generation && s->maneuver_generation &&
-                                  s->route_generation == g_nav_snapshot.owner_route &&
-                                  s->maneuver_generation == g_nav_snapshot.owner_maneuver
-                              ? "current"
-                              : "unowned",
-                          !!(s->flags & CR_NAV_ACTIVE),
-                          s->fix.valid && s->fix.source_epoch ? "valid" : "invalid",
-                          cr_map_diagnostic_time(s->fix.observed_ms, now),
-                          cr_map_diagnostic_time(s->distance_ms, now), cr_map_diagnostic_exit(s),
-                          cr_map_diagnostic_sides(s), s->maneuver.junction_angle_count,
-                          s->distance_m < 0                        ? "unknown"
-                          : s->distance_m > CR_MAP_MAX_LOOKAHEAD_M ? "beyond-limit"
-                                                                   : "within-limit",
-                          s->maneuver.icon == ICON_TURN || s->maneuver.icon == ICON_APPROACH
-                              ? "supported"
-                              : "unsupported");
-        }
         return 1;
     }
     if (cmd->cmd == CMD_MANEUVER) {
         cr_nav_clear(&g_nav_snapshot);
-        /* Slot evidence remains owned by the outgoing animation until its TTL.
-         * It cannot authorize an idle scene after the transport owner clears. */
     }
     if (cmd->cmd == CMD_PROGRESS && g_distance_snapshot.waiting) {
         cr_nav_set_owner(&g_nav_snapshot, cmd);
     }
     return 0;
 }
-static void engine_update_navigation(uint64_t now) {
-    /* Preserve invalid/retracted commits long enough to revoke all slots. */
-    if (g_nav_snapshot.ready &&
-        g_nav_snapshot.current.route_generation == g_nav_snapshot.owner_route &&
-        g_nav_snapshot.current.maneuver_generation == g_nav_snapshot.owner_maneuver) {
-        cr_nav_context_observe(&g_engine.current_navigation, &g_nav_snapshot.current, now);
-        cr_nav_context_observe(&g_engine.next_navigation, &g_nav_snapshot.current, now);
-        cr_nav_context_observe(&g_engine.pending_navigation, &g_nav_snapshot.current, now);
+static void engine_receive_decision(cr_nav_context_t *slot, const maneuver_state_t *m) {
+    const cp_scene_decision_t *s = &g_scene_decoder.current;
+    if (!g_scene_decoder.ready) {
+        return;
     }
-    (void)cr_nav_current(&g_nav_snapshot, now);
-    (void)cr_nav_context_current(&g_engine.current_navigation, now);
-    (void)cr_nav_context_current(&g_engine.next_navigation, now);
-    (void)cr_nav_context_current(&g_engine.pending_navigation, now);
+    if (!s->active || s->route != slot->route_generation ||
+        s->maneuver != slot->maneuver_generation) {
+        /* Outgoing animation owns its previous immutable geometry. */
+        if (!s->active || s->route != slot->route_generation) {
+            memset(&slot->confirmed_map, 0, sizeof(slot->confirmed_map));
+            memset(&slot->style, 0, sizeof(slot->style));
+            memset(&slot->lanes, 0, sizeof(slot->lanes));
+            slot->view = CP_VIEW_NONE;
+            slot->exit_identifier[0] = 0;
+            memset(&slot->diagram, 0, sizeof(slot->diagram));
+        }
+        return;
+    }
+    slot->confirmed_map = s->map;
+    slot->confirmed_maneuver = *m;
+    slot->style = s->style;
+    slot->lanes = s->lanes;
+    slot->view = s->view;
+    memcpy(slot->exit_identifier, s->exit_identifiers.general, sizeof(slot->exit_identifier));
+    slot->diagram = s->diagram;
 }
-static uint64_t engine_update_map(void) {
-    /* The decoder can receive a fix after the render loop's initial timestamp.
-     * Evaluate its age after the command drain, before expiring the snapshot. */
-    uint64_t now = engine_now_ms();
-    cr_nav_context_t *owner = g_engine.has_pending ? &g_engine.pending_navigation
-                              : g_engine.has_next  ? &g_engine.next_navigation
-                                                   : &g_engine.current_navigation;
-    if (g_nav_snapshot.ready) {
-        const cr_nav_snapshot_t *s = &g_nav_snapshot.current;
-        unsigned mismatch = s->route_generation != g_nav_snapshot.owner_route ||
-                            s->maneuver_generation != g_nav_snapshot.owner_maneuver ||
-                            s->route_generation != owner->route_generation ||
-                            s->maneuver_generation != owner->maneuver_generation;
-        unsigned fresh = cr_nav_position_fresh(s, now);
-        unsigned status = (mismatch << 1) | fresh;
-        if ((mismatch || !fresh) && cr_map_diagnostic_changed(&g_map_handoff_log, status, now)) {
-            cp_log_printf(
-                "map: handoff latest-skipped=%s active=%u valid=%u fix-time=%s "
-                "route=%llu maneuver=%llu epoch=%llu fix_ms=%llu "
-                "slot_route=%llu slot_maneuver=%llu\n",
-                mismatch ? "owner-mismatch" : "position-ineligible", !!(s->flags & CR_NAV_ACTIVE),
-                s->fix.valid, cr_map_diagnostic_time(s->fix.observed_ms, now),
-                (unsigned long long)s->route_generation, (unsigned long long)s->maneuver_generation,
-                (unsigned long long)s->fix.source_epoch, (unsigned long long)s->fix.observed_ms,
-                (unsigned long long)owner->route_generation,
-                (unsigned long long)owner->maneuver_generation);
+static void engine_draw_presentation(void) {
+    int current_exit = g_engine.current_navigation.view == CP_VIEW_EXIT;
+    int next_exit = g_engine.has_next && g_engine.next_navigation.view == CP_VIEW_EXIT;
+    if (!current_exit && !next_exit) {
+        maneuver_draw(&g_engine.current, g_engine.has_next ? &g_engine.next : NULL);
+        return;
+    }
+    maneuver_tick_animation();
+    float alpha = render_get_global_alpha();
+    float t =
+        g_engine.has_next && g_engine.phase == ENGINE_PUSHING ? maneuver_handoff_fraction() : 0;
+    if (t < 1) {
+        if (current_exit) {
+            render_set_global_alpha(alpha * (1 - t));
+            render_exitview(g_engine.current_navigation.exit_identifier, 0);
+        } else {
+            maneuver_draw_settled(&g_engine.current, g_distance_current, alpha * (1 - t));
         }
     }
-    engine_update_navigation(now);
-    cr_stock_psf_provider_submit(g_map_provider, cr_nav_context_position(owner, now), now);
-    return now;
+    if (t > 0) {
+        if (next_exit) {
+            render_set_global_alpha(alpha * t);
+            render_exitview(g_engine.next_navigation.exit_identifier, 1);
+        } else {
+            maneuver_draw_settled(&g_engine.next, g_distance_next, alpha * t);
+        }
+    }
+    render_set_global_alpha(alpha);
+}
+static uint64_t engine_update_decisions(void) {
+    engine_receive_decision(&g_engine.current_navigation, &g_engine.current);
+    if (g_engine.has_next) {
+        engine_receive_decision(&g_engine.next_navigation, &g_engine.next);
+    }
+    if (g_engine.has_pending) {
+        engine_receive_decision(&g_engine.pending_navigation, &g_engine.pending);
+    }
+    return engine_now_ms();
 }
 static void engine_assign_navigation(cr_nav_context_t *target, const maneuver_state_t *state) {
-    cr_nav_context_assign(target, state->icon == ICON_NONE ? 0 : g_nav_snapshot.owner_route,
-                          state->icon == ICON_NONE ? 0 : g_nav_snapshot.owner_maneuver);
+    if (target->route_generation != g_nav_snapshot.owner_route ||
+        target->maneuver_generation != g_nav_snapshot.owner_maneuver ||
+        !cr_nav_same_geometry(&target->confirmed_maneuver, state)) {
+        cr_nav_context_assign(target, state->icon == ICON_NONE ? 0 : g_nav_snapshot.owner_route,
+                              state->icon == ICON_NONE ? 0 : g_nav_snapshot.owner_maneuver);
+    }
+    engine_receive_decision(target, state);
 }
 static int engine_set_distance(cr_distance_t d) {
     cr_distance_t *owner = g_engine.has_pending ? &g_distance_pending
@@ -567,11 +516,12 @@ static int engine_set_distance(cr_distance_t d) {
 static void engine_start_next(void) {
     uint64_t now = engine_now_ms();
     const cr_scene_info_t *info = cr_scene_info(g_engine.current_scene);
-    const cr_nav_snapshot_t *source = cr_nav_context_current(&g_engine.current_navigation, now);
+    const cr_stock_psf_scene_t *map =
+        cr_nav_context_map(&g_engine.current_navigation, &g_engine.current);
     g_engine.map_transition = 0;
-    if (info && info->kind == CR_SCENE_PSF && source &&
+    if (info && info->kind == CR_SCENE_PSF && map &&
         (g_engine.next.icon == ICON_TURN || g_engine.next.icon == ICON_APPROACH) &&
-        cr_nav_evidence_fresh(source, now + maneuver_handoff_duration_ms() + MAP_HANDOFF_WAIT_MS)) {
+        map->route_generation == g_engine.next_navigation.route_generation) {
         g_engine.phase = ENGINE_MATCHING;
         g_engine.map_deadline_ms = now + MAP_HANDOFF_WAIT_MS;
     } else {
@@ -664,12 +614,13 @@ static void engine_promote_pending(void) {
 static void clear_maneuver(void) {
     g_distance_snapshot.waiting = 0;
     cr_nav_clear(&g_nav_snapshot);
+    memset(&g_scene_decoder, 0, sizeof(g_scene_decoder));
     cr_nav_context_assign(&g_engine.current_navigation, 0, 0);
     cr_nav_context_assign(&g_engine.next_navigation, 0, 0);
     cr_nav_context_assign(&g_engine.pending_navigation, 0, 0);
     g_distance_current = g_distance_next = g_distance_pending = cr_distance_unknown();
     maneuver_set_distance(g_distance_current, g_distance_next);
-    cr_lane_clear(&g_lane_decoder, &g_lane_guidance);
+    memset(&g_lane_guidance, 0, sizeof(g_lane_guidance));
     cr_lane_panel_clear(g_lane_panel);
     render_reset_content_offset();
     memset(&g_engine.current, 0, sizeof(g_engine.current));
@@ -773,8 +724,6 @@ static void save_screenshot(int fb_w, int fb_h, const char *label) {
  * ================================================================ */
 
 static void renderer_shutdown_logging(void) {
-    cr_stock_psf_provider_destroy(g_map_provider);
-    g_map_provider = NULL;
     cp_log_stop();
 }
 
@@ -907,11 +856,7 @@ int main(int argc, char **argv) {
     cr_server_mark_ready();
 
     int dirty = 1;
-    cp_log_puts("map: awaiting navigation evidence");
-    g_map_provider = cr_stock_psf_provider_create();
-    if (!g_map_provider) {
-        cp_log_puts("map: worker allocation failed; assistance unavailable");
-    }
+    cp_log_puts("scene: awaiting manager decisions");
     int running = 1;
     int announced_first_frame = 0;
     g_render_loop_started = 1;
@@ -978,16 +923,6 @@ int main(int argc, char **argv) {
 #ifdef CR_DIAG_FRAME_LOG
             stat_cmds_received++;
 #endif
-            if (cmd.cmd == CMD_LANES_BEGIN || cmd.cmd == CMD_LANES_LANE ||
-                cmd.cmd == CMD_LANES_COMMIT) {
-                if (cr_lane_receive(&g_lane_decoder, &cmd, &g_lane_guidance)) {
-                    g_engine.dirty = 1;
-                    cp_log_printf("lanes: event=%d showing=%d count=%d complete=%d\n",
-                                  (int)g_lane_guidance.event_index, g_lane_guidance.showing,
-                                  g_lane_guidance.count, g_lane_guidance.complete);
-                }
-                continue;
-            }
             if (navigation_command(&cmd)) {
                 continue;
             }
@@ -1102,12 +1037,18 @@ int main(int argc, char **argv) {
             g_engine.dirty = 1;
         }
 
-        publish_hud_geometry(engine_update_map());
+        (void)engine_update_decisions();
 
         /* Tick engine state machine */
         prepare_engine_scenes();
         engine_tick();
         prepare_engine_scenes();
+
+        g_lane_guidance = g_engine.current_navigation.lanes;
+        if (g_engine.current_navigation.view == CP_VIEW_EXIT ||
+            (g_engine.has_next && g_engine.next_navigation.view == CP_VIEW_EXIT)) {
+            g_lane_guidance.showing = 0;
+        }
 
         /* Update framebuffer size (HiDPI) */
         int new_w, new_h;
@@ -1168,7 +1109,7 @@ int main(int argc, char **argv) {
             watch_stage(WATCH_BEGIN_FRAME);
             render_begin_frame();
             watch_stage(WATCH_SCENE_DRAW);
-            maneuver_draw(&g_engine.current, next_ptr);
+            engine_draw_presentation();
             cr_rect_t panel_visible;
             render_get_visible_area(&panel_visible, NULL);
             watch_stage(WATCH_LANE_DRAW);
@@ -1402,8 +1343,6 @@ int main(int argc, char **argv) {
         watch_stage(WATCH_IDLE);
     }
 
-    cr_stock_psf_provider_destroy(g_map_provider);
-    g_map_provider = NULL;
     cr_server_shutdown();
     maneuver_set_scene_provider(NULL);
     cr_scene_destroy(g_engine.current_scene);

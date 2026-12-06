@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +77,65 @@ def main():
     print('M.I.B. SD package verification: PASS (%d earlier build(s) accepted as update base)' % len(known))
 
 
+def defined_symbols(path):
+    """Read our unstripped ELF32 build's symbol table without executing it."""
+    raw = path.read_bytes()
+    elf32_le = b'\x7fELF\x01\x01'
+    symbol_table_type = 2
+    section_format, symbol_format = '<10I', '<IIIBBH'
+    if not raw.startswith(elf32_le):
+        raise ValueError('Expected little-endian ELF32: ' + str(path))
+    offset = struct.unpack_from('<I', raw, 32)[0]
+    size, count = struct.unpack_from('<HH', raw, 46)
+    if size != struct.calcsize(section_format) or offset + size * count > len(raw):
+        raise ValueError('Invalid ELF section table: ' + str(path))
+    sections = [struct.unpack_from(section_format, raw, offset + i * size) for i in range(count)]
+    names = set()
+    found = False
+    for section in sections:
+        if section[1] != symbol_table_type:
+            continue
+        found = True
+        if section[6] >= count or section[9] != struct.calcsize(symbol_format):
+            raise ValueError('Invalid build symbol table: ' + str(path))
+        strings = sections[section[6]]
+        table = raw[strings[4]:strings[4] + strings[5]]
+        for at in range(section[4], section[4] + section[5], section[9]):
+            name, _, _, _, _, owner = struct.unpack_from(symbol_format, raw, at)
+            if owner and name < len(table):
+                end = table.find(b'\0', name)
+                if end >= 0:
+                    names.add(table[name:end].decode('ascii', errors='replace'))
+    if not found:
+        raise ValueError('Build ownership check requires unstripped symbols: ' + str(path))
+    return names
+
+
+def verify_guidance_ownership(package):
+    renderer = defined_symbols(package / 'maneuver_render')
+    manager = defined_symbols(package / 'carplay_manager')
+    forbidden = ('cr_stock_psf_open', 'cr_stock_psf_query', 'cr_stock_psf_provider_', 'cr_map_match',
+                 'cr_stock_psf_lane_split', 'cr_stock_psf_scene_lane_split', 'cr_stock_psf_catalog_')
+    if any(name.startswith(forbidden) for name in renderer):
+        raise ValueError('Map acquisition/matching must not be linked into maneuver_render')
+    required = {'cp_guidance_update', 'cp_exit_junction_from_lanes', 'cp_exit_identifiers_build',
+                'cp_guidance_resolve_diagram',
+                'cr_stock_psf_catalog_scan_stock', 'cr_stock_psf_catalog_open', 'cr_map_match_traced', 'cr_stock_psf_lane_split',
+                'cr_stock_psf_scene_lane_split'}
+    renderer_required = {'cp_scene_receive',
+                         'cr_stock_exit_road_scene', 'cr_stock_exit_road_emit',
+                         'cr_stock_exit_road_camera_center', 'cr_stock_exit_curve_arrow_cut',
+                         'cr_stock_runtime_native_road_mesh', 'render_exitview'}
+    if not required.issubset(manager) or not renderer_required.issubset(renderer):
+        raise ValueError('Manager-owned guidance or ordinary ExitView renderer missing')
+    return {'owner': 'carplay_manager', 'renderer_map_io_and_matching': 'absent',
+            'renderer_scene_consumer': 'present',
+            'psf_lane_split': 'manager-owned PSF reader and resolved lane publication',
+            'ordinary_exitview': 'manager identifier admission and renderer scene generator present',
+            'phone_diagram': 'manager schematic and independent HUD source',
+            'exitview_geometry': 'stock model, axes, strips, markings, arrows and still camera present'}
+
+
 def verify_package(stage_count=9):
     package = ROOT / 'build/p5092-native-wireless'
     verify(package, expected=package)
@@ -129,9 +189,10 @@ def verify_package(stage_count=9):
         for name in ('com/luka/carplay/telephony/GatedPhoneService.class',
                      'com/luka/carplay/telephony/GatedPhoneListener.class',
                      'com/luka/carplay/telephony/GatedAddressBook.class',
-                     'de/audi/app/combi/bap/app/phone/ServiceManagerPhone.class'):
+                     'de/audi/app/combi/bap/app/phone/ServiceManagerPhone.class',
+                     'com/luka/carplay/rgd/GuidanceScene.class'):
             if name not in jar.namelist():
-                raise ValueError('Packaged Java lacks the VC telephone bridge: ' + name)
+                raise ValueError('Packaged Java lacks a required bridge: ' + name)
         if 'com/luka/carplay/rgd/vc-text.bin' not in jar.namelist():
             raise ValueError('Packaged Java lacks the embedded VC text data (vc-text.bin)')
     wireless = ROOT / 'build/unified-manager-bootstrap'
@@ -150,7 +211,9 @@ def verify_package(stage_count=9):
         raise ValueError('BT hook lacks the current live Wi-Fi credential reader')
     from tools.firmware.embed_stock_renderer_resources import verify_binary
     renderer_resources = verify_binary(package / 'maneuver_render')
-    report = {'renderer_resources': renderer_resources, 'status': 'PASS', 'hardware_validated': False, 'build_stages': stage_count,
+    guidance_ownership = verify_guidance_ownership(package)
+    report = {'guidance_ownership': guidance_ownership,
+              'renderer_resources': renderer_resources, 'status': 'PASS', 'hardware_validated': False, 'build_stages': stage_count,
               'profile': single.PROFILE.decode().strip(), 'package': str(package),
               'files': {name: digest(package / name) for name in artifacts},
               'receiver_owner': 'carplay_manager embedded wireless core',

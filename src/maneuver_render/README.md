@@ -145,6 +145,54 @@ external entities, invalid numbers and truncated input. Query entries with
 values. The geometry consumer must require the correct type/count for each field
 it uses. XYZ positions remain in the stock Z-up coordinate system.
 
+`stock_exit_road.c/h` draws stock ExitView road strips into the stock mesh
+slots, as the P5092 scene builder does: road and HOV lanes, between, ramp and
+kind 10 markings, lane transitions and borders. `cr_stock_exit_road_axes` builds
+the axis collections of an identifier model (prefix, then one branch per
+direction; for a linked maneuver, two exits in succession, the first leg's
+route direction becomes the second leg's entrance, followed by the second
+leg's branches); `cr_stock_exit_road_collection` turns each collection into
+strips with the edge offset and band vector of its rows and boundary events;
+`cr_stock_exit_road_markings` draws the ramp and triangle event markings,
+`cr_stock_exit_road_arrows` collects the 3D arrow bodies and tips of the
+recommended (or, when present, forced) rows, `cr_stock_exit_road_center`
+gives each stage's camera centre and `cr_stock_exit_road_camera_center` the
+still camera's offset.
+Repeating textures continue along the prefix and then along each branch from the
+prefix end; the second leg continues from the end of its entrance. Each leg
+draws its event markings along its own entrance. The first leg's arrow into a
+linked maneuver ends at the prefix without a head: native builds it with the
+3D flag clear (EAA070, `cr_stock_arrow_shaft_from_parameters`), an open
+beveled shaft with the 3D rear closure, and the second leg's arrow continues
+from there. `scripts/test_stock_exit_road.sh` checks the collections, strips
+and every slot of 129 identifiers, including 90-degree turns and 32 linked
+maneuvers, against the stock build chain
+(`tools/firmware/emulate_p5092_exit_model_scene.py`), together with the arrow
+bodies, stage centres and the native still camera.
+
+The renderer draws ExitView only through this path. `render_exitview` takes the
+general identifier of the scene decision and `stock_exit_road_scene.c/h` builds
+the complete scene from it: model, axes, strips, slot meshes, markings, 3D
+arrows in `RecommendedArrowFillColor` and the still camera. The stock ExitView
+is a still image: its build task (137DE6C) evaluates the camera tracks armed by
+136FF64 once, at t = 0, which is the configured `CameraPosition`/`CameraTarget`
+moved along x to the entrance centre, or to the mean of the entrance and
+outgoing centres when these lie more than the lane pitch apart. The tracks'
+later points (side-road offset) and the second track pair are not used by this
+build. Meshes are
+drawn in the stock order (road, HOV, transitions, border, between, kind 10,
+ramp and triangle markings) with the texture each stock material selects; the
+embedded profile hides ground, guard rails and lane highlights. The empty
+`RoadTexture` means `RoadColor` 0x222222, which `ramp_210x153.png` repeats
+throughout, so the road uses that texture. The join of prefix and branch may
+come back a few binary32 ulps apart; the arrow body drops such duplicates
+before the shared ArrowMesh compiler. A body that folds back inside a sharp
+bend, such as the innermost of four lanes into direction 2, builds no arrow
+mesh, and the whole scene is refused. `python3 tools/maneuver/preview_exit_road_scene.py
+[identifier ...]` rasterizes production scenes on the host into
+`build/exit-road-preview/`; the original shaders do not run there, so its
+shading is a stand-in.
+
 `cr_stock_resource_read` returns unchanged owned bytes for material, PVR, SFC or
 other assets. Names are ASCII case-insensitive and accept stock backslashes;
 unsafe relative paths fail. `cr_stock_resource_png` additionally checks the PNG

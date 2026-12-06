@@ -13,6 +13,11 @@ ${CC:-cc} $flags -Dfcntl=cm_test_fcntl -DCOVERART_DIR=\""$work"\" \
     src/carplay_manager/iap2/iap2_vehicle.c src/carplay_manager/vehicle_session.c src/carplay_manager/iap2/iap2_phone.c src/carplay_manager/iap2/iap2_subscriptions.c src/carplay_manager/iap2/iap2_scheduler.c src/carplay_manager/telephony/phone_lists.c src/common/iap2/iap2_carplay_control.c src/common/iap2/iap2_control_codec.c \
     src/carplay_manager/route_guidance/rgd_tlv.c src/carplay_manager/route_guidance/rgd_state.c \
     src/carplay_manager/cluster/carplay_cluster.c src/carplay_manager/telephony/carplay_phone.c src/carplay_manager/cluster/cluster_bus.c src/carplay_manager/route_guidance/carplay_rgd.c \
+    src/carplay_manager/navigation/guidance.c src/carplay_manager/navigation/view_selection.c \
+    src/common/navigation/exit_junction.c src/common/navigation/exit_identifier.c src/common/navigation/exit_records.c src/common/navigation/exit_rules.c src/common/navigation/exit_model.c src/common/navigation/scene_decision.c \
+    src/carplay_manager/navigation/map_match.c src/carplay_manager/navigation/stock_psf.c \
+    src/carplay_manager/navigation/stock_psf_scene.c src/carplay_manager/navigation/stock_psf_provider.c \
+    third_party/lzma/LzmaDec.c \
     src/carplay_manager/profile/modes.c src/carplay_manager/airplay/clock.c src/carplay_manager/airplay/plist.c src/common/async_log.c -lz -o "$work/parent"
 ${CC:-cc} $flags -Dfcntl=cm_test_fcntl tests/wired_iap2_ipc_test.c \
     tests/carplay_manager_fcntl_shim.c -o "$work/ipc"

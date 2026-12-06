@@ -17,6 +17,8 @@ docker run --rm --network none -v "$PWD":/src:ro \
         /src/java_patch/com/luka/carplay/rgd/LaneGuidanceSnapshot.java \
         /src/java_patch/com/luka/carplay/rgd/NavigationSnapshot.java \
         /src/java_patch/com/luka/carplay/rgd/HudMapGeometry.java \
+        /src/java_patch/com/luka/carplay/bus/CarplayBus.java \
+        /src/java_patch/com/luka/carplay/rgd/GuidanceScene.java \
         /src/java_patch/com/luka/carplay/rgd/RendererServer.java \
         /src/tests/NavigationSnapshotTest.java
     java -cp /tmp/nav-test com.luka.carplay.rgd.NavigationSnapshotTest \

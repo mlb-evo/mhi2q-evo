@@ -1,7 +1,7 @@
-#include "stock_psf_provider.h"
-#include "nav_context.h"
-#include "map_diagnostics.h"
-#include "../common/async_log.h"
+#include "../../common/navigation/stock_psf_provider.h"
+#include "../../common/navigation/nav_context.h"
+#include "../../common/navigation/map_diagnostics.h"
+#include "../../common/async_log.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -16,7 +16,8 @@ enum {
     MAP_DIAG_DATABASE_UNAVAILABLE,
     MAP_DIAG_PROJECTION_FAILED,
     MAP_DIAG_GRAPH_UNAVAILABLE,
-    MAP_DIAG_SCENE_FAILED
+    MAP_DIAG_SCENE_FAILED,
+    MAP_DIAG_REGION_AMBIGUOUS
 };
 typedef struct {
     cr_nav_snapshot_t source;
@@ -32,8 +33,66 @@ struct cr_stock_psf_provider {
     uint64_t sequence, started, completed, trace_after_ms;
     cr_nav_snapshot_t request;
     map_result_t results[MAP_RESULT_OWNERS];
+    /* Only the owning transport thread reads/writes this mirror. It survives a worker
+     * mutex handoff, with the original acquisition lease. */
+    map_result_t published[MAP_RESULT_OWNERS];
+    cr_map_diagnostic_t scene_diagnostic;
 };
-enum { MAP_SOURCE_RETRY_MS = 5000, MAP_WORKER_PRIORITY = 5, MAP_AREA_MARGIN_M = 40 };
+enum {
+    MAP_SOURCE_RETRY_MS = 5000,
+    MAP_CATALOG_RETRY_MS = 60000,
+    MAP_WORKER_PRIORITY = 5,
+    MAP_AREA_MARGIN_M = 40,
+    MAP_REGION_CACHE = 3,
+    MAP_REGION_CANDIDATES = 8
+};
+typedef struct {
+    cr_stock_psf_t *reader;
+    cr_stock_psf_area_t area;
+    size_t index;
+    uint64_t used;
+} map_region_t;
+static void free_region(map_region_t *region) {
+    cr_stock_psf_area_free(&region->area);
+    cr_stock_psf_close(region->reader);
+    memset(region, 0, sizeof(*region));
+}
+static map_region_t *region_reader(const cr_stock_psf_catalog_t *catalog, map_region_t *regions,
+                                   size_t index, uint64_t sequence) {
+    map_region_t *oldest = regions;
+    for (unsigned i = 0; i < MAP_REGION_CACHE; ++i) {
+        map_region_t *region = regions + i;
+        if (region->reader && region->index == index) {
+            region->used = sequence;
+            return region;
+        }
+        if (!region->reader || (oldest->reader && region->used < oldest->used)) {
+            oldest = region;
+        }
+    }
+    cr_stock_psf_t *reader = cr_stock_psf_catalog_open(catalog, index);
+    if (!reader) {
+        return NULL;
+    }
+    free_region(oldest);
+    oldest->reader = reader;
+    oldest->index = index;
+    oldest->used = sequence;
+    cr_stock_psf_open_timing_t timing;
+    cr_stock_psf_open_timing(reader, &timing);
+    cp_log_printf(
+        "map: database-open region=%u discovery_ms=%llu read_ms=%llu open_ms=%llu "
+        "allocate_ms=%llu schema_read_ms=%llu schema_parse_ms=%llu index_read_ms=%llu "
+        "index_parse_ms=%llu sort_ms=%llu read_calls=%llu read_bytes=%llu rows=%u pages=%u\n",
+        (unsigned)index, (unsigned long long)timing.discovery_ms,
+        (unsigned long long)timing.read_ms, (unsigned long long)timing.open_ms,
+        (unsigned long long)timing.allocate_ms, (unsigned long long)timing.schema_read_ms,
+        (unsigned long long)timing.schema_parse_ms, (unsigned long long)timing.index_read_ms,
+        (unsigned long long)timing.index_parse_ms, (unsigned long long)timing.sort_ms,
+        (unsigned long long)timing.read_calls, (unsigned long long)timing.read_bytes,
+        (unsigned)timing.index_rows, (unsigned)timing.index_pages);
+    return oldest;
+}
 static uint64_t now_ms(void) {
     struct timespec t;
     return clock_gettime(CLOCK_MONOTONIC, &t)
@@ -60,10 +119,9 @@ static int same(const cr_nav_snapshot_t *a, const cr_nav_snapshot_t *b) {
 }
 /* Reuse only during an outstanding validation, within the original lease.
  * A completed refusal replaces the old slot and revokes the scene. */
-static int pending_scene(const cr_stock_psf_provider_t *p, const map_result_t *slot,
-                         const cr_nav_snapshot_t *source, uint64_t now) {
-    if (p->completed == p->sequence || !cr_nav_evidence_fresh(&slot->source, now) ||
-        !cr_nav_evidence_fresh(source, now) ||
+static int compatible_scene(const map_result_t *slot, const cr_nav_snapshot_t *source,
+                            uint64_t now) {
+    if (!cr_nav_evidence_fresh(&slot->source, now) || !cr_nav_evidence_fresh(source, now) ||
         slot->source.fix.source_epoch != source->fix.source_epoch) {
         return 0;
     }
@@ -149,8 +207,9 @@ static void *worker(void *context) {
         return NULL;
     }
 #endif
-    cr_stock_psf_t *reader = NULL;
-    cr_stock_psf_area_t area = {0};
+    cr_stock_psf_catalog_t *catalog = NULL;
+    map_region_t regions[MAP_REGION_CACHE] = {0};
+    int refresh = 0;
     uint64_t retry = 0;
     int reported = -1;
     cr_map_diagnostic_t diagnostic = {0}, road_diagnostic = {0};
@@ -187,12 +246,23 @@ static void *worker(void *context) {
             source.distance_m <= CR_MAP_MAX_LOOKAHEAD_M;
         double lookahead = junction_eligible ? source.distance_m : 0;
         if (cr_nav_position_fresh(&source, now)) {
-            if (!reader && now >= retry) {
+            if ((!catalog || refresh) && now >= retry) {
                 log_road_stage("open", &source, sequence, "begin", "", 0);
-                reader = cr_stock_psf_open_stock();
-                retry = now_ms() + MAP_SOURCE_RETRY_MS;
-                log_road_stage("open", &source, sequence, reader ? "ready" : "unavailable", "", 0);
-                int state = reader != NULL;
+                for (unsigned i = 0; i < MAP_REGION_CACHE; ++i) {
+                    free_region(regions + i);
+                }
+                cr_stock_psf_catalog_free(catalog);
+                uint64_t start = now_ms();
+                catalog = cr_stock_psf_catalog_scan_stock();
+                now = now_ms();
+                refresh = 0;
+                retry = now + (catalog ? MAP_CATALOG_RETRY_MS : MAP_SOURCE_RETRY_MS);
+                log_road_stage("open", &source, sequence, catalog ? "ready" : "unavailable", "", 0);
+                cp_log_printf("map: catalog regions=%u discovery_ms=%llu truncated=0x%x\n",
+                              (unsigned)cr_stock_psf_catalog_count(catalog),
+                              (unsigned long long)(now - start),
+                              cr_stock_psf_catalog_truncated(catalog));
+                int state = catalog != NULL;
                 if (state != reported) {
                     cp_log_puts(state ? "map: compatible PSF database ready"
                                       : "map: compatible PSF database unavailable");
@@ -201,21 +271,57 @@ static void *worker(void *context) {
             }
             outcome = "map: lookup database unavailable";
             outcome_code = MAP_DIAG_DATABASE_UNAVAILABLE;
-            if (reader) {
-                outcome = "map: lookup position projection failed";
-                outcome_code = MAP_DIAG_PROJECTION_FAILED;
-                int32_t x, y;
-                if (cr_stock_psf_project(source.fix.latitude_e7, source.fix.longitude_e7, &x, &y)) {
-                    cr_map_point_t position = {(x - (double)area.origin_x) * area.ground_scale,
-                                               (y - (double)area.origin_y) * area.ground_scale};
-                    if (!covered(&area, position, lookahead)) {
-                        cr_stock_psf_area_free(&area);
-                        (void)cr_stock_psf_query(reader, &source.fix, lookahead, &area);
-                        position = (cr_map_point_t){0, 0};
+            if (catalog) {
+                size_t candidates[MAP_REGION_CANDIDATES], count = 0;
+                size_t total = cr_stock_psf_catalog_count(catalog);
+                for (size_t i = 0; i < total && count <= MAP_REGION_CANDIDATES; ++i) {
+                    if (cr_stock_psf_catalog_covers(catalog, i, &source.fix, lookahead)) {
+                        if (count < MAP_REGION_CANDIDATES) {
+                            candidates[count] = i;
+                        }
+                        ++count;
                     }
-                    outcome = "map: lookup local graph unavailable";
+                }
+                int32_t x, y;
+                if (!cr_stock_psf_project(source.fix.latitude_e7, source.fix.longitude_e7, &x,
+                                          &y)) {
+                    outcome = "map: lookup position projection failed";
+                    outcome_code = MAP_DIAG_PROJECTION_FAILED;
+                } else if (count > MAP_REGION_CANDIDATES) {
+                    outcome = "map: lookup too many covering PSF regions";
+                    outcome_code = MAP_DIAG_REGION_AMBIGUOUS;
+                } else {
+                    outcome = count ? "map: lookup local graph unavailable"
+                                    : "map: position outside PSF coverage";
                     outcome_code = MAP_DIAG_GRAPH_UNAVAILABLE;
-                    if (area.graph.count) {
+                    refresh = count == 0;
+                    unsigned road_matches = 0, junction_matches = 0;
+                    int road_ambiguous = 0, junction_ambiguous = 0, changed_file = 0;
+                    for (size_t i = 0; i < count; ++i) {
+                        size_t index = candidates[i];
+                        if (!cr_stock_psf_catalog_current(catalog, index)) {
+                            refresh = changed_file = 1;
+                            retry = 0;
+                            break;
+                        }
+                        map_region_t *region = region_reader(catalog, regions, index, sequence);
+                        if (!region) {
+                            /* A covering index could not be reopened. Retry the
+                             * catalog before trusting a different source. */
+                            refresh = changed_file = 1;
+                            break;
+                        }
+                        cr_stock_psf_area_t *area = &region->area;
+                        cr_map_point_t position = {
+                            (x - (double)area->origin_x) * area->ground_scale,
+                            (y - (double)area->origin_y) * area->ground_scale};
+                        if (!covered(area, position, lookahead)) {
+                            cr_stock_psf_area_free(area);
+                            if (!cr_stock_psf_query(region->reader, &source.fix, lookahead, area)) {
+                                continue;
+                            }
+                            position = (cr_map_point_t){0, 0};
+                        }
                         cr_map_guidance_t guidance = {0};
                         guidance.active = 1;
                         guidance.has_exit_angle = !!(source.flags & CR_NAV_HAS_EXIT);
@@ -231,26 +337,18 @@ static void *worker(void *context) {
                         guidance.course_deg = (double)source.fix.course_mdeg / CP_NAV_COURSE_SCALE;
                         guidance.speed_m_s = (double)source.fix.speed_mm_s / CP_NAV_SPEED_SCALE;
                         guidance.distance_m = source.distance_m;
-                        road = cr_map_match_road(&area.graph, &guidance);
+                        cr_map_road_match_t candidate = cr_map_match_road(&area->graph, &guidance);
+                        if (!road_checked ||
+                            (candidate.reason == CR_MAP_MATCHED && !road_matches)) {
+                            road = candidate;
+                        }
                         road_checked = 1;
-                        cr_map_match_t match = {0};
-                        match.reason = CR_MAP_UNSUPPORTED_MANEUVER;
+                        road_matches += candidate.reason == CR_MAP_MATCHED;
+                        road_ambiguous |= candidate.reason == CR_MAP_AMBIGUOUS_POSITION;
+                        cr_map_match_trace_t trace = {0};
+                        cr_map_match_t match = {.reason = CR_MAP_UNSUPPORTED_MANEUVER};
                         if (junction_eligible) {
-                            cr_map_match_trace_t trace;
-                            match = cr_map_match_traced(&area.graph, &guidance, &trace);
-                            if (match.reason == CR_MAP_MATCHED && trace.passed_junctions &&
-                                guidance.now_ms >= target_trace_after) {
-                                cp_log_printf("map: target junction seq=%llu route=%llu "
-                                              "maneuver=%llu node=%u phone_m=%.1f psf_m=%.1f "
-                                              "passed_junctions=%u\n",
-                                              (unsigned long long)sequence,
-                                              (unsigned long long)source.route_generation,
-                                              (unsigned long long)source.maneuver_generation,
-                                              (unsigned)match.node_id, guidance.distance_m,
-                                              match.distance_m, trace.passed_junctions);
-                                target_trace_after =
-                                    guidance.now_ms + CR_MAP_DIAGNOSTIC_INTERVAL_MS;
-                            }
+                            match = cr_map_match_traced(&area->graph, &guidance, &trace);
                             if (trace.check != CR_MAP_CHECK_NONE &&
                                 guidance.now_ms >= refusal_at[trace.check]) {
                                 log_match_refusal(&guidance, &trace, sequence);
@@ -270,23 +368,59 @@ static void *worker(void *context) {
                             "map: lookup topology mismatch",
                             "map: lookup ambiguous maneuver",
                             "map: lookup matched"};
-                        outcome = reasons[match.reason];
-                        outcome_code = (unsigned)match.reason;
-                        valid = cr_stock_psf_scene_build(&area, &match, &source, &result);
-                        if (match.reason == CR_MAP_MATCHED && !valid) {
+                        if (!junction_matches) {
+                            outcome = reasons[match.reason];
+                            outcome_code = (unsigned)match.reason;
+                        }
+                        junction_ambiguous |= match.reason == CR_MAP_AMBIGUOUS_MANEUVER ||
+                                              match.reason == CR_MAP_AMBIGUOUS_POSITION;
+                        if (match.reason != CR_MAP_MATCHED || ++junction_matches != 1) {
+                            continue;
+                        }
+                        if (trace.passed_junctions && guidance.now_ms >= target_trace_after) {
+                            cp_log_printf("map: target junction seq=%llu route=%llu maneuver=%llu "
+                                          "node=%u phone_m=%.1f psf_m=%.1f passed_junctions=%u\n",
+                                          (unsigned long long)sequence,
+                                          (unsigned long long)source.route_generation,
+                                          (unsigned long long)source.maneuver_generation,
+                                          (unsigned)match.node_id, guidance.distance_m,
+                                          match.distance_m, trace.passed_junctions);
+                            target_trace_after = guidance.now_ms + CR_MAP_DIAGNOSTIC_INTERVAL_MS;
+                        }
+                        valid = cr_stock_psf_scene_build(area, &match, &source, &result);
+                        if (valid && trace.branch_count == CR_PSF_SPLIT_BRANCHES + 1) {
+                            cr_stock_psf_lane_split_t split;
+                            if (cr_stock_psf_lane_split(region->reader, area, &match, &split)) {
+                                cr_stock_psf_scene_lane_split(&result, &split, &trace, &source);
+                            }
+                        }
+                        if (!valid) {
                             outcome = "map: lookup scene construction failed";
                             outcome_code = MAP_DIAG_SCENE_FAILED;
                         }
                     }
+                    if (road_matches > 1 || road_ambiguous || changed_file) {
+                        memset(&road, 0, sizeof(road));
+                        road.reason = CR_MAP_AMBIGUOUS_POSITION;
+                    }
+                    if (junction_matches > 1 || junction_ambiguous || changed_file) {
+                        valid = 0;
+                        memset(&result, 0, sizeof(result));
+                        outcome = changed_file ? "map: covering PSF region unavailable"
+                                               : "map: lookup ambiguous PSF region";
+                        outcome_code = changed_file ? MAP_DIAG_DATABASE_UNAVAILABLE
+                                                    : MAP_DIAG_REGION_AMBIGUOUS;
+                    }
                 }
             }
         }
+
         if (cr_map_diagnostic_changed(&diagnostic, outcome_code, now_ms())) {
             cp_log_puts(outcome);
         }
         unsigned road_code = road_checked ? (unsigned)road.reason : outcome_code;
         if (road_checked && road.reason == CR_MAP_MATCHED) {
-            road_code = MAP_DIAG_SCENE_FAILED + 1 + road.road_class;
+            road_code = MAP_DIAG_REGION_AMBIGUOUS + 1 + road.road_class;
         }
         static const char *const position_reasons[] = {"no guidance",
                                                        "stale position",
@@ -355,8 +489,10 @@ static void *worker(void *context) {
                            road.road_class);
         }
     }
-    cr_stock_psf_area_free(&area);
-    cr_stock_psf_close(reader);
+    for (unsigned i = 0; i < MAP_REGION_CACHE; ++i) {
+        free_region(regions + i);
+    }
+    cr_stock_psf_catalog_free(catalog);
     return NULL;
 }
 cr_stock_psf_provider_t *cr_stock_psf_provider_create(void) {
@@ -439,20 +575,37 @@ int cr_stock_psf_provider_get(cr_stock_psf_provider_t *p, const cr_nav_snapshot_
         return 0;
     }
     memset(out, 0, sizeof(*out));
-    if (!p || !source || !cr_nav_evidence_fresh(source, now) || pthread_mutex_trylock(&p->mutex)) {
+    if (!p || !source || !cr_nav_evidence_fresh(source, now)) {
         return 0;
+    }
+    int busy = pthread_mutex_trylock(&p->mutex) != 0;
+    int pending = 1;
+    if (!busy) {
+        pending = p->completed != p->sequence;
+        memcpy(p->published, p->results, sizeof(p->published));
+        pthread_mutex_unlock(&p->mutex);
     }
     int valid = 0;
     for (unsigned i = 0; i < MAP_RESULT_OWNERS; ++i) {
-        const map_result_t *slot = p->results + i;
+        const map_result_t *slot = p->published + i;
         if (slot->present && slot->valid &&
-            (same(&slot->source, source) || pending_scene(p, slot, source, now))) {
+            (same(&slot->source, source) || (pending && compatible_scene(slot, source, now)))) {
             *out = slot->scene;
             valid = 1;
             break;
         }
     }
-    pthread_mutex_unlock(&p->mutex);
+    unsigned status = valid ? (busy ? 1u : 0u) : (busy ? 2u : pending ? 3u : 4u);
+    if (cr_map_diagnostic_changed(&p->scene_diagnostic, status, now)) {
+        static const char *const reasons[] = {"matched", "retained-mutex-busy", "mutex-no-lease",
+                                              "pending-no-compatible-lease", "completed-no-match"};
+        cp_log_printf(
+            "map: scene-result reason=%s route=%llu maneuver=%llu epoch=%llu fix_ms=%llu\n",
+            reasons[status], (unsigned long long)source->route_generation,
+            (unsigned long long)source->maneuver_generation,
+            (unsigned long long)source->fix.source_epoch,
+            (unsigned long long)source->fix.observed_ms);
+    }
     return valid;
 }
 

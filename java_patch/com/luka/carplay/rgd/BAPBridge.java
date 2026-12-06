@@ -1204,16 +1204,7 @@ public class BAPBridge {
                 if (!refreshRendererViewport()) noteRendererSendResult(false);
                 /* Link-loss → noteRendererSendResult drops the view; the retry above reconnects. */
 
-                // Lanes have their own active event and visibility, just as
-                // HUD FctID 24. They never refresh or transition the maneuver.
-                if (lastCrLaneGuidance == null || (dirty & laneRecomputeMask) != 0) {
-                    LaneGuidanceSnapshot lanes = rendererLaneGuidance(s, laneGuidanceVisible(s));
-                    if (!lanes.same(lastCrLaneGuidance)) {
-                        boolean ok = rendererClient.sendLaneGuidance(lanes);
-                        lastCrLaneGuidance = ok ? lanes : null;
-                        noteRendererSendResult(ok);
-                    }
-                }
+                /* Manager scenes own the graphics lane snapshot as well as geometry. */
                 /* Check if rendered maneuver actually changed */
                 boolean iconChanged = false;
                 if ((dirty & crIconMask) != 0) {
@@ -1227,16 +1218,9 @@ public class BAPBridge {
                         (crIconMask | RouteGuidance.State.DIRTY_DIST_MAN)) != 0)) {
                     updateRendererProgress(s, bargraphDenominatorM);
                 }
-                /* Optional map evidence must never withdraw the CarPlay surface
-                 * or count as a maneuver send failure. Its own native times expire. */
                 int navIdx=maneuver.slot;
-                if (maneuver.hasManeuver() && navIdx>=0 && navIdx==lastCrIdx
-                        && s.routeGeneration==lastCrRouteGeneration && s.mVer[navIdx]==lastCrVer) {
-                    rendererClient.sendNavigation(s.navigation,s.routeGeneration,s.mVer[navIdx],
-                        s.distManeuverM,s.routeState==NavigationSnapshot.ROUTE_SET,
-                        lastCrIcon,(s.mTurnAnglePresent[navIdx] || s.mType[navIdx]==ManeuverMapper.MT_STRAIGHT_AHEAD),
-                        s.mType[navIdx]==ManeuverMapper.MT_STRAIGHT_AHEAD?0:s.mExitAngle[navIdx],s.mJunctionAngles[navIdx]);
-                }
+                byte[] scene=navIdx>=0?s.managerScene.current(s.routeGeneration,s.mVer[navIdx],System.currentTimeMillis()):null;
+                if(!rendererClient.sendScene(scene)) noteRendererSendResult(false);
             }
 
             // Enqueue failure is not a successful publication, even when a
@@ -1533,22 +1517,21 @@ public class BAPBridge {
         String key;
     }
     private String lastHudDescriptor;
+    private boolean managerSceneLive;
     private String lastManeuverDescriptorLog;
     private HudDescriptor hudDescriptor(RouteGuidance.State s,ManeuverPresentation maneuver) {
         int idx=maneuver.slot;
         HudDescriptor out=new HudDescriptor();out.direction=maneuver.direction;
         out.streets=idx>=0?maneuverSideStreets(s,idx,maneuver.main):new byte[0];
         HudMapGeometry.Result map=null;
-        if(idx>=0 && rendererClient!=null && (maneuver.main==ManeuverMapper.TURN || maneuver.main==ManeuverMapper.FOLLOW_STREET)) {
-            map=rendererClient.hudGeometry(s.navigation,s.routeGeneration,s.mVer[idx],s.distManeuverM,
-                s.routeState==NavigationSnapshot.ROUTE_SET,lastCrIcon,(s.mTurnAnglePresent[idx] || s.mType[idx]==ManeuverMapper.MT_STRAIGHT_AHEAD),
-                s.mType[idx]==ManeuverMapper.MT_STRAIGHT_AHEAD?0:s.mExitAngle[idx],s.mJunctionAngles[idx]);
+        if(idx>=0 && (maneuver.main==ManeuverMapper.TURN || maneuver.main==ManeuverMapper.FOLLOW_STREET)) {
+            map=s.managerScene.hud(s.routeGeneration,s.mVer[idx],System.currentTimeMillis());
         }
         if(map!=null) {
             int angle=HudMapGeometry.halfToDegrees(map.exitHalf);
             int[] mapped=ManeuverMapper.map(s.mType[idx],angle,s.mJunctionType[idx],s.mDrivingSide[idx],true);
-            // The phone still owns the maneuver family and side. The map only
-            // refines compatible geometry through the existing stock mapper.
+            // The phone still owns the maneuver family and side. Manager geometry
+            // refines native or phone-derived roads through the existing stock mapper.
             if(mapped[0]==maneuver.main && (maneuver.direction==ManeuverMapper.DIR_STRAIGHT || mapped[1]==ManeuverMapper.DIR_STRAIGHT ||
                 ((maneuver.direction<ManeuverMapper.DIR_UTURN)==(mapped[1]<ManeuverMapper.DIR_UTURN)))) {
                 int[] sides=new int[map.sidesHalf.length];
@@ -1572,12 +1555,21 @@ public class BAPBridge {
         if(!initialized || !bapSessionStarted || s==null) return -1L;
         ManeuverPresentation p=ManeuverPresentation.resolve(s,true);
         HudDescriptor desired=hudDescriptor(s,p);
-        if((s.dirtyMask & RouteGuidance.State.DIRTY_HUD_GEOMETRY)!=0 ||
-            (lastHudDescriptor!=null && !desired.key.equals(lastHudDescriptor))) {
-            s.markDirty(RouteGuidance.State.DIRTY_HUD_GEOMETRY);
+        long expiry=p.slot>=0?s.managerScene.expiresIn(s.routeGeneration,s.mVer[p.slot],System.currentTimeMillis()):-1L;
+        boolean live=expiry>=0L;
+        boolean livenessChanged=live!=managerSceneLive;
+        managerSceneLive=live;
+        boolean descriptorChanged=(s.dirtyMask & RouteGuidance.State.DIRTY_HUD_GEOMETRY)!=0 ||
+            (lastHudDescriptor!=null && !desired.key.equals(lastHudDescriptor));
+        if(descriptorChanged || livenessChanged) {
+            // Even when BAP quantization produces the same icon, manager loss
+            // must withdraw its scene from the independent graphics consumer.
+            s.markDirty(descriptorChanged?RouteGuidance.State.DIRTY_HUD_GEOMETRY:RouteGuidance.State.DIRTY_NAVIGATION);
             if(update(s)) s.clearDirty();else return HudMapGeometry.EXPIRY_POLL_MS;
         }
-        return rendererClient==null?-1L:rendererClient.hudGeometryWait(System.currentTimeMillis());
+        // Wake only for the live scene's own expiry; a new manager scene
+        // arrives as a state change and wakes this worker by itself.
+        return expiry;
     }
     private void sendManeuvers(RouteGuidance.State s, ManeuverPresentation maneuver) throws Exception {
         int idx = maneuver.slot;
