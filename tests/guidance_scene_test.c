@@ -36,8 +36,8 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < n; ++i) {
         assert(!cp_scene_decode(wire, i, &decoded));
     }
-    const unsigned offsets[] = {4,  36,  56,  60,  64,  84,  88,  132, 956, 964, 980,
-                                32, 136, 140, 144, 152, 156, 796, 800, 804, 808, 820};
+    const unsigned offsets[] = {4,  36,  56,  60,  64,  84,  88,  132, 884, 892, 908,
+                                32, 136, 140, 144, 152, 156, 724, 728, 732, 736, 748};
     const unsigned values[] = {4,          128, 21, 3, 0, 361, 11,    10,  7,     129, 0x7fc00000,
                                0xffffffff, 9,   2,  2, 2, 1,   65536, 256, 32768, 17,  1};
     for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
@@ -53,14 +53,14 @@ int main(int argc, char **argv) {
     }
     fclose(exit_fixture);
     assert(cp_scene_decode(out, exit_n, &decoded));
-    assert(decoded.view == CP_VIEW_EXIT && decoded.exit_recommended == 2 &&
-           decoded.exit_direction == 8 && !decoded.map.key);
-    /* Identifier fields: general at 308, reduced at 552, 244 bytes each. */
+    assert(decoded.view == CP_VIEW_EXIT && !decoded.map.key && decoded.lanes.count == 2 &&
+           decoded.lanes.lanes[1].status == CR_LANE_RECOMMENDED);
+    /* Identifier fields: general at 236, reduced at 480, 244 bytes each. */
     assert(!strcmp(decoded.exit_identifiers.general, "80-0803-1811") &&
            !strcmp(decoded.exit_identifiers.reduced, "80-0801-1811"));
     {
         unsigned char copy[CP_SCENE_MAX_BYTES];
-        const unsigned at[] = {308, 552, 308 + 13, 552 + 243, 308 + 3};
+        const unsigned at[] = {236, 480, 236 + 13, 480 + 243, 236 + 3};
         const unsigned char bad[] = {'8' + 0x20, 'g', 'A', 'A', 'a'};
         for (unsigned j = 0; j < sizeof(at) / sizeof(at[0]); ++j) {
             memcpy(copy, out, exit_n);
@@ -68,37 +68,39 @@ int main(int argc, char **argv) {
             assert(!cp_scene_decode(copy, exit_n, &decoded));
         }
         memcpy(copy, out, exit_n);
-        memset(copy + 308, 'A', 244); /* no terminator */
+        memset(copy + 236, 'A', 244); /* no terminator */
         assert(!cp_scene_decode(copy, exit_n, &decoded));
         memcpy(copy, out, exit_n);
-        memset(copy + 552, 0, 244); /* an empty reduced identifier is valid */
+        memset(copy + 480, 0, 244); /* an empty reduced identifier is valid */
         assert(cp_scene_decode(copy, exit_n, &decoded) && !decoded.exit_identifiers.reduced[0]);
         memcpy(copy, out, exit_n);
-        memcpy(copy + 308 + 12, "+0A01", 5); /* additional-lane section */
+        memset(copy + 236, 0, 244); /* the renderer draws ExitView from the general one */
+        assert(!cp_scene_decode(copy, exit_n, &decoded));
+        memcpy(copy, out, exit_n);
+        memcpy(copy + 236 + 12, "+0A01", 5); /* additional-lane section */
         assert(cp_scene_decode(copy, exit_n, &decoded) &&
                !strcmp(decoded.exit_identifiers.general, "80-0803-1811+0A01"));
         memcpy(copy, wire, n); /* identifiers only accompany the exit view */
-        copy[308] = '8';
+        copy[236] = '8';
         assert(!cp_scene_decode(copy, n, &decoded));
+        /* The lane panel of an ExitView: possible or recommended lanes, at
+         * least one recommended (lane status at 724 + 80 * lane + 4). */
+        memcpy(copy, out, exit_n);
+        word(copy + 728, 0);
+        assert(!cp_scene_decode(copy, exit_n, &decoded));
+        memcpy(copy, out, exit_n);
+        word(copy + 808, CR_LANE_POSSIBLE);
+        assert(!cp_scene_decode(copy, exit_n, &decoded));
+        memcpy(copy, out, exit_n);
+        word(copy + 728, CR_LANE_RECOMMENDED);
+        assert(cp_scene_decode(copy, exit_n, &decoded));
+        memcpy(copy, out, exit_n);
+        word(copy + 144, 0); /* incomplete lane panel */
+        assert(!cp_scene_decode(copy, exit_n, &decoded));
     }
     assert(cp_scene_decode(out, exit_n, &decoded));
-    word(out + 160, 0);
-    assert(!cp_scene_decode(out, exit_n, &decoded));
-    word(out + 160, 16);
-    assert(!cp_scene_decode(out, exit_n, &decoded));
-    word(out + 160, 7);
-    word(out + 164, 7);
-    word(out + 168, 7);
-    assert(cp_scene_decode(out, exit_n, &decoded) && decoded.exit_direction == 7);
     assert(cp_scene_encode(&decoded, wire + n, sizeof(wire) - n) == exit_n);
     assert(!memcmp(wire + n, out, exit_n));
-    word(out + 160, 8);
-    word(out + 164, 8);
-    word(out + 168, 8);
-    word(out + 156, 4);
-    assert(!cp_scene_decode(out, exit_n, &decoded));
-    word(out + 156, 0);
-    assert(!cp_scene_decode(out, exit_n, &decoded));
     const char *additional[] = {
         "tests/fixtures/guidance-mixed-exit.hex", "tests/fixtures/guidance-turn-continuation.hex",
         "tests/fixtures/guidance-shared-left.hex", "tests/fixtures/guidance-shared-right.hex"};
@@ -114,39 +116,27 @@ int main(int argc, char **argv) {
         assert(decoded.diagram.valid && decoded.diagram.count == 1 &&
                decoded.diagram.sides[0] == 0);
         assert(decoded.diagram.exit_angle == (fixture == 1 ? -90 : fixture == 3 ? 45 : -45));
-        if (!fixture) {
-            assert(decoded.view == CP_VIEW_EXIT && decoded.exit_directions[0] == 6 &&
-                   decoded.exit_directions[1] == 8);
-        }
+        static const char *const general[] = {"80-0800-1703", "", "80-0800-1810-1703",
+                                              "80-0903-0800-1810"};
+        assert(decoded.view == (fixture == 1 ? CP_VIEW_KDK : CP_VIEW_EXIT) &&
+               !strcmp(decoded.exit_identifiers.general, general[fixture]));
         if (fixture >= 2) {
             unsigned lane = fixture == 2 ? 0 : 1;
-            assert(decoded.exit_directions[lane] == 8 &&
-                   decoded.exit_secondary[lane] == (fixture == 2 ? 6 : 10));
             assert(decoded.lanes.lanes[lane].primary == 0 &&
                    decoded.lanes.lanes[lane].angle_count == 2);
         }
         assert(cp_scene_encode(&decoded, wire + n, sizeof(wire) - n) == bytes);
         assert(!memcmp(wire + n, out, bytes));
-        const unsigned invalid_offsets[] = {200, 208, 272, 92, 164, 800};
-        const unsigned invalid_values[] = {19, 180, 90, 90, 16, 255};
+        const unsigned invalid_offsets[] = {160, 168, 232, 92, 728};
+        const unsigned invalid_values[] = {19, 180, 90, 90, 255};
         for (unsigned j = 0; j < sizeof(invalid_offsets) / sizeof(invalid_offsets[0]); ++j) {
-            if (fixture == 1 && (invalid_offsets[j] == 800)) {
+            if (fixture == 1 && (invalid_offsets[j] == 728)) {
                 continue; /* KDK preserves raw unavailable roles. */
             }
             unsigned char copy[CP_SCENE_MAX_BYTES];
             memcpy(copy, out, bytes);
             word(copy + invalid_offsets[j], invalid_values[j]);
             assert(!cp_scene_decode(copy, bytes, &decoded));
-        }
-        if (fixture >= 2) {
-            unsigned lane = fixture == 2 ? 0 : 1;
-            const unsigned bad_secondary[] = {0, 8, 16};
-            for (unsigned j = 0; j < 3; ++j) {
-                unsigned char copy[CP_SCENE_MAX_BYTES];
-                memcpy(copy, out, bytes);
-                word(copy + 276 + lane * 4, bad_secondary[j]);
-                assert(!cp_scene_decode(copy, bytes, &decoded));
-            }
         }
         word(out + 84, 0); /* HUD must describe the manager's same selected road. */
         assert(!cp_scene_decode(out, bytes, &decoded));

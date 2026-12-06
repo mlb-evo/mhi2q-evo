@@ -11,5 +11,8 @@ cc -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -fsanitize=address,u
     tests/stock_psf_lane_split_test.c src/carplay_manager/navigation/map_match.c \
     src/carplay_manager/navigation/stock_psf_scene.c src/carplay_manager/navigation/view_selection.c \
     src/common/navigation/scene_decision.c third_party/lzma/LzmaDec.c \
+    src/common/navigation/exit_junction.c src/common/navigation/exit_identifier.c \
+    src/common/navigation/exit_records.c src/common/navigation/exit_rules.c \
+    src/common/navigation/exit_model.c \
     -lm -o "$work/split"
 "$work/split" "$@"

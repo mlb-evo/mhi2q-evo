@@ -3,8 +3,11 @@
 #include "../src/carplay_manager/navigation/stock_psf.c"
 #include "../src/carplay_manager/navigation/view_selection.h"
 #include "../src/common/iap2/route_guidance.h"
+#include "../src/common/navigation/exit_junction.h"
 #include <assert.h>
 
+static void transmit_exit(cp_scene_decision_t *scene, unsigned type, int exit_angle,
+                          const cp_exit_lane_fan_t *fan, cp_scene_decision_t *rendered);
 static void check_p470(cr_stock_psf_t *reader) {
     cr_nav_snapshot_t source = {0};
     source.route_generation = 7;
@@ -54,17 +57,10 @@ static void check_p470(cr_stock_psf_t *reader) {
     assert(cp_guidance_resolve_fan(IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT, 1, 45, &scene.lanes, &fan));
     assert(fan.directions[0] == CP_EXIT_DIRECTION_STRAIGHT &&
            fan.directions[1] == CP_EXIT_SIDE_DIRECTION_LAST && fan.recommended == 2);
-    scene.view = CP_VIEW_EXIT;
-    scene.available_views = CP_VIEW_AVAILABLE(CP_VIEW_EXIT);
-    scene.exit_direction = fan.selected;
-    scene.exit_recommended = fan.recommended;
-    memcpy(scene.exit_directions, fan.directions, sizeof(fan.directions));
-    unsigned char wire[CP_SCENE_MAX_BYTES];
     cp_scene_decision_t rendered;
-    size_t encoded = cp_scene_encode(&scene, wire, sizeof(wire));
-    assert(encoded && cp_scene_decode(wire, encoded, &rendered));
-    assert(rendered.view == CP_VIEW_EXIT && rendered.lanes.count == 2 &&
-           rendered.exit_recommended == 2 && rendered.lanes.lanes[1].primary == 45);
+    transmit_exit(&scene, IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT, 45, &fan, &rendered);
+    assert(rendered.lanes.lanes[1].primary == 45 &&
+           rendered.lanes.lanes[1].status == CR_LANE_RECOMMENDED);
 
     cr_stock_psf_lane_split_t reversed = split;
     reversed.members[0] = 2;
@@ -137,22 +133,24 @@ static cr_map_match_t match_fork(const cr_stock_psf_area_t *area, const cr_nav_s
     return cr_map_match_traced(&area->graph, &guidance, trace);
 }
 
-static void transmit_exit(cp_scene_decision_t *scene, const cp_exit_lane_fan_t *fan,
-                          cp_scene_decision_t *rendered) {
+/* The manager's ExitView admission (guidance.c): the stock identifiers built
+ * from the lane panel and the selected route angle travel with the panel. */
+static void transmit_exit(cp_scene_decision_t *scene, unsigned type, int exit_angle,
+                          const cp_exit_lane_fan_t *fan, cp_scene_decision_t *rendered) {
+    static cp_exit_junction_t junction;
+    int route_angle;
+    assert(cp_guidance_selected_angle(type, 1, exit_angle, &scene->lanes, &route_angle) &&
+           cp_exit_junction_from_lanes(&scene->lanes, route_angle, &junction) &&
+           cp_exit_identifiers_build(&junction, &scene->exit_identifiers) ==
+               CP_EXIT_IDENTIFIER_BUILT);
     scene->view = CP_VIEW_EXIT;
     scene->available_views = CP_VIEW_AVAILABLE(CP_VIEW_EXIT);
-    scene->exit_direction = fan->selected;
-    scene->exit_recommended = fan->recommended;
-    memcpy(scene->exit_directions, fan->directions, sizeof(fan->directions));
-    memcpy(scene->exit_secondary, fan->secondary, sizeof(fan->secondary));
     unsigned char wire[CP_SCENE_MAX_BYTES];
     size_t encoded = cp_scene_encode(scene, wire, sizeof(wire));
     assert(encoded && cp_scene_decode(wire, encoded, rendered));
     assert(rendered->view == CP_VIEW_EXIT && rendered->lanes.count == fan->count &&
-           rendered->exit_direction == fan->selected &&
-           rendered->exit_recommended == fan->recommended &&
-           !memcmp(rendered->exit_directions, fan->directions, sizeof(fan->directions)) &&
-           !memcmp(rendered->exit_secondary, fan->secondary, sizeof(fan->secondary)));
+           !strcmp(rendered->exit_identifiers.general, scene->exit_identifiers.general) &&
+           !strcmp(rendered->exit_identifiers.reduced, scene->exit_identifiers.reduced));
 }
 
 static void check_shared(cr_stock_psf_t *reader) {
@@ -233,7 +231,7 @@ static void check_shared(cr_stock_psf_t *reader) {
                                            &scene.lanes, &fan));
             assert(fan.recommended == (ramp ? 2 : 1));
             cp_scene_decision_t rendered;
-            transmit_exit(&scene, &fan, &rendered);
+            transmit_exit(&scene, phone_type, (int)source.maneuver.exit_angle, &fan, &rendered);
 
             size_t j = 0;
             while (j < area.graph.count && area.edges[j].id != cases[i].straight) {
@@ -315,7 +313,7 @@ static void check_dedicated_three(cr_stock_psf_t *reader) {
             assert(cp_guidance_resolve_fan(type, 1, (int)source.maneuver.exit_angle, &scene.lanes,
                                            &fan));
             cp_scene_decision_t rendered;
-            transmit_exit(&scene, &fan, &rendered);
+            transmit_exit(&scene, type, (int)source.maneuver.exit_angle, &fan, &rendered);
 
             const unsigned exit_mask = 1u << exit_lane;
             const unsigned all_lanes = (1u << fan.count) - 1;

@@ -34,12 +34,14 @@ matching implementation and acquisition worker belong only to this component.
 The manager builds the stock general and reduced ExitView layout identifiers
 from the resolved lane panel (`exit_junction.c`, then the ported construction
 in `exit_identifier.c`), as the stock ExitView receives them from navigation.
-The scene (version 7) carries both, each uppercase ASCII in a 244-byte
+The scene (version 8) carries both, each uppercase ASCII in a 244-byte
 zero-padded field. The ExitView is offered only when the general identifier
 is built: the renderer lays out the whole view from it with the ported stock
-generator (`src/maneuver_render/README.md`). The stock model rejects some
-panels, for example a single lane; the view then stays unavailable. The scene
-still carries the lane fan fields, which the renderer no longer reads.
+generator (`src/maneuver_render/README.md`), and the scene decoders (C and
+Java) reject an ExitView without it. The lane fan (`cp_guidance_resolve_fan`)
+only admits the panel in the manager and is not transmitted. The stock model
+rejects some panels, for example a single lane; the view then stays
+unavailable.
 
 A complete phone lane panel takes priority. When the iPhone supplies no panel,
 the manager can use verified PSF lane connections for supported dedicated or

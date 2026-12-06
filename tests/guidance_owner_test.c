@@ -122,26 +122,25 @@ int main(void) {
     d = cp_guidance_update(g, s, 10004);
     /* One lane, one direction: no stock model, so no identifiers and no
      * ExitView, which the renderer draws from the general identifier. */
-    assert(d->view == CP_VIEW_KDK && !d->exit_direction && !d->exit_recommended &&
-           d->lanes.count == 1);
+    assert(d->view == CP_VIEW_KDK && d->lanes.count == 1);
     assert(!d->exit_identifiers.general[0] && !d->exit_identifiers.reduced[0]);
     s->update_cache.lane_showing = 0;
     d = cp_guidance_update(g, s, 10004);
-    assert(d->view == CP_VIEW_KDK && !d->exit_direction && !d->exit_recommended);
+    assert(d->view == CP_VIEW_KDK);
     assert(!d->exit_identifiers.general[0] && !d->exit_identifiers.reduced[0]);
     s->update_cache.lane_showing = 1;
     s->slot_cache[0].present |= RGD_MAN_EXIT_ANGLE;
     s->slot_cache[0].exit_angle = 90;
     d = cp_guidance_update(g, s, 10004);
-    assert(d->view == CP_VIEW_KDK && !d->exit_direction && !d->exit_recommended);
+    assert(d->view == CP_VIEW_KDK && !d->exit_identifiers.general[0]);
     s->slot_cache[0].present = RGD_MAN_TYPE | RGD_MAN_JUNCTION_TYPE;
     s->slot_cache[0].junction_type = IAP2_RGD_JUNCTION_ROUNDABOUT;
     d = cp_guidance_update(g, s, 10004);
-    assert(!d->exit_recommended && d->view != CP_VIEW_EXIT);
+    assert(!d->exit_identifiers.general[0] && d->view != CP_VIEW_EXIT);
     s->slot_cache[0].present = RGD_MAN_TYPE;
     s->slot_cache[0].type = IAP2_RGD_MT_STRAIGHT_AHEAD;
     d = cp_guidance_update(g, s, 10004);
-    assert(d->view == CP_VIEW_KDK && !d->exit_direction && !d->exit_recommended);
+    assert(d->view == CP_VIEW_KDK && !d->exit_identifiers.general[0]);
     /* Dedicated side exit and a straight continuation come from the same lane event. */
     s->fix.valid = 0;
     s->slot_cache[0].present = RGD_MAN_TYPE | RGD_MAN_EXIT_ANGLE;
@@ -156,8 +155,7 @@ int main(void) {
         s->lane_cache[2].lanes[i].angles[0] = s->lane_cache[2].lanes[i].direction;
     }
     d = cp_guidance_update(g, s, 10004);
-    assert(d->view == CP_VIEW_EXIT && d->exit_recommended == 4 && d->exit_directions[0] == 8 &&
-           d->exit_directions[2] == 10);
+    assert(d->view == CP_VIEW_EXIT);
     assert(!strcmp(d->exit_identifiers.general, "80-0903-1800-2810") &&
            !strcmp(d->exit_identifiers.reduced, "80-0901-1800-2810"));
     assert(d->diagram.valid && d->diagram.exit_angle == 45 && d->diagram.count == 1 &&
@@ -165,14 +163,14 @@ int main(void) {
     s->lane_cache[2].lanes[2].angle_count = 2;
     s->lane_cache[2].lanes[2].angles[1] = 0;
     d = cp_guidance_update(g, s, 10004);
-    assert(d->view == CP_VIEW_EXIT && d->exit_secondary[2] == 8 && d->exit_direction == 10);
+    assert(d->view == CP_VIEW_EXIT);
     assert(!strcmp(d->exit_identifiers.general, "80-0903-0800-1810-2820") &&
            !strcmp(d->exit_identifiers.reduced, "80-0901-0800-1810-2820"));
     s->fix.valid = 1;
     s->fix.observed_ms = 10004;
     map_roads = 4;
     d = cp_guidance_update(g, s, 10004);
-    assert(d->map.key == 99 && d->map.count == 4 && d->view == CP_VIEW_KDK && !d->exit_recommended);
+    assert(d->map.key == 99 && d->map.count == 4 && d->view == CP_VIEW_KDK);
     assert(!d->exit_identifiers.general[0]);
     s->fix.valid = 0;
     /* The photo: an ordinary left turn retains a separate straight road. */
@@ -182,7 +180,7 @@ int main(void) {
     s->lane_cache[2].lanes[0].status = 2;
     s->lane_cache[2].lanes[0].direction = s->lane_cache[2].lanes[0].angles[0] = -90;
     d = cp_guidance_update(g, s, 10004);
-    assert(!d->map.key && d->view == CP_VIEW_KDK && !d->exit_recommended);
+    assert(!d->map.key && d->view == CP_VIEW_KDK && !d->exit_identifiers.general[0]);
     assert(d->diagram.exit_angle == -90 && d->diagram.count == 1 && d->diagram.sides[0] == 0);
     assert((last_query.flags & CR_NAV_HAS_SIDES) && last_query.maneuver.junction_angle_count == 1 &&
            last_query.maneuver.junction_angles[0] == 0);
@@ -220,8 +218,10 @@ int main(void) {
     s->slot_cache[0].junction_angles[0] = 0;
     s->update_cache.present &= ~(RGD_UPD_LANE_INDEX | RGD_UPD_LANE_SHOWING);
     d = cp_guidance_update(g, s, 10004);
-    assert(d->view == CP_VIEW_EXIT && d->exit_recommended == 2 && d->lanes.count == 2 &&
-           d->lanes.event_index == -1 && d->exit_secondary[1] == CP_EXIT_DIRECTION_STRAIGHT);
+    assert(d->view == CP_VIEW_EXIT && d->lanes.count == 2 && d->lanes.event_index == -1);
+    /* The recommended lane also continues straight. */
+    assert(!strcmp(d->exit_identifiers.general, "80-0903-0800-1810") &&
+           !strcmp(d->exit_identifiers.reduced, "80-0901-0800-1810"));
     s->update_cache.present |= RGD_UPD_LANE_SHOWING;
     s->update_cache.lane_showing = 0;
     d = cp_guidance_update(g, s, 10004);
@@ -241,9 +241,10 @@ int main(void) {
     map_lanes.lanes[1].angles[0] = 0;
     map_lanes.lanes[1].angles[1] = 45;
     d = cp_guidance_update(g, s, 10004);
-    assert(d->view == CP_VIEW_EXIT && d->exit_recommended == 3 &&
-           d->exit_direction == CP_EXIT_DIRECTION_STRAIGHT &&
-           d->exit_secondary[1] == CP_EXIT_SIDE_DIRECTION_LAST);
+    assert(d->view == CP_VIEW_EXIT);
+    /* Straight ahead on both lanes; the outer one may also leave. */
+    assert(!strcmp(d->exit_identifiers.general, "80-0900-0803-1813") &&
+           !strcmp(d->exit_identifiers.reduced, "80-0900-0801-1811"));
     s->slot_version[0]++;
     s->fix.valid = 0;
     d = cp_guidance_update(g, s, 10004);

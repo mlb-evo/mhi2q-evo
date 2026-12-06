@@ -130,12 +130,6 @@ size_t cp_scene_encode(const cp_scene_decision_t *s, unsigned char *p, size_t ca
     put32(p + CP_SCENE_LANE_COMPLETE, s->lanes.complete);
     put32(p + CP_SCENE_LANE_EVENT, (uint32_t)s->lanes.event_index);
     put32(p + CP_SCENE_AVAILABLE, s->available_views);
-    put32(p + CP_SCENE_EXIT_RECOMMENDED, s->exit_recommended);
-    put32(p + CP_SCENE_EXIT_DIRECTION, s->exit_direction);
-    for (unsigned i = 0; i < CR_LANE_CAPACITY; ++i) {
-        put32(p + CP_SCENE_EXIT_DIRECTIONS + i * CP_SCENE_WORD_BYTES, s->exit_directions[i]);
-        put32(p + CP_SCENE_EXIT_SECONDARY + i * CP_SCENE_WORD_BYTES, s->exit_secondary[i]);
-    }
     if (!put_identifier(p + CP_SCENE_EXIT_GENERAL, s->exit_identifiers.general) ||
         !put_identifier(p + CP_SCENE_EXIT_REDUCED, s->exit_identifiers.reduced)) {
         return 0;
@@ -268,42 +262,30 @@ int cp_scene_decode(const unsigned char *p, size_t n, cp_scene_decision_t *out) 
     if (flags & ~CP_SCENE_FLAGS || view >= CP_VIEW_COUNT || count > CR_PSF_SCENE_ROADS) {
         return 0;
     }
-    unsigned recommended = get32(p + CP_SCENE_EXIT_RECOMMENDED);
-    unsigned direction = get32(p + CP_SCENE_EXIT_DIRECTION);
+    /* ExitView is drawn from the general identifier alone; the lane panel it
+     * accompanies is complete and recommends at least one possible lane. */
     if (view == CP_VIEW_EXIT) {
-        if (!(flags & CP_SCENE_ACTIVE) || !direction || direction >= CP_EXIT_DIRECTION_COUNT ||
-            !lane_count || !recommended || (recommended >> lane_count) ||
-            !get32(p + CP_SCENE_LANE_SHOWING) || !get32(p + CP_SCENE_LANE_COMPLETE)) {
+        unsigned recommended = 0;
+        if (!(flags & CP_SCENE_ACTIVE) || !lane_count || !get32(p + CP_SCENE_LANE_SHOWING) ||
+            !get32(p + CP_SCENE_LANE_COMPLETE)) {
             return 0;
         }
-    } else if (recommended || direction) {
-        return 0;
-    }
-    cp_exit_lane_fan_t fan = {0};
-    fan.count = lane_count;
-    for (unsigned i = 0; i < CR_LANE_CAPACITY; ++i) {
-        unsigned d = get32(p + CP_SCENE_EXIT_DIRECTIONS + i * CP_SCENE_WORD_BYTES);
-        unsigned e = get32(p + CP_SCENE_EXIT_SECONDARY + i * CP_SCENE_WORD_BYTES);
-        if (view == CP_VIEW_EXIT && i < lane_count) {
+        for (unsigned i = 0; i < lane_count; ++i) {
             unsigned status =
                 get32(p + CP_SCENE_HEADER_BYTES + i * CP_SCENE_LANE_BYTES + CP_SCENE_LANE_STATUS);
-            if ((status != CR_LANE_POSSIBLE && status != CR_LANE_RECOMMENDED) ||
-                (!!(recommended & (1u << i)) != (status == CR_LANE_RECOMMENDED)) ||
-                ((recommended & (1u << i)) && d != direction && e != direction)) {
+            if (status != CR_LANE_POSSIBLE && status != CR_LANE_RECOMMENDED) {
                 return 0;
             }
-            fan.directions[i] = d;
-            fan.secondary[i] = e;
-        } else if (d || e) {
+            recommended += status == CR_LANE_RECOMMENDED;
+        }
+        if (!recommended) {
             return 0;
         }
-    }
-    if (view == CP_VIEW_EXIT && !cp_exit_fan_branches(&fan)) {
-        return 0;
     }
     int general = identifier_length(p + CP_SCENE_EXIT_GENERAL);
     int reduced = identifier_length(p + CP_SCENE_EXIT_REDUCED);
-    if (general < 0 || reduced < 0 || (view != CP_VIEW_EXIT && (general || reduced))) {
+    if (general < 0 || reduced < 0 || (view == CP_VIEW_EXIT && !general) ||
+        (view != CP_VIEW_EXIT && (general || reduced))) {
         return 0;
     }
     unsigned diagram_count = get32(p + CP_SCENE_DIAGRAM_COUNT);
@@ -413,12 +395,6 @@ int cp_scene_decode(const unsigned char *p, size_t n, cp_scene_decision_t *out) 
     out->style.route_generation = out->route;
     out->style.maneuver_generation = out->maneuver;
     out->available_views = available;
-    out->exit_recommended = recommended;
-    out->exit_direction = direction;
-    for (unsigned i = 0; i < lane_count; ++i) {
-        out->exit_directions[i] = get32(p + CP_SCENE_EXIT_DIRECTIONS + i * CP_SCENE_WORD_BYTES);
-        out->exit_secondary[i] = get32(p + CP_SCENE_EXIT_SECONDARY + i * CP_SCENE_WORD_BYTES);
-    }
     memcpy(out->exit_identifiers.general, p + CP_SCENE_EXIT_GENERAL, (size_t)general);
     memcpy(out->exit_identifiers.reduced, p + CP_SCENE_EXIT_REDUCED, (size_t)reduced);
     out->diagram.valid = !!(flags & CP_SCENE_DIAGRAM);

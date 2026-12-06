@@ -6,15 +6,15 @@ import com.luka.carplay.bus.CarplayBus;
  * descriptors; it does not read maps or infer lane connectivity. Liveness is
  * the manager publication heartbeat, independently of GPS sample freshness. */
 final class GuidanceScene {
-    static final int MAGIC=0x43505343, VERSION=7, WORD_BYTES=4,
-        MAX_LANES=8, MAX_DIAGRAM_SIDES=18, DIAGRAM_EXIT=196, DIAGRAM_COUNT=200, DIAGRAM_SIDES=204,
-        EXIT_SECONDARY=DIAGRAM_SIDES+MAX_DIAGRAM_SIDES*WORD_BYTES,
+    static final int MAGIC=0x43505343, VERSION=8, WORD_BYTES=4,
+        MAX_LANES=8, MAX_DIAGRAM_SIDES=18, DIAGRAM_EXIT=156, DIAGRAM_COUNT=160, DIAGRAM_SIDES=164,
         /* Stock ExitView identifiers (exit_identifier.h): ASCII, NUL-terminated,
-         * zero-padded to whole words; empty unless the view is EXIT. */
+         * zero-padded to whole words; empty unless the view is EXIT, where the
+         * general one is required: the renderer draws ExitView from it alone. */
         EXIT_ID_HEADER_CHARS=2, EXIT_ID_RECORD_CHARS=4, EXIT_ID_RECORDS=32, EXIT_ID_EXTRAS=16,
         EXIT_ID_CAPACITY=EXIT_ID_HEADER_CHARS+(EXIT_ID_RECORDS+EXIT_ID_EXTRAS)*(EXIT_ID_RECORD_CHARS+1)+1,
         EXIT_ID_BYTES=(EXIT_ID_CAPACITY+WORD_BYTES-1)/WORD_BYTES*WORD_BYTES,
-        EXIT_GENERAL=EXIT_SECONDARY+MAX_LANES*WORD_BYTES, EXIT_REDUCED=EXIT_GENERAL+EXIT_ID_BYTES,
+        EXIT_GENERAL=DIAGRAM_SIDES+MAX_DIAGRAM_SIDES*WORD_BYTES, EXIT_REDUCED=EXIT_GENERAL+EXIT_ID_BYTES,
         HEADER=EXIT_REDUCED+EXIT_ID_BYTES,
         ROAD_CLASS=0, ROAD_LANES=ROAD_CLASS+WORD_BYTES, ROAD_POINTS=ROAD_LANES+WORD_BYTES,
         ROAD_HEADER=ROAD_POINTS+WORD_BYTES, POINT_BYTES=3*WORD_BYTES,
@@ -30,9 +30,7 @@ final class GuidanceScene {
         MAP=1, STYLE=2, ACTIVE=4, HUD=8, DIAGRAM=16, HUD_PHONE=32,
         ALL_FLAGS=MAP|STYLE|ACTIVE|HUD|DIAGRAM|HUD_PHONE,
         ROAD_COUNT=56, ENTRY=60, EXIT=64, HUD_EXIT=84, HUD_COUNT=88, HUD_SIDES=92,
-        MAP_ICON=132, EXIT_RECOMMENDED=156, EXIT_DIRECTION=160, EXIT_DIRECTIONS=164,
-        DEGREES_HALF_TURN=180, EXIT_DIRECTION_COUNT=16, EXIT_STRAIGHT=8,
-        MAX_EXIT_BRANCHES=3, EXIT_SIDE_FIRST=6, EXIT_SIDE_LAST=10,
+        MAP_ICON=132, DEGREES_HALF_TURN=180,
         HUD_ANGLE_SCALE=2, ROUTE_ENDS=2,
         EXIT_VIEW=3, MAX_HUD_SIDES=10, HALF_TURN=DEGREES_HALF_TURN*HUD_ANGLE_SCALE,
         BEGIN=0x13, DATA=0x14, COMMIT=0x15,
@@ -65,36 +63,20 @@ final class GuidanceScene {
         int lanes=u32(p,LANE_COUNT),available=u32(p,AVAILABLE);
         if(lanes<0||lanes>MAX_LANES||u32(p,LANE_SHOWING)<0||u32(p,LANE_SHOWING)>1||u32(p,LANE_COMPLETE)<0||u32(p,LANE_COMPLETE)>1||
             (available & ~((1<<(MAX_VIEW+1))-2))!=0 || (view!=0 && (available&(1<<view))==0))return false;
-        int recommended=u32(p,EXIT_RECOMMENDED),direction=u32(p,EXIT_DIRECTION);
-        if(view==EXIT_VIEW) {
-            if((flags&ACTIVE)==0||direction<=0||direction>=EXIT_DIRECTION_COUNT||lanes==0||recommended==0||(recommended>>>lanes)!=0||u32(p,LANE_SHOWING)!=1||u32(p,LANE_COMPLETE)!=1)return false;
-        } else if(recommended!=0||direction!=0)return false;
         int laneEnd=HEADER+lanes*LANE_BYTES;
         if(p.length<laneEnd)return false;
-        int previous=0,mask=0;
-        for(int i=0;i<MAX_LANES;i++) {
-            int d=u32(p,EXIT_DIRECTIONS+i*WORD_BYTES),e=u32(p,EXIT_SECONDARY+i*WORD_BYTES);
-            if(view==EXIT_VIEW&&i<lanes) {
+        if(view==EXIT_VIEW) {
+            if((flags&ACTIVE)==0||lanes==0||u32(p,LANE_SHOWING)!=1||u32(p,LANE_COMPLETE)!=1)return false;
+            int recommended=0;
+            for(int i=0;i<lanes;i++) {
                 int status=u32(p,HEADER+i*LANE_BYTES+LANE_STATUS);
-                if((status!=LANE_POSSIBLE&&status!=LANE_RECOMMENDED)||
-                    (((recommended&(1<<i))!=0)!=(status==LANE_RECOMMENDED)))return false;
-                if(d<=0||d>=EXIT_DIRECTION_COUNT||e<0||e>=EXIT_DIRECTION_COUNT||e==d||
-                    ((recommended&(1<<i))!=0&&d!=direction&&e!=direction))return false;
-                int low=e!=0&&e<d?e:d,high=e>d?e:d;
-                if((i>0&&low<previous)||(e!=0&&d!=EXIT_STRAIGHT&&e!=EXIT_STRAIGHT))return false;
-                previous=high;
-                mask|=1<<d;
-                if(e!=0)mask|=1<<e;
-            } else if(d!=0||e!=0)return false;
+                if(status!=LANE_POSSIBLE&&status!=LANE_RECOMMENDED)return false;
+                if(status==LANE_RECOMMENDED)recommended++;
+            }
+            if(recommended==0)return false;
         }
-        int branches=0,left=0,right=0;
-        for(int d=1;d<EXIT_DIRECTION_COUNT;d++)if((mask&(1<<d))!=0) {
-            branches++;if(d<EXIT_STRAIGHT)left++;else if(d>EXIT_STRAIGHT)right++;
-        }
-        int sideMask=((1<<(EXIT_SIDE_LAST+1))-1)^((1<<EXIT_SIDE_FIRST)-1);
-        if(branches>MAX_EXIT_BRANCHES||(branches>1&&((mask&(1<<EXIT_STRAIGHT))==0||left>1||right>1||(mask&~sideMask)!=0)))return false;
         int general=identifierLength(p,EXIT_GENERAL),reduced=identifierLength(p,EXIT_REDUCED);
-        if(general<0||reduced<0||(view!=EXIT_VIEW&&(general!=0||reduced!=0)))return false;
+        if(general<0||reduced<0||(view==EXIT_VIEW&&general==0)||(view!=EXIT_VIEW&&(general!=0||reduced!=0)))return false;
         int diagramCount=u32(p,DIAGRAM_COUNT),diagramExit=u32(p,DIAGRAM_EXIT);
         if((flags&DIAGRAM)!=0) {
             if((flags&ACTIVE)==0||diagramCount<0||diagramCount>MAX_DIAGRAM_SIDES||diagramExit<=-DEGREES_HALF_TURN||diagramExit>=DEGREES_HALF_TURN)return false;
