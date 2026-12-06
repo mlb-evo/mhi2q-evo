@@ -7,7 +7,36 @@
 #include <assert.h>
 
 static void transmit_exit(cp_scene_decision_t *scene, unsigned type, int exit_angle,
-                          const cp_exit_lane_fan_t *fan, cp_scene_decision_t *rendered);
+                          cp_scene_decision_t *rendered);
+/* Recommended lanes by physical position, leftmost bit 0. */
+static unsigned recommended_lanes(const cr_lane_guidance_t *lanes) {
+    unsigned mask = 0, first = UINT16_MAX;
+    for (unsigned i = 0; i < lanes->count; ++i) {
+        first = lanes->lanes[i].position < first ? lanes->lanes[i].position : first;
+    }
+    for (unsigned i = 0; i < lanes->count; ++i) {
+        if (lanes->lanes[i].status == CR_LANE_RECOMMENDED) {
+            mask |= 1u << (lanes->lanes[i].position - first);
+        }
+    }
+    return mask;
+}
+/* Whether the lane at a physical position shows an arrow at this angle. */
+static int lane_arrow(const cr_lane_guidance_t *lanes, unsigned position, int angle) {
+    for (unsigned i = 0; i < lanes->count; ++i) {
+        const cr_lane_record_t *l = &lanes->lanes[i];
+        if (l->position != position) {
+            continue;
+        }
+        for (unsigned j = 0; j < l->angle_count; ++j) {
+            if (l->angles[j] == angle) {
+                return 1;
+            }
+        }
+        return l->primary == angle;
+    }
+    return 0;
+}
 static void check_p470(cr_stock_psf_t *reader) {
     cr_nav_snapshot_t source = {0};
     source.route_generation = 7;
@@ -53,12 +82,10 @@ static void check_p470(cr_stock_psf_t *reader) {
     scene.maneuver = source.maneuver_generation;
     scene.active = 1;
     scene.lanes = scene.map.lane_fallback;
-    cp_exit_lane_fan_t fan;
-    assert(cp_guidance_resolve_fan(IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT, 1, 45, &scene.lanes, &fan));
-    assert(fan.directions[0] == CP_EXIT_DIRECTION_STRAIGHT &&
-           fan.directions[1] == CP_EXIT_SIDE_DIRECTION_LAST && fan.recommended == 2);
+    assert(scene.lanes.lanes[0].primary == 0 && scene.lanes.lanes[1].primary == 45 &&
+           recommended_lanes(&scene.lanes) == 2);
     cp_scene_decision_t rendered;
-    transmit_exit(&scene, IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT, 45, &fan, &rendered);
+    transmit_exit(&scene, IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT, 45, &rendered);
     assert(rendered.lanes.lanes[1].primary == 45 &&
            rendered.lanes.lanes[1].status == CR_LANE_RECOMMENDED);
 
@@ -136,7 +163,7 @@ static cr_map_match_t match_fork(const cr_stock_psf_area_t *area, const cr_nav_s
 /* The manager's ExitView admission (guidance.c): the stock identifiers built
  * from the lane panel and the selected route angle travel with the panel. */
 static void transmit_exit(cp_scene_decision_t *scene, unsigned type, int exit_angle,
-                          const cp_exit_lane_fan_t *fan, cp_scene_decision_t *rendered) {
+                          cp_scene_decision_t *rendered) {
     static cp_exit_junction_t junction;
     int route_angle;
     assert(cp_guidance_selected_angle(type, 1, exit_angle, &scene->lanes, &route_angle) &&
@@ -148,7 +175,7 @@ static void transmit_exit(cp_scene_decision_t *scene, unsigned type, int exit_an
     unsigned char wire[CP_SCENE_MAX_BYTES];
     size_t encoded = cp_scene_encode(scene, wire, sizeof(wire));
     assert(encoded && cp_scene_decode(wire, encoded, rendered));
-    assert(rendered->view == CP_VIEW_EXIT && rendered->lanes.count == fan->count &&
+    assert(rendered->view == CP_VIEW_EXIT && rendered->lanes.count == scene->lanes.count &&
            !strcmp(rendered->exit_identifiers.general, scene->exit_identifiers.general) &&
            !strcmp(rendered->exit_identifiers.reduced, scene->exit_identifiers.reduced));
 }
@@ -199,15 +226,19 @@ static void check_shared(cr_stock_psf_t *reader) {
             scene.active = 1;
             scene.lanes = scene.map.lane_fallback;
             unsigned type = ramp ? IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT : IAP2_RGD_MT_FOLLOW_ROAD;
-            cp_exit_lane_fan_t fan;
-            assert(cp_guidance_resolve_fan(type, 1, (int)source.maneuver.exit_angle, &scene.lanes,
-                                           &fan));
-            assert(fan.directions[0] == CP_EXIT_DIRECTION_STRAIGHT &&
-                   fan.directions[1] ==
-                       (ramp ? CP_EXIT_SIDE_DIRECTION_LAST : CP_EXIT_DIRECTION_STRAIGHT) &&
-                   fan.secondary[1] ==
-                       (ramp ? CP_EXIT_DIRECTION_STRAIGHT : CP_EXIT_SIDE_DIRECTION_LAST) &&
-                   fan.recommended == (ramp ? 2 : 3));
+            unsigned first = scene.lanes.lanes[0].position < scene.lanes.lanes[1].position
+                                 ? scene.lanes.lanes[0].position
+                                 : scene.lanes.lanes[1].position;
+            /* The right lane shows both the straight and the exit arrow. */
+            assert(lane_arrow(&scene.lanes, first, 0) && !lane_arrow(&scene.lanes, first, 45) &&
+                   lane_arrow(&scene.lanes, first + 1, 0) &&
+                   lane_arrow(&scene.lanes, first + 1, 45) &&
+                   recommended_lanes(&scene.lanes) == (ramp ? 2u : 3u));
+            {
+                cp_scene_decision_t psf = scene;
+                cp_scene_decision_t psf_rendered;
+                transmit_exit(&psf, type, (int)source.maneuver.exit_angle, &psf_rendered);
+            }
             /* A complete phone plan can recommend a single through lane,
              * even when both PSF lanes are connected to the straight branch. */
             memset(&scene.lanes, 0, sizeof(scene.lanes));
@@ -227,11 +258,9 @@ static void check_shared(cr_stock_psf_t *reader) {
                                    .angle_count = 2,
                                    .angles = {0, 45}};
             unsigned phone_type = ramp ? type : IAP2_RGD_MT_STRAIGHT_AHEAD;
-            assert(cp_guidance_resolve_fan(phone_type, 1, (int)source.maneuver.exit_angle,
-                                           &scene.lanes, &fan));
-            assert(fan.recommended == (ramp ? 2 : 1));
+            assert(recommended_lanes(&scene.lanes) == (ramp ? 2u : 1u));
             cp_scene_decision_t rendered;
-            transmit_exit(&scene, phone_type, (int)source.maneuver.exit_angle, &fan, &rendered);
+            transmit_exit(&scene, phone_type, (int)source.maneuver.exit_angle, &rendered);
 
             size_t j = 0;
             while (j < area.graph.count && area.edges[j].id != cases[i].straight) {
@@ -309,15 +338,13 @@ static void check_dedicated_three(cr_stock_psf_t *reader) {
                 type = angle < 0 ? IAP2_RGD_MT_HIGHWAY_OFF_RAMP_LEFT
                                  : IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT;
             }
-            cp_exit_lane_fan_t fan;
-            assert(cp_guidance_resolve_fan(type, 1, (int)source.maneuver.exit_angle, &scene.lanes,
-                                           &fan));
             cp_scene_decision_t rendered;
-            transmit_exit(&scene, type, (int)source.maneuver.exit_angle, &fan, &rendered);
+            transmit_exit(&scene, type, (int)source.maneuver.exit_angle, &rendered);
 
             const unsigned exit_mask = 1u << exit_lane;
-            const unsigned all_lanes = (1u << fan.count) - 1;
-            assert(fan.count == 3 && fan.recommended == (ramp ? exit_mask : all_lanes ^ exit_mask));
+            const unsigned all_lanes = (1u << scene.lanes.count) - 1;
+            assert(scene.lanes.count == 3 &&
+                   recommended_lanes(&scene.lanes) == (ramp ? exit_mask : all_lanes ^ exit_mask));
         }
         cr_stock_psf_area_free(&area);
     }

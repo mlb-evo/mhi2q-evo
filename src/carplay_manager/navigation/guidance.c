@@ -18,9 +18,34 @@ struct cp_guidance {
     cp_guidance_diagram_t last_diagram;
     cp_exit_identifiers_t last_exit_identifiers;
     cp_exit_junction_t junction;
+    cr_lane_guidance_t last_lanes;
+    const char *last_exit_stage;
     uint64_t last_route, last_maneuver;
     int32_t last_lane_event;
 };
+/* Worst case per lane: ",65535:255:-32768" and "/-32768" per angle. */
+enum {
+    GUIDANCE_LANE_LOG_BYTES = 24 + CR_LANE_ANGLE_CAPACITY * 8,
+    GUIDANCE_PANEL_LOG_BYTES = 8 + CR_LANE_CAPACITY * GUIDANCE_LANE_LOG_BYTES
+};
+/* "showing/complete:position:status:primary/angles,...", for field diagnosis
+ * of the lane panel the ExitView admission saw. */
+static void describe_lanes(const cr_lane_guidance_t *l, char *out, size_t size) {
+    size_t used = 0;
+    int n = snprintf(out, size, "%u/%u", l->showing, l->complete);
+    used = n > 0 && (size_t)n < size ? (size_t)n : size - 1;
+    for (unsigned i = 0; i < l->count && i < CR_LANE_CAPACITY && used < size - 1; ++i) {
+        const cr_lane_record_t *r = &l->lanes[i];
+        n = snprintf(out + used, size - used, "%s%u:%u:%d", i ? "," : ":", r->position, r->status,
+                     r->primary);
+        used += n > 0 && (size_t)n < size - used ? (size_t)n : size - 1 - used;
+        for (unsigned j = 0; j < r->angle_count && j < CR_LANE_ANGLE_CAPACITY && used < size - 1;
+             ++j) {
+            n = snprintf(out + used, size - used, "/%d", r->angles[j]);
+            used += n > 0 && (size_t)n < size - used ? (size_t)n : size - 1 - used;
+        }
+    }
+}
 cp_guidance_t *cp_guidance_create(void) {
     cp_guidance_t *g = calloc(1, sizeof(*g));
     if (g) {
@@ -82,6 +107,52 @@ static cp_guidance_view_t view_for(unsigned type) {
     default:
         return CP_VIEW_KDK;
     }
+}
+/* Physical order, left to right; positions must be distinct and adjacent. */
+static int sort_lanes(cr_lane_guidance_t *l) {
+    if (!l->showing || !l->complete || !l->count || l->count > CR_LANE_CAPACITY) {
+        return 0;
+    }
+    for (unsigned i = 1; i < l->count; ++i) {
+        for (unsigned j = i; j && l->lanes[j - 1].position > l->lanes[j].position; --j) {
+            cr_lane_record_t t = l->lanes[j - 1];
+            l->lanes[j - 1] = l->lanes[j];
+            l->lanes[j] = t;
+        }
+    }
+    for (unsigned i = 1; i < l->count; ++i) {
+        if (l->lanes[i].position != l->lanes[i - 1].position + 1u) {
+            return 0;
+        }
+    }
+    return 1;
+}
+/* A recommended lane continues in the route direction. */
+static int recommended_route(const cp_exit_junction_t *j) {
+    for (unsigned i = 0; i < j->connection_count; ++i) {
+        if (j->connections[i].forced) {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* Every phone side road, except a half turn, is one of the lane arrows. */
+static int junction_angles_covered(const maneuver_state_t *m, const cr_lane_guidance_t *lanes) {
+    for (int i = 0; i < m->junction_angle_count; ++i) {
+        float angle = m->junction_angles[i];
+        int matched = angle == CP_SCENE_HALF_TURN_DEG || angle == -CP_SCENE_HALF_TURN_DEG;
+        for (unsigned j = 0; j < lanes->count && !matched; ++j) {
+            const cr_lane_record_t *lane = &lanes->lanes[j];
+            matched = lane->primary == angle;
+            for (unsigned k = 0; k < lane->angle_count && !matched; ++k) {
+                matched = lane->angles[k] == angle;
+            }
+        }
+        if (!matched) {
+            return 0;
+        }
+    }
+    return 1;
 }
 const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd_state *s,
                                               uint64_t now) {
@@ -246,64 +317,52 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
         }
     }
     memset(&g->decision.exit_identifiers, 0, sizeof(g->decision.exit_identifiers));
+    const char *exit_stage = !g->decision.active ? "inactive"
+                             : !intersection     ? "junction-type"
+                                                 : "lanes";
+    /* The lane arrows are the ExitView evidence: a shown, complete panel with
+     * a recommended lane, whatever the maneuver type, that the stock model
+     * accepts. The renderer draws ExitView from the general identifier only. */
     if (g->decision.active && intersection) {
-        cp_exit_lane_fan_t fan;
-        cr_lane_guidance_t fallback;
-        cr_lane_guidance_t *lanes = &g->decision.lanes;
+        cr_lane_guidance_t lanes = g->decision.lanes;
         if (g->decision.map.lane_fallback.count &&
             !(s->update_cache.present & RGD_UPD_LANE_INDEX) &&
             (!(s->update_cache.present & RGD_UPD_LANE_SHOWING) || s->update_cache.lane_showing)) {
-            fallback = g->decision.map.lane_fallback;
-            lanes = &fallback;
+            lanes = g->decision.map.lane_fallback;
         }
-        if (cp_guidance_resolve_fan(type, !!(next.flags & CR_NAV_HAS_EXIT),
-                                    (int)next.maneuver.exit_angle, lanes, &fan)) {
-            int compatible = 1;
-            unsigned branches = 0, branch_mask = cp_exit_fan_branches(&fan);
-            for (unsigned d = 1; d < CP_EXIT_DIRECTION_COUNT; ++d) {
-                branches += !!(branch_mask & (1u << d));
-            }
-            /* Richer confirmed axes stay in KDK; a lane fan must not hide a
-             * straight continuation or another native side road. */
-            if (g->decision.map.key && g->decision.map.count > branches + 1u) {
-                compatible = 0;
-            }
-            for (int i = 0; i < next.maneuver.junction_angle_count; ++i) {
-                if (next.maneuver.junction_angles[i] == CP_SCENE_HALF_TURN_DEG ||
-                    next.maneuver.junction_angles[i] == -CP_SCENE_HALF_TURN_DEG) {
-                    continue;
-                }
-                int matched = 0;
-                for (unsigned j = 0; j < lanes->count; ++j) {
-                    const cr_lane_record_t *lane = &lanes->lanes[j];
-                    if (lane->primary == next.maneuver.junction_angles[i]) {
-                        matched = 1;
-                    }
-                    for (unsigned k = 0; k < lane->angle_count; ++k) {
-                        if (lane->angles[k] == next.maneuver.junction_angles[i]) {
-                            matched = 1;
-                        }
+        int route_angle;
+        unsigned branches = 0;
+        if (sort_lanes(&lanes)) {
+            exit_stage = "route-angle";
+            if (cp_guidance_selected_angle(type, !!(next.flags & CR_NAV_HAS_EXIT),
+                                           (int)next.maneuver.exit_angle, &lanes, &route_angle)) {
+                exit_stage = "lane-model";
+                if (cp_exit_junction_from_lanes(&lanes, route_angle, &g->junction) &&
+                    recommended_route(&g->junction)) {
+                    exit_stage = "straight-only";
+                    for (unsigned d = 0; d < CP_EXIT_DIRECTION_COUNT; ++d) {
+                        branches += !!(g->junction.direction_mask & (1u << d));
                     }
                 }
-                if (!matched) {
-                    compatible = 0;
-                }
             }
-            int route_angle;
-            if (compatible &&
-                (!cp_guidance_selected_angle(type, !!(next.flags & CR_NAV_HAS_EXIT),
-                                             (int)next.maneuver.exit_angle, lanes, &route_angle) ||
-                 !cp_exit_junction_from_lanes(lanes, route_angle, &g->junction) ||
-                 cp_exit_identifiers_build(&g->junction, &g->decision.exit_identifiers) !=
-                     CP_EXIT_IDENTIFIER_BUILT)) {
-                memset(&g->decision.exit_identifiers, 0, sizeof(g->decision.exit_identifiers));
+        }
+        if (branches && (type != IAP2_RGD_MT_STRAIGHT_AHEAD ||
+                         g->junction.direction_mask != (1u << CP_EXIT_DIRECTION_STRAIGHT))) {
+            g->decision.lanes = lanes;
+            /* Richer confirmed axes stay in KDK; lanes must not hide a
+             * straight continuation or another side road. */
+            exit_stage = "map-axes";
+            if (!g->decision.map.key || g->decision.map.count <= branches + 1u) {
+                exit_stage = junction_angles_covered(&next.maneuver, &lanes) ? "identifier"
+                                                                             : "junction-angles";
             }
-            /* The renderer draws ExitView from the general identifier only. */
-            if (compatible) {
-                g->decision.lanes = *lanes;
-            }
-            if (compatible && g->decision.exit_identifiers.general[0]) {
+            if (!strcmp(exit_stage, "identifier") &&
+                cp_exit_identifiers_build(&g->junction, &g->decision.exit_identifiers) ==
+                    CP_EXIT_IDENTIFIER_BUILT) {
+                exit_stage = "built";
                 available |= CP_VIEW_AVAILABLE(CP_VIEW_EXIT);
+            } else {
+                memset(&g->decision.exit_identifiers, 0, sizeof(g->decision.exit_identifiers));
             }
         }
     }
@@ -317,6 +376,8 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
         g->last_lane_event != g->decision.lanes.event_index || g->last_available != available ||
         g->last_view != g->decision.view ||
         memcmp(&g->last_diagram, &g->decision.diagram, sizeof(g->last_diagram)) ||
+        memcmp(&g->last_lanes, &g->decision.lanes, sizeof(g->last_lanes)) ||
+        g->last_exit_stage != exit_stage ||
         strcmp(g->last_exit_identifiers.general, g->decision.exit_identifiers.general) ||
         strcmp(g->last_exit_identifiers.reduced, g->decision.exit_identifiers.reduced)) {
         char sides[MAX_JUNCTION_ANGLES * 6 + 1] = "";
@@ -325,19 +386,24 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
             used += (size_t)snprintf(sides + used, sizeof(sides) - used, "%s%d", i ? "," : "",
                                      g->decision.diagram.sides[i]);
         }
+        char panel[GUIDANCE_PANEL_LOG_BYTES];
+        describe_lanes(&g->decision.lanes, panel, sizeof(panel));
         cp_log_printf("guidance: selection view=%u available=0x%x route=%llu maneuver=%llu "
-                      "lanes=%u event=%d diagram=%u selected=%d sides=[%s] map-roads=%u "
-                      "exitview=%s/%s\n",
+                      "type=%u lanes=%u event=%d panel=%s diagram=%u selected=%d sides=[%s] "
+                      "map-roads=%u exit-stage=%s exitview=%s/%s\n",
                       g->decision.view, available, (unsigned long long)g->decision.route,
-                      (unsigned long long)g->decision.maneuver, g->decision.lanes.count,
-                      g->decision.lanes.event_index, g->decision.diagram.valid,
+                      (unsigned long long)g->decision.maneuver, type, g->decision.lanes.count,
+                      g->decision.lanes.event_index, panel, g->decision.diagram.valid,
                       g->decision.diagram.exit_angle, sides, (unsigned)g->decision.map.count,
-                      g->decision.exit_identifiers.general, g->decision.exit_identifiers.reduced);
+                      exit_stage, g->decision.exit_identifiers.general,
+                      g->decision.exit_identifiers.reduced);
         g->selection_known = 1;
         g->last_available = available;
         g->last_view = g->decision.view;
         g->last_diagram = g->decision.diagram;
         g->last_exit_identifiers = g->decision.exit_identifiers;
+        g->last_lanes = g->decision.lanes;
+        g->last_exit_stage = exit_stage;
         g->last_route = g->decision.route;
         g->last_maneuver = g->decision.maneuver;
         g->last_lane_event = g->decision.lanes.event_index;

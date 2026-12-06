@@ -16,11 +16,6 @@ unsigned cp_guidance_straight_lanes(unsigned type, cr_lane_guidance_t *lanes);
  * Missing direction succeeds with {-1,-1,0}; invalid inputs preserve output. */
 int cp_guidance_exit_lane_span(const unsigned *directions, size_t count, unsigned direction,
                                cp_exit_lane_span_t *out);
-/* Manager-only mapping into the reviewed ordinary ExitView profile. Raw lane
- * angles remain in the independent lane snapshot; the fan contains resolved
- * native branch IDs. Failure preserves both caller-owned outputs. */
-int cp_guidance_resolve_fan(unsigned type, unsigned has_exit, int exit_angle, cr_lane_guidance_t *,
-                            cp_exit_lane_fan_t *);
 /* Selected maneuver plus distinct phone/lane continuations, in degrees. Does
  * not acquire a map or claim that a schematic axis is a verified PSF road. */
 int cp_guidance_resolve_diagram(int exit_angle, const int *sides, unsigned count,

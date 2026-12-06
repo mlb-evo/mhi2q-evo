@@ -166,6 +166,29 @@ int main(void) {
     assert(d->view == CP_VIEW_EXIT);
     assert(!strcmp(d->exit_identifiers.general, "80-0903-0800-1810-2820") &&
            !strcmp(d->exit_identifiers.reduced, "80-0901-0800-1810-2820"));
+    /* Field drive (2026-12-06): iOS announced a two-lane fork as a slight
+     * right turn at 45 degrees with a straight side road. */
+    s->slot_cache[0].type = IAP2_RGD_MT_SLIGHT_RIGHT_TURN;
+    s->slot_cache[0].present |= RGD_MAN_JUNCTION_ANGLES;
+    s->slot_cache[0].junction_angle_count = 1;
+    s->slot_cache[0].junction_angles[0] = 0;
+    s->lane_cache[2].lane_count = 2;
+    s->lane_cache[2].lanes[1] = s->lane_cache[2].lanes[2];
+    s->lane_cache[2].lanes[1].position = 1;
+    s->lane_cache[2].lanes[1].angle_count = 1;
+    d = cp_guidance_update(g, s, 10004);
+    assert(d->view == CP_VIEW_EXIT);
+    assert(!strcmp(d->exit_identifiers.general, "80-0903-1800") &&
+           !strcmp(d->exit_identifiers.reduced, "80-0901-1800"));
+    s->slot_cache[0].type = IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT;
+    s->slot_cache[0].present &= ~RGD_MAN_JUNCTION_ANGLES;
+    s->slot_cache[0].junction_angle_count = 0;
+    s->lane_cache[2].lane_count = 3;
+    s->lane_cache[2].lanes[1] = s->lane_cache[2].lanes[0];
+    s->lane_cache[2].lanes[1].position = 1;
+    s->lane_cache[2].lanes[2].angle_count = 2;
+    d = cp_guidance_update(g, s, 10004);
+    assert(!strcmp(d->exit_identifiers.general, "80-0903-0800-1810-2820"));
     s->fix.valid = 1;
     s->fix.observed_ms = 10004;
     map_roads = 4;
@@ -173,17 +196,65 @@ int main(void) {
     assert(d->map.key == 99 && d->map.count == 4 && d->view == CP_VIEW_KDK);
     assert(!d->exit_identifiers.general[0]);
     s->fix.valid = 0;
-    /* The photo: an ordinary left turn retains a separate straight road. */
+    /* An ordinary left turn with lane arrows: the arrows select ExitView,
+     * whatever the maneuver type; the diagram keeps the straight road. */
     s->slot_cache[0].type = IAP2_RGD_MT_LEFT_TURN;
     s->slot_cache[0].exit_angle = -90;
     s->lane_cache[2].lane_count = 2;
     s->lane_cache[2].lanes[0].status = 2;
     s->lane_cache[2].lanes[0].direction = s->lane_cache[2].lanes[0].angles[0] = -90;
     d = cp_guidance_update(g, s, 10004);
-    assert(!d->map.key && d->view == CP_VIEW_KDK && !d->exit_identifiers.general[0]);
+    assert(!d->map.key && d->view == CP_VIEW_EXIT);
+    assert(!strcmp(d->exit_identifiers.general, "80-0800-1403") &&
+           !strcmp(d->exit_identifiers.reduced, "80-0800-1701"));
     assert(d->diagram.exit_angle == -90 && d->diagram.count == 1 && d->diagram.sides[0] == 0);
     assert((last_query.flags & CR_NAV_HAS_SIDES) && last_query.maneuver.junction_angle_count == 1 &&
            last_query.maneuver.junction_angles[0] == 0);
+    /* iOS may send the unavailable angle as the highlight of a lane. */
+    s->lane_cache[2].lanes[1].direction = IAP2_RGD_ANGLE_NONE;
+    d = cp_guidance_update(g, s, 10004);
+    assert(d->view == CP_VIEW_EXIT && !strcmp(d->exit_identifiers.general, "80-0800-1403"));
+    s->lane_cache[2].lanes[1].direction = 0;
+    /* Lane statuses other than possible and recommended are not modeled. */
+    s->lane_cache[2].lanes[1].status = 0;
+    d = cp_guidance_update(g, s, 10004);
+    assert(d->view == CP_VIEW_KDK && !d->exit_identifiers.general[0]);
+    s->lane_cache[2].lanes[1].status = 1;
+    /* Field photo (2026-12-06): right turn, the right lane also continues. */
+    s->slot_cache[0].type = IAP2_RGD_MT_RIGHT_TURN;
+    s->slot_cache[0].exit_angle = 90;
+    s->lane_cache[2].lanes[0].status = 1;
+    s->lane_cache[2].lanes[0].direction = s->lane_cache[2].lanes[0].angles[0] = 0;
+    s->lane_cache[2].lanes[1].status = 2;
+    s->lane_cache[2].lanes[1].direction = 90;
+    s->lane_cache[2].lanes[1].angle_count = 2;
+    s->lane_cache[2].lanes[1].angles[0] = 0;
+    s->lane_cache[2].lanes[1].angles[1] = 90;
+    d = cp_guidance_update(g, s, 10004);
+    assert(d->view == CP_VIEW_EXIT);
+    assert(!strcmp(d->exit_identifiers.general, "80-0C03-0800-1810") &&
+           !strcmp(d->exit_identifiers.reduced, "80-0901-0800-1810"));
+    /* A side road without a lane arrow keeps the turn in KDK. */
+    s->slot_cache[0].present |= RGD_MAN_JUNCTION_ANGLES;
+    s->slot_cache[0].junction_angle_count = 2;
+    s->slot_cache[0].junction_angles[0] = -90;
+    s->slot_cache[0].junction_angles[1] = 0;
+    d = cp_guidance_update(g, s, 10004);
+    assert(d->view == CP_VIEW_KDK && !d->exit_identifiers.general[0]);
+    s->slot_cache[0].present &= ~RGD_MAN_JUNCTION_ANGLES;
+    s->slot_cache[0].junction_angle_count = 0;
+    /* Straight ahead over straight lanes only stays a KDK maneuver. */
+    s->slot_cache[0].type = IAP2_RGD_MT_STRAIGHT_AHEAD;
+    s->slot_cache[0].exit_angle = 0;
+    s->lane_cache[2].lanes[1].angle_count = 1;
+    s->lane_cache[2].lanes[1].direction = 0;
+    d = cp_guidance_update(g, s, 10004);
+    assert(d->view == CP_VIEW_KDK && !d->exit_identifiers.general[0]);
+    s->slot_cache[0].type = IAP2_RGD_MT_LEFT_TURN;
+    s->slot_cache[0].exit_angle = -90;
+    s->lane_cache[2].lanes[0].status = 2;
+    s->lane_cache[2].lanes[0].direction = s->lane_cache[2].lanes[0].angles[0] = -90;
+    s->lane_cache[2].lanes[1].status = 1;
     s->slot_cache[0].present = RGD_MAN_TYPE; /* highlighted arrow supplies missing selected angle */
     d = cp_guidance_update(g, s, 10004);
     assert(d->diagram.valid && d->diagram.exit_angle == -90 && d->diagram.sides[0] == 0);

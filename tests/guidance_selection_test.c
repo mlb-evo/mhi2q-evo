@@ -22,57 +22,29 @@ static void lane_spans(void) {
     assert(!cp_guidance_exit_lane_span(NULL, 0, 16, &span));
     assert(!memcmp(&saved, &span, sizeof(span)));
 }
-static void mixed_lanes(void) {
+static void lane_diagrams(void) {
     cr_lane_guidance_t lanes = {0};
-    cp_exit_lane_fan_t fan = {0};
     lanes.count = 3;
     lanes.showing = lanes.complete = 1;
     for (unsigned i = 0; i < lanes.count; ++i) {
         lanes.lanes[i].position = i;
-        lanes.lanes[i].status = i == 2 ? CR_LANE_RECOMMENDED : CR_LANE_POSSIBLE;
-        lanes.lanes[i].primary = i == 2 ? 45 : 0;
+        lanes.lanes[i].status = CR_LANE_POSSIBLE;
         lanes.lanes[i].angle_count = 1;
-        lanes.lanes[i].angles[0] = lanes.lanes[i].primary;
     }
-    assert(cp_guidance_resolve_fan(IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT, 1, 45, &lanes, &fan));
-    assert(fan.count == 3 && fan.recommended == 4 && fan.directions[0] == 8 &&
-           fan.directions[2] == 10);
-    assert(!cp_guidance_resolve_fan(IAP2_RGD_MT_LEFT_TURN, 1, -90, &lanes, &fan));
-    assert(!cp_guidance_resolve_fan(IAP2_RGD_MT_HIGHWAY_OFF_RAMP_LEFT, 1, -45, &lanes, &fan));
-    lanes.lanes[2].status = CR_LANE_POSSIBLE;
-    lanes.lanes[0].status = CR_LANE_RECOMMENDED;
-    assert(cp_guidance_resolve_fan(IAP2_RGD_MT_FOLLOW_ROAD, 0, 0, &lanes, &fan));
-    assert(fan.recommended == 1 && fan.directions[2] == 10);
-    lanes.lanes[2].angles[1] = 0;
-    lanes.lanes[2].angle_count = 2;
-    assert(cp_guidance_resolve_fan(IAP2_RGD_MT_FOLLOW_ROAD, 0, 0, &lanes, &fan));
-    assert(fan.secondary[2] == 8 && fan.selected == 8);
-    /* Shared lane can recommend its secondary direction, without altering raw arrows. */
-    lanes.lanes[0].status = CR_LANE_POSSIBLE;
+    /* Shared lane recommending its secondary arrow keeps the straight road. */
     lanes.lanes[2].status = CR_LANE_RECOMMENDED;
-    lanes.lanes[2].primary = 0;
+    lanes.lanes[2].angle_count = 2;
     lanes.lanes[2].angles[0] = 45;
-    cr_lane_guidance_t shared = lanes;
-    assert(cp_guidance_resolve_fan(IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT, 1, 45, &lanes, &fan));
-    assert(fan.directions[2] == 8 && fan.secondary[2] == 10 && fan.selected == 10);
-    assert(!memcmp(&shared, &lanes, sizeof(lanes)));
     cp_guidance_diagram_t shared_diagram;
     assert(cp_guidance_resolve_diagram(45, NULL, 0, &lanes, &shared_diagram));
     assert(shared_diagram.count == 1 && shared_diagram.sides[0] == 0);
-    lanes.lanes[1] = lanes.lanes[2];
-    lanes.lanes[1].position = 1;
-    assert(!cp_guidance_resolve_fan(IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT, 1, 45, &lanes, &fan));
-    lanes = shared;
-    lanes.lanes[2].angles[2] = -45;
-    lanes.lanes[2].angle_count = 3;
-    assert(!cp_guidance_resolve_fan(IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT, 1, 45, &lanes, &fan));
-    lanes = shared;
-    lanes.lanes[2].angle_count = 1;
     lanes.lanes[0].status = CR_LANE_RECOMMENDED;
     lanes.lanes[2].status = CR_LANE_POSSIBLE;
     /* The photo case is a KDK turn with an explicit straight continuation. */
     lanes.count = 2;
+    lanes.lanes[0].angle_count = 1;
     lanes.lanes[0].primary = lanes.lanes[0].angles[0] = -90;
+    lanes.lanes[1].angle_count = 1;
     lanes.lanes[1].primary = lanes.lanes[1].angles[0] = 0;
     cp_guidance_diagram_t diagram;
     assert(cp_guidance_resolve_diagram(-90, NULL, 0, &lanes, &diagram));
@@ -86,32 +58,9 @@ static void mixed_lanes(void) {
     assert(cp_guidance_resolve_diagram(-90, NULL, 0, &lanes, &diagram));
     assert(diagram.count == 1 && diagram.sides[0] == 0);
 }
-static void single_shared_lane(void) {
-    const int angles[] = {-45, -23, -22, 22, 23, 45};
-    const unsigned directions[] = {6, 7, 7, 9, 9, 10};
-    for (unsigned i = 0; i < sizeof(angles) / sizeof(angles[0]); ++i) {
-        cr_lane_guidance_t lane = {0};
-        cp_exit_lane_fan_t fan = {0};
-        lane.count = lane.showing = lane.complete = 1;
-        lane.lanes[0].status = CR_LANE_RECOMMENDED;
-        lane.lanes[0].angle_count = 2;
-        lane.lanes[0].angles[1] = angles[i];
-        cr_lane_guidance_t original = lane;
-        unsigned type =
-            angles[i] < 0 ? IAP2_RGD_MT_HIGHWAY_OFF_RAMP_LEFT : IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT;
-        assert(cp_guidance_resolve_fan(type, 1, angles[i], &lane, &fan));
-        assert(fan.count == 1 && fan.recommended == 1 && fan.directions[0] == 8 &&
-               fan.secondary[0] == directions[i] && fan.selected == directions[i]);
-        assert(!memcmp(&lane, &original, sizeof(lane)));
-        assert(cp_guidance_resolve_fan(IAP2_RGD_MT_FOLLOW_ROAD, 0, 0, &lane, &fan));
-        assert(fan.selected == 8 && fan.secondary[0] == directions[i]);
-        assert(!cp_guidance_resolve_fan(type, 0, 0, &lane, &fan)); /* no unique side route */
-    }
-}
 int main(void) {
     lane_spans();
-    mixed_lanes();
-    single_shared_lane();
+    lane_diagrams();
     /* Independent literal order mapped from P5092 MVT values 4,5,3,7,2,1,0,6.
      * Values here are our separate scene enum, not the native enum. */
     const unsigned order[] = {5, 8, 4, 6, 3, 2, 1, 7};

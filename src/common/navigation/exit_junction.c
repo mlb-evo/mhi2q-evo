@@ -13,13 +13,18 @@ unsigned cp_exit_direction_of_angle(int degrees) {
            CP_EXIT_SECTOR_MASK;
 }
 
-/* Directions of one lane's arrows, primary first, without repeats. */
+/* Directions of one lane's arrows, highlighted (primary) first, without
+ * repeats. A lane without a highlighted angle (outside the half turn, as the
+ * unavailable-angle value) keeps its listed arrows. */
 static unsigned lane_directions(const cr_lane_record_t *l, unsigned *out) {
     unsigned n = 0, d = cp_exit_direction_of_angle(l->primary);
-    if (!d || l->angle_count > CR_LANE_ANGLE_CAPACITY) {
+    if (l->angle_count > CR_LANE_ANGLE_CAPACITY ||
+        (!d && l->primary > -PHONE_HALF_TURN_DEG && l->primary < PHONE_HALF_TURN_DEG)) {
         return 0;
     }
-    out[n++] = d;
+    if (d) {
+        out[n++] = d;
+    }
     for (unsigned j = 0; j < l->angle_count; ++j) {
         unsigned e = cp_exit_direction_of_angle(l->angles[j]), seen = 0;
         if (!e) {

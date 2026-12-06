@@ -158,7 +158,8 @@ gives each stage's camera centre and `cr_stock_exit_road_camera_center` the
 still camera's offset.
 Repeating textures continue along the prefix and then along each branch from the
 prefix end. `scripts/test_stock_exit_road.sh` checks the collections, strips and
-every slot of 89 identifiers against the stock build chain
+every slot of 97 identifiers, including 90-degree turns, against the stock
+build chain
 (`tools/firmware/emulate_p5092_exit_model_scene.py`), together with the arrow
 bodies, stage centres and the native still camera.
 

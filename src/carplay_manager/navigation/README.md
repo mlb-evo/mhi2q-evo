@@ -38,10 +38,20 @@ The scene (version 8) carries both, each uppercase ASCII in a 244-byte
 zero-padded field. The ExitView is offered only when the general identifier
 is built: the renderer lays out the whole view from it with the ported stock
 generator (`src/maneuver_render/README.md`), and the scene decoders (C and
-Java) reject an ExitView without it. The lane fan (`cp_guidance_resolve_fan`)
-only admits the panel in the manager and is not transmitted. The stock model
-rejects some panels, for example a single lane; the view then stays
-unavailable.
+Java) reject an ExitView without it.
+
+The lane arrows are the ExitView evidence, whatever the maneuver type: a shown,
+complete lane panel whose recommended lane continues in the route direction
+admits the view when the stock model builds its identifier. Ordinary turns
+with lane arrows therefore show ExitView too. The view stays in KDK when the
+model rejects the panel (for example a single lane), when a phone side road
+has no lane arrow, when a confirmed map junction has more roads than the
+arrows, for straight ahead over straight-only lanes, and for lane statuses
+other than possible and recommended. A lane highlighted with the unavailable
+angle keeps its listed arrows. The `guidance: selection` log line records the
+maneuver type, the lane panel
+(`panel=showing/complete:position:status:primary/angles`) and the stage where
+admission stopped (`exit-stage=`).
 
 A complete phone lane panel takes priority. When the iPhone supplies no panel,
 the manager can use verified PSF lane connections for supported dedicated or
