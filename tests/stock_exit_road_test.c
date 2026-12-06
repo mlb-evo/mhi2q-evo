@@ -190,10 +190,55 @@ static unsigned compare_markings(const cr_stock_kdk_t *doc, const native_model_s
     return compare_mesh(ref, 100, &markings.ramp, NATIVE_RAMP_MARKING) +
            compare_mesh(ref, 101, &markings.triangle, NATIVE_TRIANGLE_MARKING);
 }
+/* Arrow bodies and tips from the C model and C collections. The native
+ * ArrowMesh input carries the body at ArrowHeight. */
+static unsigned compare_arrows(const cr_stock_kdk_t *doc, const native_model_scene_t *ref) {
+    cr_stock_exit_collection_t built[CR_EXIT_ROAD_GROUP_CAPACITY];
+    static cr_stock_exit_arrow_route_t arrows[CR_EXIT_ROAD_ARROW_CAPACITY];
+    unsigned count, arrow_count, points = 0;
+    assert(cr_stock_exit_road_axes(doc, &model, built, &count));
+    assert(cr_stock_exit_road_arrows(doc, &model, built, count, arrows, &arrow_count));
+    if (arrow_count != ref->arrow_count) {
+        fprintf(stderr, "%s: %u/%u arrows\n", ref->identifier, arrow_count, ref->arrow_count);
+        assert(0);
+    }
+    for (unsigned a = 0; a < arrow_count; ++a) {
+        const cr_stock_exit_arrow_route_t *c = &arrows[a];
+        if (c->body.count != ref->arrows[a].point_count) {
+            fprintf(stderr, "%s arrow %u: %zu/%u points\n", ref->identifier, a, c->body.count,
+                    ref->arrows[a].point_count);
+            assert(0);
+        }
+        for (unsigned i = 0; i < c->body.count; ++i) {
+            const float *p = native_model_arrow_points[ref->arrows[a].point + i];
+            if (!near(c->body.points[i].x, p[0]) || !near(c->body.points[i].y, p[1]) ||
+                !near(ref->arrows[a].height, p[2])) {
+                fprintf(stderr, "%s arrow %u point %u: %g %g / %g %g %g\n", ref->identifier, a, i,
+                        c->body.points[i].x, c->body.points[i].y, p[0], p[1], p[2]);
+                assert(0);
+            }
+        }
+        assert(near(c->tip.x, ref->arrows[a].tip[0]) && near(c->tip.y, ref->arrows[a].tip[1]));
+        points += c->body.count;
+    }
+    return points;
+}
+static void compare_centers(const cr_stock_kdk_t *doc, const native_model_scene_t *ref) {
+    for (unsigned stage = 0; stage < NATIVE_MODEL_STAGES; ++stage) {
+        float center;
+        assert(cr_stock_exit_road_center(doc, &model, stage, &center));
+        if (!near(center, ref->centers[stage])) {
+            fprintf(stderr, "%s stage %u centre %g / %g\n", ref->identifier, stage, center,
+                    ref->centers[stage]);
+            assert(0);
+        }
+    }
+}
 int main(void) {
     cr_stock_blob_t blob;
     cr_stock_kdk_t *doc;
-    unsigned scenes = sizeof(native_model_scenes) / sizeof(native_model_scenes[0]), vertices = 0;
+    unsigned scenes = sizeof(native_model_scenes) / sizeof(native_model_scenes[0]), vertices = 0,
+             arrow_points = 0;
     assert(cr_stock_resource_read(
         "local_logs/stock-rgi-20261108/files/navigation/resources/app/au/eu/exitview",
         "exitviewconfig_210x153.evx", &blob));
@@ -204,6 +249,8 @@ int main(void) {
         assert(cr_stock_exit_road_emit(doc, &road, &meshes));
         vertices += compare(&native_model_scenes[i]);
         vertices += compare_markings(doc, &native_model_scenes[i]);
+        arrow_points += compare_arrows(doc, &native_model_scenes[i]);
+        compare_centers(doc, &native_model_scenes[i]);
     }
     load(&native_model_scenes[0]);
     road.groups[0] += 1;
@@ -215,8 +262,8 @@ int main(void) {
     cr_stock_blob_free(&blob);
     printf("Exit road strips: %u native scenes built from the identifier model and native axis "
            "collections; %u vertices in road, HOV, marking, transition, border, ramp and triangle "
-           "slots matched "
+           "slots, %u arrow body points and every stage centre matched "
            "with accumulated texture offsets\n",
-           scenes, vertices);
+           scenes, vertices, arrow_points);
     return 0;
 }

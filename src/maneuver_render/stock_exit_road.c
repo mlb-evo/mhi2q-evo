@@ -615,3 +615,158 @@ fail:
     out->triangle.vertex_count = out->triangle.index_count = 0;
     return 0;
 }
+
+/* Appends the native samples of a curve; consecutive pieces keep their
+ * shared endpoint twice, as 13730A0 does. */
+static int arrow_part(cr_stock_kdk_path_t *out, const cr_stock_exit_curve_t *curve,
+                      unsigned depth) {
+    cr_stock_kdk_path_t path;
+    if (!cr_stock_exit_curve_native_sample(curve, depth, &path) ||
+        path.count > CR_STOCK_KDK_MAX_POINTS - out->count) {
+        return 0;
+    }
+    memcpy(out->points + out->count, path.points, path.count * sizeof(path.points[0]));
+    out->count += path.count;
+    return 1;
+}
+/* 13730A0: the row's centre line along a collection; with a length, the
+ * collection ends in the arrow head and reports whether it did. */
+static int arrow_collection(const cr_stock_exit_collection_t *c, const cp_exit_row_t *row,
+                            float step, float length, float head, cr_stock_exit_arrow_route_t *out,
+                            int *done) {
+    for (unsigned i = 0; i < c->axis.count; ++i) {
+        const cr_stock_exit_axis_segment_t *segment = &c->axis.segments[i];
+        cr_stock_exit_curve_t curve;
+        if (!cr_stock_exit_curve_offset(&segment->curve,
+                                        row_position(row, segment->stage_begin) * step,
+                                        row_position(row, segment->stage_end) * step, &curve)) {
+            return 0;
+        }
+        if (!length || length >= segment->nominal_length) {
+            if (!arrow_part(&out->body, &curve, segment->depth)) {
+                return 0;
+            }
+            length -= length ? segment->nominal_length : 0;
+            continue;
+        }
+        cr_stock_exit_curve_arrow_t cut;
+        if (!cr_stock_exit_curve_arrow_cut(&curve, segment->depth, segment->nominal_length, length,
+                                           head, &cut) ||
+            !arrow_part(&out->body, &cut.shaft, segment->depth)) {
+            return 0;
+        }
+        out->tip = cut.head.p[3];
+        *done = 1;
+        return 1;
+    }
+    return 1;
+}
+/* The 3D arrow branch of 13737AC without lane highlights; the flat and
+ * highlight branches (136F724, 136F56C) are not ported. */
+static int arrow_profile(const cr_stock_kdk_t *doc) {
+    const cr_stock_kdk_entry_t *use = cr_stock_kdk_find(doc, "ArrowUse3DArrow");
+    float highlights;
+    return use && use->type == CR_STOCK_BOOL && use->count == 1 && use->numbers[0] &&
+           visibility(doc, "LaneHighlights", &highlights) && !highlights;
+}
+int cr_stock_exit_road_arrows(const cr_stock_kdk_t *doc, const cp_exit_model_t *model,
+                              const cr_stock_exit_collection_t *collections, unsigned count,
+                              cr_stock_exit_arrow_route_t out[CR_EXIT_ROAD_ARROW_CAPACITY],
+                              unsigned *arrow_count) {
+    road_config_t cfg;
+    float length, head;
+    if (!arrow_count) {
+        return 0;
+    }
+    *arrow_count = 0;
+    if (!out || !model || !model->leg_count || !collections || !count || collections[0].leg ||
+        !arrow_profile(doc) || !config(doc, &cfg) || !scalar(doc, "ArrowLength", &length) ||
+        !scalar(doc, "ArrowHeadLength", &head)) {
+        return 0;
+    }
+    const cp_exit_leg_t *leg = &model->legs[0];
+    const cp_exit_prepared_t *prepared = &model->prepared[0];
+    if (prepared->row_count != leg->record_count) {
+        return 0;
+    }
+    /* 13691F0: a forced row anywhere. */
+    int forced = 0;
+    for (unsigned r = 0; r < leg->record_count; ++r) {
+        forced |= leg->records[r].forced;
+    }
+    float step = pitch(&cfg);
+    unsigned n = 0;
+    for (unsigned r = 0; r < prepared->row_count; ++r) {
+        const cp_exit_record_t *record = &leg->records[r];
+        const cp_exit_row_t *row = &prepared->rows[r];
+        if (!record->recommended || (forced && !record->forced)) {
+            continue;
+        }
+        if (n == CR_EXIT_ROAD_ARROW_CAPACITY) {
+            return 0;
+        }
+        cr_stock_exit_arrow_route_t *arrow = &out[n];
+        int done = 0;
+        arrow->row = r;
+        arrow->body.count = 0;
+        if (!arrow_collection(&collections[0], row, step, 0, head, arrow, &done)) {
+            return 0;
+        }
+        /* The branch collections of the row's direction (A2557C +24). */
+        for (unsigned c = 1; c < count; ++c) {
+            if (collections[c].leg || collections[c].axis.count == 0 ||
+                prepared->rows[collections[c].first_row].direction != row->direction) {
+                continue;
+            }
+            if (!arrow_collection(&collections[c], row, step, length, head, arrow, &done)) {
+                return 0;
+            }
+        }
+        if (!done) {
+            return 0;
+        }
+        ++n;
+    }
+    *arrow_count = n;
+    return 1;
+}
+
+/* Inserts into a sorted distinct list (EA2F68 sort, then unique). */
+static void insert_sorted(float *list, unsigned *count, float value) {
+    unsigned i = 0;
+    while (i < *count && list[i] < value) {
+        ++i;
+    }
+    if (i < *count && list[i] == value) {
+        return;
+    }
+    memmove(list + i + 1, list + i, (*count - i) * sizeof(*list));
+    list[i] = value;
+    ++*count;
+}
+int cr_stock_exit_road_center(const cr_stock_kdk_t *doc, const cp_exit_model_t *model,
+                              unsigned stage, float *out) {
+    float preferred[CP_EXIT_MODEL_RECORD_CAPACITY], all[CP_EXIT_MODEL_RECORD_CAPACITY];
+    unsigned n = 0, count = 0;
+    road_config_t cfg;
+    cr_stock_exitview_metrics_t metrics;
+    if (!out || !model || !model->leg_count || stage > CP_EXIT_STAGE_END) {
+        return 0;
+    }
+    const cp_exit_leg_t *leg = &model->legs[0];
+    const cp_exit_prepared_t *prepared = &model->prepared[0];
+    if (leg->extra_count || prepared->row_count != leg->record_count ||
+        prepared->row_count > CP_EXIT_MODEL_RECORD_CAPACITY || !config(doc, &cfg) ||
+        !cr_stock_exitview_metrics(doc, &metrics)) {
+        return 0;
+    }
+    float step = pitch(&cfg);
+    for (unsigned r = 0; r < prepared->row_count; ++r) {
+        float x = step * row_position(&prepared->rows[r], stage);
+        if (leg->records[r].recommended) {
+            insert_sorted(preferred, &n, x);
+        }
+        insert_sorted(all, &count, x);
+    }
+    return cr_stock_exitview_center(preferred, n, all, count, metrics.half_width, out);
+}

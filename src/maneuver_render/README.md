@@ -151,12 +151,15 @@ kind 10 markings, lane transitions and borders. `cr_stock_exit_road_axes` builds
 the axis collections of an ordinary single-leg identifier model (prefix, then one
 branch per direction); `cr_stock_exit_road_collection` turns each collection into
 strips with the edge offset and band vector of its rows and boundary events;
-`cr_stock_exit_road_markings` draws the ramp and triangle event markings.
+`cr_stock_exit_road_markings` draws the ramp and triangle event markings,
+`cr_stock_exit_road_arrows` collects the 3D arrow bodies and tips of the
+recommended (or, when present, forced) rows, and `cr_stock_exit_road_center`
+gives each stage's camera centre.
 Repeating textures continue along the prefix and then along each branch from the
 prefix end. `scripts/test_stock_exit_road.sh` checks the collections, strips and
 every slot of the 81 adapter identifiers against the stock build chain
-(`tools/firmware/emulate_p5092_exit_model_scene.py`). Arrows and scene centers
-are not ported yet.
+(`tools/firmware/emulate_p5092_exit_model_scene.py`), together with the arrow
+bodies and stage centres. The renderer does not use this path yet.
 
 `cr_stock_resource_read` returns unchanged owned bytes for material, PVR, SFC or
 other assets. Names are ASCII case-insensitive and accept stock backslashes;

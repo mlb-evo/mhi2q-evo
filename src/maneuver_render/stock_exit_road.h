@@ -2,6 +2,7 @@
 #define CR_STOCK_EXIT_ROAD_H
 #include "stock_exit_axis.h"
 #include "stock_exit_strip.h"
+#include "stock_exitview.h"
 #include "stock_resources.h"
 #include "../common/navigation/exit_model.h"
 #include "../common/navigation/exit_topology.h"
@@ -105,6 +106,28 @@ typedef struct {
 int cr_stock_exit_road_markings(const cr_stock_kdk_t *, const cp_exit_prepared_t *,
                                 const cr_stock_exit_collection_t *prefix,
                                 cr_stock_exit_markings_t *out);
+enum { CR_EXIT_ROAD_ARROW_CAPACITY = CP_EXIT_MODEL_RECORD_CAPACITY };
+/* An arrow body as 13735D8 collects it: the lane centre line along the
+ * prefix, then along its direction's branch up to ArrowLength, where the
+ * ArrowHeadLength head ends at the tip (13730A0). */
+typedef struct {
+    unsigned row;
+    cr_stock_kdk_path_t body;
+    cr_stock_kdk_point_t tip;
+} cr_stock_exit_arrow_route_t;
+/* 13737AC with the 3D arrows of the embedded profile (ArrowUse3DArrow): one
+ * arrow per recommended row of leg 0 in row order; when any row is forced,
+ * only forced rows (the configuration default at +1577 is constant 1).
+ * Atomic: on failure count is 0. */
+int cr_stock_exit_road_arrows(const cr_stock_kdk_t *, const cp_exit_model_t *,
+                              const cr_stock_exit_collection_t *collections, unsigned count,
+                              cr_stock_exit_arrow_route_t out[CR_EXIT_ROAD_ARROW_CAPACITY],
+                              unsigned *arrow_count);
+/* 136DF38 for leg 0 without additional lanes: the camera centre of a stage
+ * from the recommended rows' positions among all rows' positions, both
+ * scaled by the lane pitch, sorted and distinct (cr_stock_exitview_center). */
+int cr_stock_exit_road_center(const cr_stock_kdk_t *, const cp_exit_model_t *, unsigned stage,
+                              float *out);
 /* Draws every strip as 0x1376524 does. Repeating kinds carry the road length
  * drawn before the strip: along the prefix, then along each branch from the
  * prefix end (13FFDF4). Strips whose start coincides with another control
