@@ -141,11 +141,12 @@ static int junction_angles_covered(const maneuver_state_t *m, const cr_lane_guid
     for (int i = 0; i < m->junction_angle_count; ++i) {
         float angle = m->junction_angles[i];
         int matched = angle == CP_SCENE_HALF_TURN_DEG || angle == -CP_SCENE_HALF_TURN_DEG;
+        unsigned side = cp_exit_direction_of_angle((int)angle);
         for (unsigned j = 0; j < lanes->count && !matched; ++j) {
             const cr_lane_record_t *lane = &lanes->lanes[j];
-            matched = lane->primary == angle;
+            matched = side && cp_exit_direction_of_angle(lane->primary) == side;
             for (unsigned k = 0; k < lane->angle_count && !matched; ++k) {
-                matched = lane->angles[k] == angle;
+                matched = side && cp_exit_direction_of_angle(lane->angles[k]) == side;
             }
         }
         if (!matched) {
@@ -323,6 +324,7 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
     /* The lane arrows are the ExitView evidence: a shown, complete panel with
      * a recommended lane, whatever the maneuver type, that the stock model
      * accepts. The renderer draws ExitView from the general identifier only. */
+    int exit_route = 0;
     if (g->decision.active && intersection) {
         cr_lane_guidance_t lanes = g->decision.lanes;
         if (g->decision.map.lane_fallback.count &&
@@ -336,6 +338,8 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
             exit_stage = "route-angle";
             if (cp_guidance_selected_angle(type, !!(next.flags & CR_NAV_HAS_EXIT),
                                            (int)next.maneuver.exit_angle, &lanes, &route_angle)) {
+                route_angle = cp_guidance_lane_route_angle(&lanes, route_angle);
+                exit_route = route_angle;
                 exit_stage = "lane-model";
                 if (cp_exit_junction_from_lanes(&lanes, route_angle, &g->junction) &&
                     recommended_route(&g->junction)) {
@@ -390,13 +394,13 @@ const cp_scene_decision_t *cp_guidance_update(cp_guidance_t *g, const struct rgd
         describe_lanes(&g->decision.lanes, panel, sizeof(panel));
         cp_log_printf("guidance: selection view=%u available=0x%x route=%llu maneuver=%llu "
                       "type=%u lanes=%u event=%d panel=%s diagram=%u selected=%d sides=[%s] "
-                      "map-roads=%u exit-stage=%s exitview=%s/%s\n",
+                      "map-roads=%u exit-angle=%d exit-route=%d exit-stage=%s exitview=%s/%s\n",
                       g->decision.view, available, (unsigned long long)g->decision.route,
                       (unsigned long long)g->decision.maneuver, type, g->decision.lanes.count,
                       g->decision.lanes.event_index, panel, g->decision.diagram.valid,
                       g->decision.diagram.exit_angle, sides, (unsigned)g->decision.map.count,
-                      exit_stage, g->decision.exit_identifiers.general,
-                      g->decision.exit_identifiers.reduced);
+                      (int)next.maneuver.exit_angle, exit_route, exit_stage,
+                      g->decision.exit_identifiers.general, g->decision.exit_identifiers.reduced);
         g->selection_known = 1;
         g->last_available = available;
         g->last_view = g->decision.view;
