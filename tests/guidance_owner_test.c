@@ -180,6 +180,35 @@ int main(void) {
     assert(d->view == CP_VIEW_EXIT);
     assert(!strcmp(d->exit_identifiers.general, "80-0903-1800") &&
            !strcmp(d->exit_identifiers.reduced, "80-0901-1800"));
+    /* Field drive (2026-12-08): the road's exit angle lies in another stock
+     * sector than the phone's coarse arrow, and the side road is not exactly
+     * straight; the recommended arrow and the arrow sectors decide. */
+    s->slot_cache[0].exit_angle = 60;
+    s->slot_cache[0].junction_angles[0] = -8;
+    d = cp_guidance_update(g, s, 10004);
+    assert(d->view == CP_VIEW_EXIT);
+    assert(!strcmp(d->exit_identifiers.general, "80-0903-1800") &&
+           !strcmp(d->exit_identifiers.reduced, "80-0901-1800"));
+    /* A side road outside every arrow's sector still keeps KDK. */
+    s->slot_cache[0].junction_angles[0] = -30;
+    d = cp_guidance_update(g, s, 10004);
+    assert(d->view == CP_VIEW_KDK && !d->exit_identifiers.general[0]);
+    /* A straight recommended arrow does not stand for a right turn. */
+    s->slot_cache[0].junction_angles[0] = 0;
+    s->slot_cache[0].exit_angle = 90;
+    s->slot_cache[0].type = IAP2_RGD_MT_RIGHT_TURN;
+    s->lane_cache[2].lanes[1].direction = 0;
+    s->lane_cache[2].lanes[1].angles[0] = 0;
+    s->lane_cache[2].lanes[0].direction = 90;
+    s->lane_cache[2].lanes[0].angles[0] = 90;
+    d = cp_guidance_update(g, s, 10004);
+    assert(d->view == CP_VIEW_KDK && !d->exit_identifiers.general[0]);
+    s->lane_cache[2].lanes[0].direction = 0;
+    s->lane_cache[2].lanes[0].angles[0] = 0;
+    s->lane_cache[2].lanes[1].direction = 45;
+    s->lane_cache[2].lanes[1].angles[0] = 45;
+    s->slot_cache[0].type = IAP2_RGD_MT_SLIGHT_RIGHT_TURN;
+    s->slot_cache[0].exit_angle = 45;
     s->slot_cache[0].type = IAP2_RGD_MT_HIGHWAY_OFF_RAMP_RIGHT;
     s->slot_cache[0].present &= ~RGD_MAN_JUNCTION_ANGLES;
     s->slot_cache[0].junction_angle_count = 0;

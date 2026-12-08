@@ -24,4 +24,11 @@ int cp_guidance_resolve_diagram(int exit_angle, const int *sides, unsigned count
  * family/side compatibility is checked, without manufacturing map evidence. */
 int cp_guidance_selected_angle(unsigned type, unsigned has_exit, int exit_angle,
                                const cr_lane_guidance_t *, int *out);
+/* ExitView route angle (adapter policy, not stock data). The phone draws its
+ * lane arrows at coarse angles, while the exit angle is the road's own: a
+ * 60 degree exit can carry a 45 degree arrow, in another stock direction
+ * sector. When every recommended lane highlights the same arrow on the exit
+ * angle's side (or both are straight), that arrow is the route's direction;
+ * otherwise, or without a complete panel, the exit angle is kept. */
+int cp_guidance_lane_route_angle(const cr_lane_guidance_t *, int route_angle);
 #endif

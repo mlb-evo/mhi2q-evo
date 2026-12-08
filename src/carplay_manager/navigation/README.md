@@ -48,10 +48,15 @@ model rejects the panel (for example a single lane), when a phone side road
 has no lane arrow, when a confirmed map junction has more roads than the
 arrows, for straight ahead over straight-only lanes, and for lane statuses
 other than possible and recommended. A lane highlighted with the unavailable
-angle keeps its listed arrows. The `guidance: selection` log line records the
+angle keeps its listed arrows. The phone draws lane arrows at coarse angles
+while the exit angle is the road's own: when every recommended lane highlights
+the same arrow on the exit angle's side, that arrow gives the route direction,
+and a phone side road counts as covered when it falls in the stock direction
+sector (22.5 degrees) of one of the arrows. The `guidance: selection` log line records the
 maneuver type, the lane panel
 (`panel=showing/complete:position:status:primary/angles`) and the stage where
-admission stopped (`exit-stage=`).
+admission stopped (`exit-stage=`), with the phone's exit angle and the route angle used
+(`exit-angle=`, `exit-route=`).
 
 A complete phone lane panel takes priority. When the iPhone supplies no panel,
 the manager can use verified PSF lane connections for supported dedicated or

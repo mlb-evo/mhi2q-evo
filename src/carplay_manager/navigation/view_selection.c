@@ -175,6 +175,27 @@ int cp_guidance_selected_angle(unsigned type, unsigned has_exit, int exit_angle,
     *out = selected;
     return 1;
 }
+int cp_guidance_lane_route_angle(const cr_lane_guidance_t *lanes, int route_angle) {
+    int arrow = 0, found = 0;
+    if (!lane_snapshot(lanes)) {
+        return route_angle;
+    }
+    for (unsigned i = 0; i < lanes->count; ++i) {
+        const cr_lane_record_t *l = &lanes->lanes[i];
+        if (l->status != CR_LANE_RECOMMENDED) {
+            continue;
+        }
+        if (found && arrow != l->primary) {
+            return route_angle;
+        }
+        arrow = l->primary;
+        found = 1;
+    }
+    if (!found || (arrow > 0) != (route_angle > 0) || (arrow < 0) != (route_angle < 0)) {
+        return route_angle;
+    }
+    return arrow;
+}
 static int diagram_add(cp_guidance_diagram_t *d, int angle) {
     if (angle == -PHONE_HALF_TURN_DEG || angle == PHONE_HALF_TURN_DEG) {
         return 1;

@@ -102,6 +102,31 @@ int main(void) {
     lanes.lanes[1].position = 2;
     lanes.complete = 0;
     assert(!cp_guidance_straight_lanes(IAP2_RGD_MT_FOLLOW_ROAD, &lanes));
+    {
+        /* The recommended arrow stands for the exit angle on its side only. */
+        cr_lane_guidance_t panel = {0};
+        panel.showing = panel.complete = 1;
+        panel.count = 2;
+        panel.lanes[0].position = 0;
+        panel.lanes[0].status = CR_LANE_POSSIBLE;
+        panel.lanes[1].position = 1;
+        panel.lanes[1].status = CR_LANE_RECOMMENDED;
+        panel.lanes[1].primary = 45;
+        assert(cp_guidance_lane_route_angle(&panel, 60) == 45);
+        assert(cp_guidance_lane_route_angle(&panel, 30) == 45);
+        assert(cp_guidance_lane_route_angle(&panel, -60) == -60);
+        assert(cp_guidance_lane_route_angle(&panel, 0) == 0);
+        panel.lanes[0].status = CR_LANE_RECOMMENDED;
+        assert(cp_guidance_lane_route_angle(&panel, 60) == 60);
+        panel.lanes[0].primary = 45;
+        assert(cp_guidance_lane_route_angle(&panel, 60) == 45);
+        panel.lanes[1].primary = 0;
+        panel.lanes[0].primary = 0;
+        assert(cp_guidance_lane_route_angle(&panel, 90) == 90);
+        assert(cp_guidance_lane_route_angle(&panel, 0) == 0);
+        panel.complete = 0;
+        assert(cp_guidance_lane_route_angle(&panel, 60) == 60);
+    }
     puts("Guidance selection: 256 availability subsets, OEM preference and invalid capability "
          "masks passed");
     return 0;
