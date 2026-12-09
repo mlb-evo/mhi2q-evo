@@ -88,14 +88,25 @@ static void run(unsigned early_close) {
     assert(cp_process_identity_read(getpid(), &image));
     struct si_bt_bootstrap *s = si_bt_bootstrap_start(path, geteuid(), wake, NULL);
     assert(s && !si_bt_bootstrap_start(path, geteuid(), wake, NULL));
+    /* The child stays alive until its offer is admitted: Linux reports an
+     * exiting process's /proc entry as root-owned, which the peer identity
+     * check rightly refuses. */
+    int admitted[2];
+    assert(!pipe(admitted));
     pid_t child = fork();
     assert(child >= 0);
     if (!child) {
+        close(admitted[1]);
         child_run(path, early_close);
+        char byte;
+        while (read(admitted[0], &byte, 1) < 0 && errno == EINTR)
+            ;
         _exit(0);
     }
+    close(admitted[0]);
     struct si_bt_event event;
     wait_event(s, &event);
+    close(admitted[1]);
     assert(event.kind == SI_BT_OFFER && event.source.epoch == 1 && event.source.generation == 1);
     assert(event.source.process.peer.pid == child && event.bootstrap.serial[0] == 'S');
     struct si_bt_source first = event.source;

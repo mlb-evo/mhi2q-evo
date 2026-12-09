@@ -210,6 +210,23 @@ python3 tests/deploy_test.py
 Each component README lists its own test scripts under `scripts/test_*.sh` and
 `tests/`.
 
+`scripts/test_host.sh` runs the C and Python suites in the `host-tests` Docker
+image (`docker/host-tests.Dockerfile`), which carries every compiler, library
+and Python package they need. Linux artifacts go to `build/linux/`:
+
+```sh
+./scripts/test_host.sh                       # every host suite
+./scripts/test_host.sh test_airplay test_wireless_receiver
+./scripts/test_host.sh --list
+```
+
+Suites that start their own Docker image (Java, QNX), need a firmware file
+argument (`test_stock_psf*`) or the macOS CommonCrypto oracle
+(`test_airplay_alt`) run directly on the host. The image stands in for
+platform pieces with test-only substitutes: `<net/if_dl.h>`,
+`<OpenGL/gl.h>` and the AES-CTR exports of the firmware `libairplay.so`
+(OpenSSL).
+
 First-party C/C++ follows the root `.clang-format`. Run the formatter through
 Docker Compose on the files you changed:
 

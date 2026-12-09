@@ -1,0 +1,18 @@
+#!/bin/bash
+# Host test compilers in the host-tests image (cc, clang, c++, clang++):
+# clang with the macOS-only
+# flags of the test scripts translated for Linux, and POSIX/BSD declarations
+# that macOS exposes by default even under -std=c99.
+# _GNU_SOURCE=1 implies _DEFAULT_SOURCE and matches the tests' own define.
+args=(-D_GNU_SOURCE=1)
+for arg in "$@"; do
+    case "$arg" in
+        -dynamiclib) args+=(-shared -fPIC) ;;
+        -dead_strip | -Wl,-dead_strip) args+=(-Wl,--gc-sections) ;;
+        *) args+=("$arg") ;;
+    esac
+done
+case "$(basename "$0")" in
+    *++) exec /usr/bin/clang++ "${args[@]}" ;;
+    *) exec /usr/bin/clang "${args[@]}" ;;
+esac

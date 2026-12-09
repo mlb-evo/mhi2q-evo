@@ -287,7 +287,10 @@ def backpressure(executable):
             expected = []
             acknowledgments = 0
             blocked = False
-            for index in range(100):
+            # The bound is the worker's SO_SNDBUF (CUA_SLOTS full messages):
+            # macOS also caps queued local datagrams and blocks within 100
+            # packets; Linux charges only the buffer and needs more.
+            for index in range(2000):
                 value = csm(0x5001, tlv(0, tlv(1, f'Packet-{index}\0'.encode())))
                 expected.append(value)
                 p.send(0x5001, value[6:])
@@ -298,7 +301,7 @@ def backpressure(executable):
                 acknowledgments += 1
             assert blocked, 'worker did not propagate bounded backpressure to USB reads'
             seen = []
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 20
             while len(seen) < len(expected) or acknowledgments < len(expected):
                 assert time.monotonic() < deadline
                 ready, _, _ = select.select([p.reader, p.master], [], [], .1)
