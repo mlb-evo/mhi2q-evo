@@ -6,7 +6,8 @@ library, executable, installer profile or firmware configuration.
 
 | Files | Responsibility |
 | --- | --- |
-| `http.*` | Bounded incremental HTTP/RTSP parser and response status definitions; `ap_http_*` |
+| `http.*` | Bounded incremental HTTP/RTSP parser (including `X-Apple-StreamID`) and response status definitions; `ap_http_*` |
+| `playback.h` | Playback V2 (CarPlay video) wire names: feature, `/info` keys, `/command` envelope and player message types |
 | `plist.*` | Binary plist validation, reading and bounded writing; generic `bp_*` API |
 | `setup.*` | Pure typed stream descriptors, field presence/kinds, one audioType classifier and explicit PCM-role mapping; `ap_setup_*` |
 | `control_records.*` | ChaCha20-Poly1305 control record framing and counter/key lifetime; `ap_record_*` |
@@ -74,3 +75,22 @@ phone/speech modes. The legacy speech selector remains distinct, with no invente
 PCM meaning. This extraction changes no admission policy or platform call order.
 Independent literal plist vectors live in `tests/fixtures/airplay-setup.inc` and
 are checked by `tests/airplay_setup_test.c` through `scripts/test_airplay.sh`.
+
+## Stream-130 subtypes and Playback V2 (2026-12-09)
+
+Type 130 alone names no client. `ap_setup_data_kind` classifies it by
+`clientTypeUUID` (case-insensitive): the captured iAP2 tunnel, Playback V2
+(`A6B27562-…`), overlay UI (`E3DC3EA6-…`), unknown, or missing. The internal
+`client_uuid` field holds the wire key `clientTypeUUID`; the instance key
+`clientUUID` is parsed separately as `instance_uuid`, beside the
+type-preserving `sessionType`, `controlType`, `channelID`,
+`wantsDedicatedSocket` and `sendMessageAsIs`. `ap_setup_playback_valid` checks
+only presence and kinds (integer type 130, canonical clientUUID, integer
+numbers, Boolean/integer flags): the values come from iOS 27 static RE
+(mhi2-carplay-cluster) and DiPlay, not from a P5092 capture.
+
+`ap_http_parse` records `X-Apple-StreamID` as absent, valid (bounded decimal)
+or invalid (malformed or repeated). Unlike CSeq an invalid value does not
+fail the message: legacy routes never read it. Vectors:
+`tests/fixtures/airplay-playback.inc` (plistlib), `tests/airplay_setup_test.c`,
+`tests/airplay_library_test.c`.

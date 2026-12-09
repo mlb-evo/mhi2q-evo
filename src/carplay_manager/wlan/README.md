@@ -412,7 +412,12 @@ input is PCM mono `0x4154`; default, telephony and speechRecognition input is
 PCM mono + Opus `0x70004154`. Type102 remains main high audio/AAC over UDP.
 A tenth type103/media output row declares AAC-LC `0x800000` for TCP Enhanced
 buffering; `mainBufferedInfo` is an empty dictionary. Session SETUP enables
-`mainBuffered` only when offered in the phone's features array.
+`mainBuffered` only when offered in the phone's features array. The same rule
+applies to `videoPlayback` (CarPlay video): echoed only when offered, with
+`videoPlaybackInfo {videoPlaybackAllowed: false}` in `/info`. Its type-130
+control sessions belong to the shared session engine and never enter
+`setup_data` or `close_data`, which keep owning the iAP2 tunnel (see
+[`../session/README.md`](../session/README.md)).
 
 **These are declarations only; microphone and Enhanced buffering are not
 implemented.** That declaration experiment added no capture, uplink or type103

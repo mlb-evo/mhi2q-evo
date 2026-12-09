@@ -41,8 +41,24 @@ struct stream_call {
     struct cp_session *session;
     const struct cp_session_port *port;
 };
+/* Playback V2 control sessions take lanes after every transport lane; the
+ * last one stands for any issued and already closed streamID. Local. */
+enum { PLAYBACK_LANE = 1024, PLAYBACK_CLOSED_LANE = PLAYBACK_LANE + CP_PLAYBACK_STREAMS };
+static int playback_lane(const struct cp_session *s, const struct cp_stream_selector *selector) {
+    if (!s->playback.negotiated || selector->type != RX_STREAM_DATA ||
+        !selector->stream_id_present || selector->stream_id < CP_PLAYBACK_FIRST_STREAM_ID) {
+        return -1;
+    }
+    int slot = cp_playback_find(&s->playback, selector->stream_id);
+    return slot >= 0 ? PLAYBACK_LANE + slot : slot == -1 ? PLAYBACK_CLOSED_LANE : -3;
+}
 static int lane_of(void *context, const struct cp_stream_selector *selector) {
-    const struct cp_session_port *p = ((struct stream_call *)context)->port;
+    const struct stream_call *call = context;
+    const struct cp_session_port *p = call->port;
+    int playback = playback_lane(call->session, selector);
+    if (playback != -1) {
+        return playback;
+    }
     const struct cp_stream_entry *e = stream_entry(p, selector->type);
     if (e && e->kind == CP_STREAM_AUDIO) {
         int i = cp_audio_select(p->audio, selector->type, selector->id_present, selector->id,
@@ -65,6 +81,11 @@ static int lane_of(void *context, const struct cp_stream_selector *selector) {
 }
 static uint64_t lane_identity(void *context, int lane, uint64_t type, unsigned *known) {
     const struct stream_call *c = context;
+    if (lane >= PLAYBACK_LANE) {
+        /* A control session has no streamConnectionID to match. */
+        *known = 0;
+        return 0;
+    }
     if (lane < CP_VIDEO_SCREENS) {
         *known = c->session->screen[lane].identity_set;
         return c->session->screen[lane].id;
@@ -81,6 +102,18 @@ static uint64_t lane_identity(void *context, int lane, uint64_t type, unsigned *
 static unsigned lane_close(void *context, int lane, uint64_t type) {
     const struct stream_call *c = context;
     const struct cp_session_port *p = c->port;
+    if (lane >= PLAYBACK_LANE) {
+        /* Only this control session ends: never the iAP2 tunnel, audio,
+         * screens or the session. */
+        if (lane == PLAYBACK_CLOSED_LANE) {
+            return 0;
+        }
+        uint64_t id = c->session->playback.stream[lane - PLAYBACK_LANE].stream_id;
+        unsigned active = cp_playback_close(&c->session->playback, id);
+        cp_log_printf("playback_stream=closed stream_id=%llu reason=peer_stream_teardown\n",
+                      (unsigned long long)id);
+        return active;
+    }
     if (lane < CP_VIDEO_SCREENS) {
         unsigned active = c->session->screen[lane].opened;
         p->close_screen(p->owner, (unsigned)lane, "peer_stream_teardown");
@@ -183,6 +216,26 @@ int cp_session_command(struct cp_session *s, const struct cp_session_port *p,
     if (strcmp(q->method, AP_HTTP_METHOD_POST)) {
         return reply(p, AP_HTTP_RESPONSE_OK);
     }
+    if (s->playback.negotiated && q->stream_id_state == AP_HTTP_STREAM_ID_INVALID) {
+        cp_log_printf("playback_command channel=%s result=rejected reason=invalid_stream_id "
+                      "status=%u\n",
+                      p->channel, AP_HTTP_RESPONSE_BAD_REQUEST);
+        return reply(p, AP_HTTP_RESPONSE_BAD_REQUEST);
+    }
+    if (s->playback.negotiated && q->stream_id_state == AP_HTTP_STREAM_ID_VALID &&
+        q->stream_id >= CP_PLAYBACK_FIRST_STREAM_ID) {
+        int slot = cp_playback_find(&s->playback, q->stream_id);
+        if (slot < 0) {
+            cp_log_printf("playback_command channel=%s stream_id=%llu result=rejected "
+                          "reason=%s status=%u\n",
+                          p->channel, (unsigned long long)q->stream_id,
+                          slot == -1 ? "stream_closed" : "stream_unknown",
+                          AP_HTTP_RESPONSE_NOT_FOUND);
+            return reply(p, AP_HTTP_RESPONSE_NOT_FOUND);
+        }
+        return reply(
+            p, cp_playback_command_dispatch(body, q->body, q->stream_id, p->player, p->channel));
+    }
     return reply(p, cp_command_dispatch(body, q->body, p->command, p->hmi, p->channel, p->context));
 }
 int cp_session_control_written(struct cp_session *s, const struct cp_channel *c, uint64_t now) {
@@ -254,7 +307,11 @@ static enum cp_setup_readiness audio_readiness(const struct cp_session_port *p, 
 static void setup_rollback(struct cp_session *s, const struct cp_session_port *p) {
     for (unsigned i = 0; i < s->setup.count; ++i) {
         const struct cp_stream_entry *e = stream_entry(p, s->setup.types[i]);
-        if (!e || e->kind == CP_STREAM_OTHER) {
+        if (s->setup.control_ids[i]) {
+            (void)cp_playback_close(&s->playback, s->setup.control_ids[i]);
+            cp_log_printf("playback_stream=closed stream_id=%llu reason=setup_rollback\n",
+                          (unsigned long long)s->setup.control_ids[i]);
+        } else if (!e || e->kind == CP_STREAM_OTHER) {
             p->close_other(p->owner, s->setup.types[i]);
         } else if (e->kind == CP_STREAM_SCREEN) {
             p->close_screen(p->owner, e->index, "setup_rollback");
@@ -289,15 +346,41 @@ int cp_session_stream_setup(struct cp_session *s, const struct cp_session_port *
         const struct ap_setup_descriptor *d = &descriptors[i];
         struct setup_stream stream = {0};
         stream.type = d->type.value;
+        /* Playback V2 is a stream-130 subtype of its own: duplicates are
+         * per clientUUID (the registry), never per numeric type. */
+        int playback = s->playback.negotiated && ap_setup_data_kind(d) == AP_SETUP_DATA_PLAYBACK;
         unsigned duplicate = 0;
-        for (unsigned j = 0; j < accepted; ++j) {
-            if (d->type.value == s->setup.types[j] &&
+        for (unsigned j = 0; j < accepted && !playback; ++j) {
+            if (!s->setup.control_ids[j] && d->type.value == s->setup.types[j] &&
                 ap_setup_normalized_role(d->role) == accepted_roles[j]) {
                 duplicate = 1;
             }
         }
         if (duplicate) {
             error = AP_HTTP_RESPONSE_INVALID_STATE;
+            continue;
+        }
+        if (playback) {
+            uint64_t stream_id = 0;
+            unsigned status = cp_playback_open(&s->playback, d, &stream_id);
+            cp_log_printf("playback_stream=%s stream_id=%llu status=%u session_type_present=%u "
+                          "control_type_present=%u channel_id_present=%u\n",
+                          status == AP_HTTP_RESPONSE_OK ? "opened" : "rejected",
+                          (unsigned long long)stream_id, status, d->session_type.present,
+                          d->control_type.present, d->channel_id.present);
+            if (status != AP_HTTP_RESPONSE_OK) {
+                error = status;
+                continue;
+            }
+            accepted_roles[accepted] = ap_setup_normalized_role(d->role);
+            s->setup.types[accepted] = RX_STREAM_DATA;
+            s->setup.ids[accepted] = s->setup.generations[accepted] = 0;
+            s->setup.audio_lanes[accepted] = 0;
+            s->setup.control_ids[accepted] = stream_id;
+            s->setup.count = accepted + 1;
+            int item = cp_setup_reply_control_item(p->writer, RX_STREAM_DATA, stream_id);
+            invalid |= item < 0;
+            items[accepted++] = item < 0 ? 0 : (unsigned)item;
             continue;
         }
         struct cp_setup_result result = p->stream_open(p->context, d, &stream);
@@ -310,6 +393,7 @@ int cp_session_stream_setup(struct cp_session *s, const struct cp_session_port *
             continue;
         }
         waiting |= result.flow == CP_SETUP_WAIT;
+        s->setup.control_ids[accepted] = 0;
         accepted_roles[accepted] = ap_setup_normalized_role(d->role);
         s->setup.types[accepted] = stream.type;
         s->setup.ids[accepted] = stream.id;

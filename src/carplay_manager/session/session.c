@@ -15,6 +15,7 @@ void cp_session_release(struct cp_session *s, enum cp_phase_event event) {
     cp_setup_pending_clear(&s->setup);
     memset(&s->setup, 0, sizeof(s->setup));
     cp_stream_ids_clear(&s->ids);
+    cp_playback_reset(&s->playback);
     cp_record_reset(&s->record);
     memset(&s->events, 0, sizeof(s->events));
     cp_hmi_reset(&s->hmi);

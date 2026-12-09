@@ -41,6 +41,8 @@ class InfoProfileTest(unittest.TestCase):
             {'type': 102, 'audioType': 'media', 'audioOutputFormats': 0x800000},
             {'type': 103, 'audioType': 'media', 'audioOutputFormats': 0x400000, 'audioOutputFormatsExtended': [23]}])
         self.assertEqual(info['mainBufferedInfo'], {})
+        # Playback V2 is advertised but never allowed (user decision 2026-12-09).
+        self.assertEqual(info['videoPlaybackInfo'], {'videoPlaybackAllowed': False})
         # Independent literal rows, including omitted audioType and type102/default.
         self.assertEqual(info['audioLatencies'], [
             dict({'type': stream_type, 'inputLatencyMicros': 0, 'outputLatencyMicros': 0},
@@ -81,8 +83,9 @@ class InfoProfileTest(unittest.TestCase):
         self.assertEqual(set(wired), set(identity) | {'displays', 'hidDevices', 'modes', 'audioFormats', 'audioLatencies',
             'manufacturer', 'nightMode', 'oemIcon', 'oemIconLabel', 'oemIconVisible', 'rightHandDrive',
             'statusFlags', 'extendedFeatures', 'keepAliveLowPower', 'keepAliveSendStatsAsBody', 'limitedUI',
-            'mainBufferedInfo'})
+            'mainBufferedInfo', 'videoPlaybackInfo'})
         self.assertEqual(wired['mainBufferedInfo'], {})
+        self.assertEqual(wired['videoPlaybackInfo'], {'videoPlaybackAllowed': False})
         self.assertEqual(wired['statusFlags'], 4)
         self.assertEqual(wired['extendedFeatures'], ['vocoderInfo', 'enhancedRequestCarUI'])
         self.assertIs(wired['keepAliveLowPower'], False)

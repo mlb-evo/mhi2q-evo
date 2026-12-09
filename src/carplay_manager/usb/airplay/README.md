@@ -393,6 +393,12 @@ bootstrap mask, extended index 23) and an empty `mainBufferedInfo`; the wired
 session SETUP echoes `mainBuffered` in `enabledFeatures` when the phone offers
 it (`wired_setup_enabled_features`).
 
+`videoPlayback` (CarPlay video) is echoed the same way, only when offered, and
+marks `core.playback.negotiated`; `/info` carries `videoPlaybackInfo` with
+`videoPlaybackAllowed: false`. Playback V2 SETUP, TEARDOWN and `/command` are
+handled by the shared session engine, not by this adapter (see
+[`../../session/README.md`](../../session/README.md)).
+
 A type-103 SETUP runs the shared profile check (`../../session/buffered_setup.*`)
 with the negotiated flag; a mismatch logs `buffered_setup rejected=profile`,
 one `buffered_setup_field` line per numeric field and

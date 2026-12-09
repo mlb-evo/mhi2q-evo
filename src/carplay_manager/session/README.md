@@ -113,6 +113,47 @@ chooses the key (wire ID, or the type130 seed) and the refusal statuses.
 field set per stream type. Per-stream admission and crypto/ports stay with the
 transport.
 
+### Playback V2 control sessions (2026-12-09)
+
+CarPlay video in the car (iOS 27) is URL playback controlled over stream-130
+remote-control sessions without a data socket. The session owns it for both
+transports (`cp_playback` in `struct cp_session`):
+
+- Negotiation: the transport echoes `videoPlayback` in the session SETUP
+  `enabledFeatures` only when the phone proposed it and sets
+  `core.playback.negotiated`; an unproposed echo reportedly fails activation
+  (-6735). `/info` always carries `videoPlaybackInfo
+  {videoPlaybackAllowed: false}` (user decision 2026-12-09): there is no
+  player and no positive Park signal, so video is never allowed.
+- SETUP: with the feature negotiated, a Playback V2 entry
+  (`ap_setup_data_kind` = PLAYBACK) is opened by the engine before the
+  transport sees it. `cp_playback_open` binds it to its clientUUID (455 for an
+  active one), allocates a streamID from 3 upwards (above the iAP2 tunnel's 1,
+  never reused in a session, 4 active and 64 issued at most: local bounds)
+  and `cp_setup_reply_control_item` replies `{type: 130, streamID}` without
+  `dataPort`. The per-type duplicate rule does not apply to it, so the iAP2
+  tunnel and Playback V2 coexist. Rollback closes it through
+  `cp_setup_pending.control_ids`, never through the transport's type-130
+  close (the iAP2 tunnel). Without negotiation every type-130 entry keeps the
+  previous transport path byte for byte.
+- TEARDOWN: a type-130 selector with an issued `streamID` closes only that
+  session (repeated: idempotent; never issued: 400). Type 130 without
+  `streamID` keeps the legacy 461; the tunnel, audio and screens stay open.
+- /command: with the feature negotiated, `X-Apple-StreamID` in the Playback V2
+  namespace routes to `cp_playback_command_dispatch` (invalid header 400,
+  closed or unknown stream 404). It validates the outer
+  `{params: {data}}` and the inner player plist (string `type`, integer
+  `messageID` kept for correlation) and hands it to the port's
+  `cp_playback_player`. No unit has a player yet: NULL answers 503, never a
+  false 200. Only the message type and correlation are logged, never items or
+  URLs. Other `/command` requests keep the legacy dispatch.
+
+Not implemented: the player (Cinemo spike), `setVideoPlaybackAllowed` events
+and a Park signal, overlay UI and the BB493F61 settings data stream,
+`featuresEx`/`playbackCapabilities`, feature bit 35 and TLS-PSK, and reply
+bodies (`playbackInfo` shapes are unconfirmed). Nothing here was run on a
+phone or on P5092.
+
 TEARDOWN follows one contract for both transports (user-approved alignment to
 WLAN, 2026-11-08). Selective TEARDOWN validates every selector before closing
 anything; IDs and optional audioType select an instance, and a type-only selector

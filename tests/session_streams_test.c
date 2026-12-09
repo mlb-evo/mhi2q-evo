@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <string.h>
 #include "fixtures/airplay-session.inc"
+#include "fixtures/airplay-playback.inc"
 static void test_ids(void) {
     struct cp_stream_ids ids;
     cp_stream_ids_clear(&ids);
@@ -116,8 +117,104 @@ static void test_reply_item(void) {
     assert(item_fields(&w, &data, fields, &v, &item) == 4 &&
            item_value(&v, item, "streamConnectionID") == 11);
 }
+static void playback_descriptors(struct ap_setup_descriptor *d) {
+    static const uint64_t types[] = {130};
+    static const struct ap_setup_policy policy = {types, 1, NULL, 0};
+    struct bp_view v;
+    unsigned array, count;
+    assert(bp_open(&v, playback_setup, sizeof(playback_setup)) &&
+           bp_dict(&v, v.root, "streams", &array) &&
+           ap_setup_parse_streams(&v, array, &policy, d, 5, &count) && count == 5);
+}
+static void test_playback_registry(void) {
+    static struct bp_writer w;
+    struct cp_playback p;
+    struct ap_setup_descriptor d[5];
+    uint64_t id = 0;
+    playback_descriptors(d);
+    cp_playback_reset(&p);
+    assert(cp_playback_find(&p, 3) == -2 && cp_playback_find(&p, 1) == -2);
+    /* IDs start above the iAP2 tunnel's streamID 1, per clientUUID. */
+    assert(cp_playback_open(&p, &d[0], &id) == 200 && id == CP_PLAYBACK_FIRST_STREAM_ID);
+    assert(cp_playback_open(&p, &d[2], &id) == 455 && id == 3);
+    assert(cp_playback_open(&p, &d[1], &id) == 200 && id == 4);
+    assert(cp_playback_open(&p, &d[3], &id) == 400 && cp_playback_open(&p, &d[4], &id) == 400);
+    assert(cp_playback_find(&p, 3) == 0 && cp_playback_find(&p, 4) == 1);
+    assert(cp_playback_find(&p, 5) == -2 && cp_playback_find(&p, 2) == -2);
+    /* A closed ID stays issued: stale, never reused. */
+    assert(cp_playback_close(&p, 3) && !cp_playback_close(&p, 3) && cp_playback_find(&p, 3) == -1);
+    assert(cp_playback_open(&p, &d[0], &id) == 200 && id == 5);
+    /* Table capacity, then the per-session issue bound. */
+    cp_playback_reset(&p);
+    for (unsigned i = 0; i < CP_PLAYBACK_STREAMS; ++i) {
+        char instance[] = "00000000-0000-0000-0000-000000000000";
+        struct ap_setup_descriptor e = d[0];
+        instance[0] = (char)('a' + i);
+        e.instance_uuid = (const unsigned char *)instance;
+        assert(cp_playback_open(&p, &e, &id) == 200 && id == 3 + i);
+    }
+    assert(cp_playback_open(&p, &d[1], &id) == 503 && id == 3 + CP_PLAYBACK_STREAMS - 1);
+    cp_playback_reset(&p);
+    for (unsigned i = 0; i < CP_PLAYBACK_ISSUE_LIMIT; ++i) {
+        assert(cp_playback_open(&p, &d[0], &id) == 200 && cp_playback_close(&p, id));
+    }
+    assert(cp_playback_open(&p, &d[0], &id) == 503 && p.issued == CP_PLAYBACK_ISSUE_LIMIT);
+    /* Control reply: exactly {type: 130, streamID}, no dataPort. */
+    struct bp_view v;
+    unsigned kind, object;
+    size_t count, n;
+    bp_init(&w);
+    int item = cp_setup_reply_control_item(&w, 130, 3);
+    assert(item >= 0 && bp_finish(&w, (unsigned)item, &n) && bp_open(&v, w.bytes, n));
+    assert(bp_object_info(&v, v.root, &kind, &count) && kind == BP_DICTIONARY && count == 2);
+    assert(item_value(&v, v.root, "type") == 130 && item_value(&v, v.root, "streamID") == 3 &&
+           !bp_dict(&v, v.root, "dataPort", &object));
+}
+/* streamID selectors reach the lane callback; a non-integer one is 400. */
+static int seen_stream_id;
+static int stream_lane(void *context, const struct cp_stream_selector *selector) {
+    (void)context;
+    seen_stream_id = selector->stream_id_present ? (int)selector->stream_id : -1;
+    return selector->stream_id == 9 ? -3 : selector->stream_id_present ? 5 : -1;
+}
+static uint64_t stream_identity(void *context, int lane, uint64_t type, unsigned *known) {
+    (void)context;
+    (void)lane;
+    (void)type;
+    *known = 0;
+    return 0;
+}
+static unsigned stream_close(void *context, int lane, uint64_t type) {
+    (void)context;
+    assert(lane == 5 && type == 130);
+    return 1;
+}
+static void test_stream_id_selectors(void) {
+    static const struct cp_teardown_lanes lanes = {stream_lane, stream_identity, stream_close};
+    const struct {
+        const unsigned char *bytes;
+        size_t size;
+        unsigned status;
+        int seen;
+    } vectors[] = {{playback_teardown_first, sizeof(playback_teardown_first), 200, 3},
+                   {playback_teardown_unknown, sizeof(playback_teardown_unknown), 400, 9},
+                   {playback_teardown_bad_id, sizeof(playback_teardown_bad_id), 400, -2},
+                   {playback_teardown_tunnel, sizeof(playback_teardown_tunnel), 461, -1}};
+    for (unsigned i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i) {
+        struct bp_view view;
+        unsigned array;
+        struct cp_stream_selector selectors[2];
+        seen_stream_id = -2;
+        assert(bp_open(&view, vectors[i].bytes, vectors[i].size) &&
+               bp_dict(&view, view.root, "streams", &array));
+        assert(cp_stream_teardown(&view, array, selectors, 2, &lanes, NULL) == vectors[i].status);
+        assert(seen_stream_id == vectors[i].seen);
+    }
+}
 int main(void) {
     test_ids();
+    test_playback_registry();
+    test_stream_id_selectors();
     test_teardown_lanes();
     test_reply_item();
     return 0;

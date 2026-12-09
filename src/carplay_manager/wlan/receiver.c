@@ -472,7 +472,7 @@ int receiver_reserve_setup_id(struct receiver *r, const struct setup_stream *str
 static void session_feature_diagnostic(const char *stage, const char *field,
                                        const struct bp_view *v, unsigned array, unsigned count) {
     static const char *known[] = {"iAPChannel", "altScreen", "viewAreas",
-                                  WI_SESSION_FEATURE_MAIN_BUFFERED};
+                                  WI_SESSION_FEATURE_MAIN_BUFFERED, AP_PLAYBACK_FEATURE};
     unsigned present[sizeof(known) / sizeof(known[0])] = {0};
     unsigned i, j, obj, unknown = 0, invalid = 0;
     const unsigned char *text;
@@ -814,7 +814,7 @@ static void report_setup_stream(const struct setup_stream *stream) {
 
 static int setup_session(struct receiver *r, const struct ap_http_request *q,
                          const struct bp_view *v) {
-    unsigned obj, count, keys[3], values[3], items[4];
+    unsigned obj, count, keys[3], values[3], items[5];
     session_plist_diagnostic("setup", v);
     {
         uint64_t mask;
@@ -849,10 +849,16 @@ static int setup_session(struct receiver *r, const struct ap_http_request *q,
     if (r->main_buffered) {
         items[count++] = (unsigned)bp_text(&r->writer, WI_SESSION_FEATURE_MAIN_BUFFERED);
     }
-    cp_log_printf("setup_enabled_features=iAPChannel%s%s%s\n",
+    /* Echoed only when proposed (an unproposed echo fails activation). */
+    r->core.playback.negotiated = feature_offered(v, AP_PLAYBACK_FEATURE);
+    if (r->core.playback.negotiated) {
+        items[count++] = (unsigned)bp_text(&r->writer, AP_PLAYBACK_FEATURE);
+    }
+    cp_log_printf("setup_enabled_features=iAPChannel%s%s%s%s\n",
                   r->screens[RX_SCREEN_CLUSTER].video_enabled ? ",altScreen" : "",
                   r->core.view_areas ? ",viewAreas" : "",
-                  feature_offered(v, WI_SESSION_FEATURE_MAIN_BUFFERED) ? ",mainBuffered" : "");
+                  feature_offered(v, WI_SESSION_FEATURE_MAIN_BUFFERED) ? ",mainBuffered" : "",
+                  r->core.playback.negotiated ? ",videoPlayback" : "");
     values[2] = (unsigned)bp_array(&r->writer, items, count);
     keys[2] = (unsigned)bp_text(&r->writer, "enabledFeatures");
     if (!wlan_timing_init(r)) {

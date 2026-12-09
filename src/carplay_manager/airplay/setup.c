@@ -101,6 +101,15 @@ void ap_setup_describe(const struct bp_view *v, unsigned entry, const struct ap_
     d->client_uuid_present = bp_dict(v, entry, AP_STREAM_FIELD_CLIENT_UUID, &obj);
     d->client_uuid_valid = d->client_uuid_present &&
                            bp_bytes(v, obj, BP_ASCII_STRING, &d->client_uuid, &d->client_uuid_size);
+    d->instance_uuid_present = bp_dict(v, entry, AP_STREAM_FIELD_CLIENT_INSTANCE_UUID, &obj);
+    d->instance_uuid_valid =
+        d->instance_uuid_present &&
+        bp_bytes(v, obj, BP_ASCII_STRING, &d->instance_uuid, &d->instance_uuid_size);
+    d->session_type = number(v, entry, AP_STREAM_FIELD_SESSION_TYPE);
+    d->control_type = number(v, entry, AP_STREAM_FIELD_CONTROL_TYPE);
+    d->channel_id = number(v, entry, AP_STREAM_FIELD_CHANNEL_ID);
+    d->wants_dedicated_socket = number(v, entry, AP_STREAM_FIELD_WANTS_DEDICATED_SOCKET);
+    d->send_message_as_is = number(v, entry, AP_STREAM_FIELD_SEND_MESSAGE_AS_IS);
     for (size_t i = 0; i < p->type_count; ++i) {
         if (d->type.valid && d->type.value == p->types[i]) {
             d->type_allowed = 1;
@@ -129,4 +138,73 @@ int ap_setup_parse_streams(const struct bp_view *v, unsigned array, const struct
     }
     *count = n;
     return 1;
+}
+static int hex_digit(unsigned char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+/* Canonical UUID text layout: 8-4-4-4-12 digits; separator offsets. */
+static const size_t uuid_separators[] = {8, 13, 18, 23};
+int ap_setup_uuid_valid(const unsigned char *p, size_t n) {
+    size_t next = 0;
+    if (!p || n != RX_UUID_TEXT_BYTES) {
+        return 0;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        int dash = next < sizeof(uuid_separators) / sizeof(uuid_separators[0]) &&
+                   i == uuid_separators[next];
+        if (dash ? p[i] != '-' : !hex_digit(p[i])) {
+            return 0;
+        }
+        next += (size_t)dash;
+    }
+    return 1;
+}
+int ap_setup_uuid_equal(const unsigned char *p, size_t n, const char *uuid) {
+    if (!p || n != strlen(uuid)) {
+        return 0;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char a = p[i], b = (unsigned char)uuid[i];
+        if (a >= 'a' && a <= 'z') {
+            a -= 'a' - 'A';
+        }
+        if (b >= 'a' && b <= 'z') {
+            b -= 'a' - 'A';
+        }
+        if (a != b) {
+            return 0;
+        }
+    }
+    return 1;
+}
+enum ap_setup_data_kind ap_setup_data_kind(const struct ap_setup_descriptor *d) {
+    if (!d->dictionary_valid || !d->type.integer || d->type.value != RX_STREAM_DATA) {
+        return AP_SETUP_DATA_NONE;
+    }
+    if (!d->client_uuid_valid) {
+        return AP_SETUP_DATA_MISSING;
+    }
+    if (ap_setup_uuid_equal(d->client_uuid, d->client_uuid_size, RX_DATA_CLIENT_TYPE_UUID)) {
+        return AP_SETUP_DATA_IAP;
+    }
+    if (ap_setup_uuid_equal(d->client_uuid, d->client_uuid_size, RX_PLAYBACK_CLIENT_TYPE_UUID)) {
+        return AP_SETUP_DATA_PLAYBACK;
+    }
+    if (ap_setup_uuid_equal(d->client_uuid, d->client_uuid_size, RX_OVERLAY_CLIENT_TYPE_UUID)) {
+        return AP_SETUP_DATA_OVERLAY;
+    }
+    return AP_SETUP_DATA_UNKNOWN;
+}
+static int optional_integer(const struct ap_setup_number *n) {
+    return !n->present || n->integer;
+}
+static int optional_flag(const struct ap_setup_number *n) {
+    return !n->present || n->valid;
+}
+int ap_setup_playback_valid(const struct ap_setup_descriptor *d) {
+    return ap_setup_data_kind(d) == AP_SETUP_DATA_PLAYBACK && d->instance_uuid_valid &&
+           ap_setup_uuid_valid(d->instance_uuid, d->instance_uuid_size) &&
+           optional_integer(&d->session_type) && optional_integer(&d->control_type) &&
+           optional_integer(&d->channel_id) && optional_flag(&d->wants_dedicated_socket) &&
+           optional_flag(&d->send_message_as_is);
 }

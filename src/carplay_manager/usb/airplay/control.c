@@ -4,6 +4,7 @@
 #include "../../session/parameter.h"
 #include "../../session/request.h"
 #include "../../airplay/plist.h"
+#include "../../airplay/playback.h"
 #include "../../../common/async_log.h"
 #include "../../profile/screen_commands.h"
 #include <errno.h>
@@ -140,7 +141,7 @@ static void erase(struct usb_airplay_control *c) {
     if (c->session) {
         cp_record_reset(&c->session->record);
     }
-    c->alt_screen = c->view_areas = c->main_buffered = c->setup_seen = 0;
+    c->alt_screen = c->view_areas = c->main_buffered = c->video_playback = c->setup_seen = 0;
     mss_wipe(&c->info, sizeof(c->info));
     mss_wipe(&c->configuration, sizeof(c->configuration));
     mss_wipe(&c->info_writer, sizeof(c->info_writer));
@@ -358,6 +359,9 @@ static int setup(struct usb_airplay_control *c, const unsigned char *p, size_t n
             if (n == sizeof(WI_SESSION_FEATURE_MAIN_BUFFERED) - 1 &&
                 !memcmp(p, WI_SESSION_FEATURE_MAIN_BUFFERED, n)) {
                 c->main_buffered = 1;
+            }
+            if (n == sizeof(AP_PLAYBACK_FEATURE) - 1 && !memcmp(p, AP_PLAYBACK_FEATURE, n)) {
+                c->video_playback = 1;
             }
         }
     }

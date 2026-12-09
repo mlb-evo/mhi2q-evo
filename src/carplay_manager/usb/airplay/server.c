@@ -222,7 +222,7 @@ static int resources(struct usb_airplay_server *s, uint64_t now) {
     keys[1] = (unsigned)bp_text(&s->writer, WIRED_CONTROL_FIELD_TIMING_PORT);
     values[1] = (unsigned)bp_int(&s->writer, s->timing_port);
     keys[2] = (unsigned)bp_text(&s->writer, WIRED_SETUP_ENABLED_FEATURES);
-    unsigned enabled[3], enabled_count = 0;
+    unsigned enabled[4], enabled_count = 0;
     if (s->control.alt_screen && cv_client_ready(0)) {
         enabled[enabled_count++] = (unsigned)bp_text(&s->writer, CP_SCREEN_FEATURE_ALT);
         if (s->control.view_areas) {
@@ -235,8 +235,15 @@ static int resources(struct usb_airplay_server *s, uint64_t now) {
     if (s->control.main_buffered) {
         enabled[enabled_count++] = (unsigned)bp_text(&s->writer, WI_SESSION_FEATURE_MAIN_BUFFERED);
     }
-    cp_log_printf("wired_setup_enabled_features altScreen=%u viewAreas=%u mainBuffered=%u\n",
-                  s->control.alt_screen, s->control.view_areas, s->control.main_buffered);
+    /* Echoed only when proposed (an unproposed echo fails activation). */
+    s->session.core.playback.negotiated = s->control.video_playback;
+    if (s->control.video_playback) {
+        enabled[enabled_count++] = (unsigned)bp_text(&s->writer, AP_PLAYBACK_FEATURE);
+    }
+    cp_log_printf("wired_setup_enabled_features altScreen=%u viewAreas=%u mainBuffered=%u "
+                  "videoPlayback=%u\n",
+                  s->control.alt_screen, s->control.view_areas, s->control.main_buffered,
+                  s->control.video_playback);
     values[2] = (unsigned)bp_array(&s->writer, enabled, enabled_count);
     int root = bp_object(&s->writer, keys, values, WIRED_SETUP_RESPONSE_FIELDS);
     size_t n;

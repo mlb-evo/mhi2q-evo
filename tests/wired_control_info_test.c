@@ -1,5 +1,6 @@
 /* Actual partial TX and owner revocation; no sockets or native SAP calls. */
 #include "../src/carplay_manager/usb/airplay/control.h"
+#include "../src/carplay_manager/airplay/playback.h"
 #include "../src/common/async_log.h"
 #include "wired_configuration_fixture.h"
 #include <assert.h>
@@ -21,8 +22,14 @@ static void check_profile(const unsigned char *bytes, size_t size) {
     assert(ap_http_parse(bytes, size, &response) == 1);
     assert(response.body > 8192 && size <= AP_HTTP_MAX);
     assert(bp_open(&v, bytes + response.head, response.body));
-    assert(bp_dict_count(&v, v.root, &count) && count == 23);
+    assert(bp_dict_count(&v, v.root, &count) && count == 24);
     assert(bp_dict(&v, v.root, WI_FIELD_MAIN_BUFFERED_INFO, &object));
+    /* Playback V2 advertised, never allowed (user decision 2026-12-09). */
+    unsigned allowed;
+    uint64_t allowed_value = 1;
+    assert(bp_dict(&v, v.root, AP_PLAYBACK_INFO, &object) && bp_dict_count(&v, object, &count) &&
+           count == 1 && bp_dict(&v, object, AP_PLAYBACK_INFO_ALLOWED, &allowed) &&
+           bp_uint(&v, allowed, &allowed_value) && !allowed_value);
     assert(bp_dict(&v, v.root, WI_FIELD_FEATURES, &object));
     assert(bp_uint(&v, object, &features) && features == UINT64_C(0x144440b80));
     assert(bp_dict(&v, v.root, WI_FIELD_DISPLAYS, &object));
