@@ -18,7 +18,7 @@ struct cp_stream_selector {
  * an unambiguous instance. lane returns -1 for unsupported type (461), -2 for
  * ambiguity (400). Supplied IDs must match a known identity (400). Deduplicate
  * resolved instances, not numeric types; already-closed instances are harmless.
- * lane -3 is a streamID this session never issued (400). */
+ * lane -3 is a streamID that does not match the selector's type or session (400). */
 struct cp_teardown_lanes {
     int (*lane)(void *, const struct cp_stream_selector *);
     uint64_t (*identity)(void *, int lane, uint64_t type, unsigned *known);
@@ -117,8 +117,8 @@ struct cp_playback {
 };
 void cp_playback_reset(struct cp_playback *);
 /* Opens a control session for a Playback V2 descriptor: 200 with *stream_id,
- * 400 for an invalid descriptor, 455 for an active clientUUID, 503 when the
- * table or the issue bound is exhausted. */
+ * 400 for an invalid descriptor, 455 for an active clientUUID, 461 for a
+ * dedicated socket request, 503 when the table or the issue bound is exhausted. */
 unsigned cp_playback_open(struct cp_playback *, const struct ap_setup_descriptor *,
                           uint64_t *stream_id);
 /* The slot of an active streamID; -1 issued and closed; -2 never issued. */

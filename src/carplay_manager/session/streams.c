@@ -19,7 +19,7 @@ static unsigned resolve(const struct cp_teardown_lanes *lanes, void *owner,
         return AP_HTTP_RESPONSE_BAD_REQUEST;
     }
     if (lane == -3) {
-        *reason = "unknown_stream_id";
+        *reason = "stream_id_mismatch";
         return AP_HTTP_RESPONSE_BAD_REQUEST;
     }
     selector->lane = lane;
@@ -192,6 +192,9 @@ unsigned cp_playback_open(struct cp_playback *p, const struct ap_setup_descripto
     int free_slot = -1;
     if (!ap_setup_playback_valid(d)) {
         return AP_HTTP_RESPONSE_BAD_REQUEST;
+    }
+    if (d->wants_dedicated_socket.value) {
+        return AP_HTTP_RESPONSE_UNSUPPORTED_TRANSPORT;
     }
     for (unsigned i = 0; i < CP_PLAYBACK_STREAMS; ++i) {
         if (!p->stream[i].active) {

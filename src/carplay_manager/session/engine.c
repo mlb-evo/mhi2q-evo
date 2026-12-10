@@ -45,9 +45,12 @@ struct stream_call {
  * last one stands for any issued and already closed streamID. Local. */
 enum { PLAYBACK_LANE = 1024, PLAYBACK_CLOSED_LANE = PLAYBACK_LANE + CP_PLAYBACK_STREAMS };
 static int playback_lane(const struct cp_session *s, const struct cp_stream_selector *selector) {
-    if (!s->playback.negotiated || selector->type != RX_STREAM_DATA ||
-        !selector->stream_id_present || selector->stream_id < CP_PLAYBACK_FIRST_STREAM_ID) {
+    if (!s->playback.negotiated || !selector->stream_id_present ||
+        selector->stream_id < CP_PLAYBACK_FIRST_STREAM_ID) {
         return -1;
+    }
+    if (selector->type != RX_STREAM_DATA) {
+        return -3;
     }
     int slot = cp_playback_find(&s->playback, selector->stream_id);
     return slot >= 0 ? PLAYBACK_LANE + slot : slot == -1 ? PLAYBACK_CLOSED_LANE : -3;

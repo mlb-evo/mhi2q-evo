@@ -337,8 +337,11 @@ static void test_playback(void) {
     cp_session_init(&s);
     s.lifetime.phase = CP_PHASE_SESSION;
     s.playback.negotiated = 1;
+    assert(playback_setup_vector(&s, &f, playback_setup_dedicated_socket,
+                                 sizeof(playback_setup_dedicated_socket)) == 1);
+    assert(f.setup.base.status[0] == 461 && !s.playback.issued && !f.setup.opened);
     assert(playback_setup_vector(&s, &f, playback_setup, sizeof(playback_setup)) == 1);
-    assert(f.setup.opened == 1 && f.tunnel_opened == 1 && f.setup.base.status[0] == 200);
+    assert(f.setup.opened == 1 && f.tunnel_opened == 1 && f.setup.base.status[1] == 200);
     reply_item(0, 2, 3, 0);
     reply_item(1, 2, 4, 0);
     reply_item(2, 3, 1, 7130);
@@ -364,6 +367,11 @@ static void test_playback(void) {
     /* Selective TEARDOWN by streamID closes that session only; repeating it
      * is harmless; an ID never issued is 400; type 130 without streamID
      * keeps the legacy 461. The iAP2 tunnel stays open throughout. */
+    open_lane(100, 2);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_teardown_mismatched_type,
+                            sizeof(playback_teardown_mismatched_type), NULL) == 400);
+    assert(audio_lanes[0].state.active && cp_playback_find(&s.playback, 3) >= 0);
     assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
                             playback_teardown_first, sizeof(playback_teardown_first), NULL) == 200);
     assert(cp_playback_find(&s.playback, 3) == -1 && cp_playback_find(&s.playback, 4) >= 0);
@@ -382,6 +390,7 @@ static void test_playback(void) {
                             NULL) == 461);
     assert(!f.tunnel_closed && f.setup.base.lanes_closed == 0);
     /* A failed batch rolls the control session back with the audio lane. */
+    memset(audio_lanes, 0, sizeof(audio_lanes));
     memset(&f, 0, sizeof(f));
     f.setup.base.authorised = 1;
     cp_session_init(&s);

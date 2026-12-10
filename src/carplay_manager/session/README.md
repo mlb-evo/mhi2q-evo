@@ -131,14 +131,16 @@ transports (`cp_playback` in `struct cp_session`):
   active one), allocates a streamID from 3 upwards (above the iAP2 tunnel's 1,
   never reused in a session, 4 active and 64 issued at most: local bounds)
   and `cp_setup_reply_control_item` replies `{type: 130, streamID}` without
-  `dataPort`. The per-type duplicate rule does not apply to it, so the iAP2
+  `dataPort`. A request for a dedicated socket is refused with 461. The
+  per-type duplicate rule does not apply to it, so the iAP2
   tunnel and Playback V2 coexist. Rollback closes it through
   `cp_setup_pending.control_ids`, never through the transport's type-130
   close (the iAP2 tunnel). Without negotiation every type-130 entry keeps the
   previous transport path byte for byte.
 - TEARDOWN: a type-130 selector with an issued `streamID` closes only that
-  session (repeated: idempotent; never issued: 400). Type 130 without
-  `streamID` keeps the legacy 461; the tunnel, audio and screens stay open.
+  session. Repeating the selector is idempotent. A Playback V2 `streamID`
+  with the wrong type or one that was never issued rejects the batch with
+  400. Type 130 without `streamID` keeps the legacy 461.
 - /command: with the feature negotiated, `X-Apple-StreamID` in the Playback V2
   namespace routes to `cp_playback_command_dispatch` (invalid header 400,
   closed or unknown stream 404). It validates the outer
