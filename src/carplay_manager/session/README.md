@@ -123,8 +123,8 @@ transports (`cp_playback` in `struct cp_session`):
   `enabledFeatures` only when the phone proposed it and sets
   `core.playback.negotiated`; an unproposed echo reportedly fails activation
   (-6735). `/info` always carries `videoPlaybackInfo
-  {videoPlaybackAllowed: false}` (user decision 2026-12-09): there is no
-  player and no positive Park signal, so video is never allowed.
+  {videoPlaybackAllowed: false}` (user decision 2026-12-09). The player and
+  the Park-based display permission are pending.
 - SETUP: with the feature negotiated, a Playback V2 entry
   (`ap_setup_data_kind` = PLAYBACK) is opened by the engine before the
   transport sees it. `cp_playback_open` binds it to its clientUUID (455 for an
@@ -150,8 +150,13 @@ transports (`cp_playback` in `struct cp_session`):
   false 200. Only the message type and correlation are logged, never items or
   URLs. Other `/command` requests keep the legacy dispatch.
 
-Not implemented: the player (Cinemo spike), `setVideoPlaybackAllowed` events
-and a Park signal, overlay UI and the BB493F61 settings data stream,
+The P5092 vehicle provider records Park from the stock transmission-mode
+notification. The media path still needs an owned Cinemo session, verified
+audio and display routing, and live validation of Park notification timing.
+The stock `DSIMediaPlayer.setPlaybackURL` requires an active media source.
+
+Not implemented: the Cinemo player, `setVideoPlaybackAllowed` events,
+overlay UI and the BB493F61 settings data stream,
 `featuresEx`/`playbackCapabilities`, feature bit 35 and TLS-PSK, and reply
 bodies (`playbackInfo` shapes are unconfirmed). Nothing here was run on a
 phone or on P5092.

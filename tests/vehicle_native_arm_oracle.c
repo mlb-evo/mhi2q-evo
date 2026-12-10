@@ -15,7 +15,8 @@ enum oracle_callback {
     ORACLE_TANK,
     ORACLE_REVERSE,
     ORACLE_STANDSTILL,
-    ORACLE_NMEA
+    ORACLE_NMEA,
+    ORACLE_GEAR
 };
 static int oracle_alive(const void *p) {
     (void)p;
@@ -83,6 +84,9 @@ void vehicle_oracle_apply(unsigned callback, const struct wd_shared *value, int 
     case ORACLE_NMEA:
         wv_nmea(l, value);
         break;
+    case ORACLE_GEAR:
+        wv_gear(v, value, validity);
+        break;
     }
 }
 unsigned vehicle_oracle_status(unsigned char *out, unsigned capacity) {
@@ -97,7 +101,10 @@ enum {
     ORACLE_FIX_LONGITUDE,
     ORACLE_FIX_COURSE,
     ORACLE_FIX_SPEED,
-    ORACLE_FIX_AT
+    ORACLE_FIX_AT,
+    ORACLE_PARK_VALID,
+    ORACLE_PARKED,
+    ORACLE_PARK_AT
 };
 unsigned vehicle_oracle_get(unsigned field) {
     struct cm_vehicle_measurements measurements;
@@ -134,6 +141,12 @@ unsigned vehicle_oracle_get(unsigned field) {
         return measurements.fix.speed_mm_s;
     case ORACLE_FIX_AT:
         return (unsigned)measurements.fix.observed_ms;
+    case ORACLE_PARK_VALID:
+        return measurements.park_valid;
+    case ORACLE_PARKED:
+        return measurements.parked;
+    case ORACLE_PARK_AT:
+        return (unsigned)measurements.park_observed_ms;
     default:
         return 0;
     }
@@ -226,12 +239,12 @@ unsigned vehicle_oracle_retry(unsigned allow) {
 }
 
 static unsigned notification_calls;
-static int notification_result;
+static int notification_result, gear_notification_result;
 static int oracle_notify_attribute(void *self, unsigned attribute) {
     (void)self;
-    (void)attribute;
     ++notification_calls;
-    return notification_result;
+    return attribute == CM_VEHICLE_DYNAMIC_MID_FREQUENCY ? gear_notification_result
+                                                         : notification_result;
 }
 static int oracle_configure_nmea(void *self, const struct wd_shared *config) {
     (void)self;
@@ -246,7 +259,7 @@ static void oracle_shared_init(void *out, void *p, void (*deleter)(void *, void 
     (void)owner;
     ((struct wd_shared *)out)->pointer = p;
 }
-unsigned vehicle_oracle_notify(unsigned kind, int result) {
+unsigned vehicle_oracle_notify(unsigned kind, int result, int gear_result) {
     if (kind >= CM_VEHICLE_SOURCE_COUNT) {
         return 0;
     }
@@ -261,6 +274,7 @@ unsigned vehicle_oracle_notify(unsigned kind, int result) {
     oracle_n.shared_destroy = retry_noop;
     notification_calls = 0;
     notification_result = result;
+    gear_notification_result = gear_result;
     struct wv_source *s = &oracle_sources[kind];
     s->notified = 0;
     int first = wv_notify(s, &interface);

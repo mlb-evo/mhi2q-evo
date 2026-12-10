@@ -184,10 +184,31 @@ def verify(path):
     assert get(3) == 0
     n = call('vehicle_oracle_status', out, 256)
     assert bytes(u.mem_read(out, n)) == bytes.fromhex('4040000ba1010005000601')
-    for kind, count in enumerate((4, 3, 1, 1)):
+    # Stock mid-frequency object's gear is a 32-bit value at offset 0x1c.
+    park_valid, parked, park_at = range(15, 18)
+    gear_callback = 9
+    park = bytes(0x1c) + struct.pack('<I', 1)
+    drive = bytes(0x1c) + struct.pack('<I', 4)
+    assert get(park_valid) == 0
+    apply(gear_callback, park)
+    assert get(park_valid) == 1 and get(parked) == 1 and get(park_at) == 1234
+    apply(gear_callback, drive)
+    assert get(park_valid) == 1 and get(parked) == 0
+    apply(gear_callback, park, validity=0x81)
+    assert get(park_valid) == 0 and get(parked) == 0 and get(park_at) == 0
+    apply(gear_callback, park)
+    call('vehicle_oracle_apply', gear_callback, shared(0), 1, 0)
+    assert get(park_valid) == 0 and get(parked) == 0
+    apply(gear_callback, park)
+    call('vehicle_oracle_rebind', 2)
+    apply(gear_callback, park)  # Late callback from the previous source epoch.
+    assert get(park_valid) == 0 and get(parked) == 0 and get(park_at) == 0
+    for kind, count in enumerate((4, 3, 2, 1)):
         for result in (0, 1):
-            assert call('vehicle_oracle_notify', kind, result) == 110 + count
-        assert call('vehicle_oracle_notify', kind, -1) == 2
+            assert call('vehicle_oracle_notify', kind, result, result) == 110 + count
+        assert call('vehicle_oracle_notify', kind, -1, -1) == 2
+    # Speed stays subscribed. Park is retried on the second poll.
+    assert call('vehicle_oracle_notify', 2, 0, -1) == 113
     call('vehicle_oracle_retry_setup')
     for clock in range(2000, 8000, 1000):
         assert call('vehicle_oracle_retry', 0) == 0

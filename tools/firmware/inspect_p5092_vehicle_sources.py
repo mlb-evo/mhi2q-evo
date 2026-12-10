@@ -68,7 +68,8 @@ SPECS = {
             (0x01233b5d, 0x75cd, 0x5163, 0x928f, 0xf1, 0x0a, 0x23, 0xcc, 0xd2, 0xe7),
             (0x49b8560c, 0x29e3, 0x50ed, 0xb6e3, 0x35, 0x66, 0x7b, 0x14, 0xad, 0x8f)),
         'reply_vtable': 0x189a8,
-        'callbacks': {'updateDynamicVehicleInfoHighFrequent': (10, 0xf0c4, 53)},
+        'callbacks': {'updateDynamicVehicleInfoHighFrequent': (10, 0xf0c4, 53),
+                      'updateDynamicVehicleInfoMidFrequent': (11, 0xf38c, 51)},
     },
 }
 JAVA_HASHES = {
@@ -80,6 +81,8 @@ JAVA_HASHES = {
         '2c13a9e66baf485aa1f044659526d31a6e2860bf2776a49ee86bfd83e9ea317b',
     'de/esolutions/fw/comm/dsi/carvehiclestates/impl/DSICarVehicleStatesReplyService.class':
         'f77f623f1fc2bd8dd8a767700807a820cf22c3a9cf453440fc81860dc741fa51',
+    'org/dsi/ifc/carvehiclestates/DSICarVehicleStates.class':
+        '124fb6e113e895cf59ff1f3b11fa0e12586147609e7743cb6fcd9b5d83027e20',
 }
 LAYOUT_WORDS = {
     # Independent saved ARM serializer reads, not compiled adapter offsets.
@@ -100,6 +103,8 @@ LAYOUT_WORDS = {
         0x3e10: 0xe2851050,  # HighFrequent real-speed SharedPtr +80
         0x2d70: 0xe5951004,  # CarBCSpeed float +4
         0x2d90: 0xe5951008,  # CarBCSpeed unit +8
+        0x3420: 0xe285101c,  # MidFrequent automaticGearShiftTransMode +28
+        0x15200: 0xe593302c,  # Dispatch to reply slot 11
     },
 }
 

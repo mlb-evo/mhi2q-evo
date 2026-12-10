@@ -19,3 +19,9 @@ framework and the pinned P5092 ABI.
 USB dispatches HMI requests through `usb/runtime` and `usb/airplay`.
 WLAN dispatches them through `wlan/hmi_bridge`. Both use
 the same provider without sharing transport queues or session sockets.
+
+On P5092, `DSICarVehicleStates.updateDynamicVehicleInfoMidFrequent` reports
+the transmission mode. The Park sample uses the same validity and P value as
+stock `dio_manager`, stores the monotonic receive time, and clears on
+invalidation or proxy retirement. Logs show transitions as
+`vehicle_provider=gear_park`. Live delivery timing remains unverified.

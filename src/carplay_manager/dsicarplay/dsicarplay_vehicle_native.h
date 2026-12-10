@@ -11,6 +11,7 @@ enum {
     WV_BC_VIEW_CONFIGURATION_OFFSET = 0x39c,
     WV_DYNAMIC_DISPLAY_SPEED_OFFSET = 0x2c,
     WV_DYNAMIC_REAL_SPEED_OFFSET = 0x50,
+    WV_DYNAMIC_GEAR_OFFSET = 0x1c,
     WV_DOUBLE_VALUE_OFFSET = 8,
     WV_DOUBLE_UNIT_OFFSET = 16,
     WV_SCALAR_VALUE_OFFSET = 4,
@@ -34,6 +35,7 @@ enum {
     WV_GENERAL_REVERSE_SLOT = 4,
     WV_GENERAL_STANDSTILL_SLOT = 5,
     WV_DYNAMIC_SPEED_SLOT = 10,
+    WV_DYNAMIC_GEAR_SLOT = 11,
     WV_LOCATION_NMEA_SLOT = 1
 };
 struct wv_owner;
@@ -45,7 +47,7 @@ struct wv_source {
     struct wd_proxy proxy;
     void *callbacks[WV_CALLBACK_SLOTS];
     uint64_t epoch, deadline;
-    unsigned active, notified;
+    unsigned active, notified, gear_notify_reported;
     struct cp_nav_diagnostic navigation_diagnostic;
 };
 /* The generated stub holds a native SvcTracked reference during dispatch.
@@ -186,6 +188,26 @@ static void wv_speed(void *self, const struct wd_shared *data, int validity) {
     raw->display_speed = wv_bc(display, validity, 0, now);
     pthread_mutex_unlock(&s->owner->d->mutex);
 }
+static void wv_gear(void *self, const struct wd_shared *data, int validity) {
+    struct wv_source *s = self;
+    if (!wv_enter(s)) {
+        return;
+    }
+    const void *value = data ? wv_pointer(data) : NULL;
+    /* Stock dio_manager requires validity 1 for the mid-frequency report. */
+    uint64_t observed_ms = value && validity == CM_VEHICLE_DSI_VALID ? airplay_clock_now_ms() : 0;
+    unsigned parked =
+        observed_ms && wv_int(value, WV_DYNAMIC_GEAR_OFFSET) == CM_VEHICLE_DSI_GEAR_PARK;
+    struct cm_vehicle_raw_measurements *raw = &s->owner->d->vehicle.raw;
+    unsigned valid = observed_ms != 0;
+    if (raw->park_valid != valid || raw->parked != parked) {
+        cp_log_printf("vehicle_provider=gear_park valid=%u parked=%u\n", valid, parked);
+    }
+    raw->park_valid = valid;
+    raw->parked = parked;
+    raw->park_observed_ms = observed_ms;
+    pthread_mutex_unlock(&s->owner->d->mutex);
+}
 static void wv_tank(void *self, const struct wd_shared *data, int validity) {
     struct wv_source *s = self;
     if (!wv_enter(s)) {
@@ -273,7 +295,8 @@ static const unsigned *wv_attributes(enum cm_vehicle_source kind, unsigned *coun
                                      CM_VEHICLE_KOMBI_TEMPERATURE, CM_VEHICLE_KOMBI_TOTAL_RANGE};
     static const unsigned general[] = {CM_VEHICLE_GENERAL_TANK, CM_VEHICLE_GENERAL_REVERSE,
                                        CM_VEHICLE_GENERAL_STANDSTILL};
-    static const unsigned dynamic[] = {CM_VEHICLE_DYNAMIC_HIGH_FREQUENCY};
+    static const unsigned dynamic[] = {CM_VEHICLE_DYNAMIC_HIGH_FREQUENCY,
+                                       CM_VEHICLE_DYNAMIC_MID_FREQUENCY};
     if (kind == CM_VEHICLE_SOURCE_KOMBI) {
         *count = sizeof(kombi) / sizeof(kombi[0]);
         return kombi;
@@ -347,6 +370,7 @@ static struct wv_source *wv_open(struct wv_owner *owner, enum cm_vehicle_source 
         s->callbacks[WV_GENERAL_STANDSTILL_SLOT] = (void *)wv_standstill;
     } else if (kind == CM_VEHICLE_SOURCE_DYNAMIC) {
         s->callbacks[WV_DYNAMIC_SPEED_SLOT] = (void *)wv_speed;
+        s->callbacks[WV_DYNAMIC_GEAR_SLOT] = (void *)wv_gear;
     } else {
         s->callbacks[WV_LOCATION_NMEA_SLOT] = (void *)wv_nmea;
     }
@@ -423,6 +447,15 @@ static int wv_notify(struct wv_source *s, void *interface) {
         unsigned attribute = attributes[s->notified];
         int result = call(interface, attribute);
         if (!wv_call_accepted(result)) {
+            if (s->kind == CM_VEHICLE_SOURCE_DYNAMIC &&
+                attribute == CM_VEHICLE_DYNAMIC_MID_FREQUENCY) {
+                /* Retry Park on the next poll and keep the speed subscription alive. */
+                if (!s->gear_notify_reported) {
+                    cp_log_printf("vehicle_provider=gear_notify_failed result=%d\n", result);
+                    s->gear_notify_reported = 1;
+                }
+                return 1;
+            }
             cp_log_printf("vehicle_provider=notify_failed source=%u attribute=%u result=%d\n",
                           s->kind, attribute, result);
             return 0;

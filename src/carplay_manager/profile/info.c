@@ -457,7 +457,7 @@ static int info_extendedfeatures(struct wi_builder *b) {
 }
 /* Playback V2 is advertised on both transports (user decision 2026-12-09)
  * so that a proposing phone can negotiate it, but never allowed: there is no
- * player and no positive Park signal. featuresEx and playbackCapabilities
+ * player and no Park-based display permission. featuresEx and playbackCapabilities
  * are omitted: their required content is unconfirmed. */
 static int info_videoplayback(struct wi_builder *b) {
     const struct wi_pair pairs[] = {{AP_PLAYBACK_INFO_ALLOWED, bp_bool(b->writer, 0)}};
