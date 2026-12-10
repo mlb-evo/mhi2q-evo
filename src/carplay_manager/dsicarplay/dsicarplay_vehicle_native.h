@@ -46,8 +46,9 @@ struct wv_source {
     struct wd_registration registration;
     struct wd_proxy proxy;
     void *callbacks[WV_CALLBACK_SLOTS];
-    uint64_t epoch, deadline;
+    uint64_t epoch, deadline, park_max_gap_ms;
     unsigned active, notified, gear_notify_reported;
+    unsigned park_samples;
     struct cp_nav_diagnostic navigation_diagnostic;
 };
 /* The generated stub holds a native SvcTracked reference during dispatch.
@@ -195,14 +196,26 @@ static void wv_gear(void *self, const struct wd_shared *data, int validity) {
     }
     const void *value = data ? wv_pointer(data) : NULL;
     /* Stock dio_manager requires validity 1 for the mid-frequency report. */
-    uint64_t observed_ms = value && validity == CM_VEHICLE_DSI_VALID ? airplay_clock_now_ms() : 0;
+    uint64_t now = airplay_clock_now_ms();
+    uint64_t observed_ms = value && validity == CM_VEHICLE_DSI_VALID ? now : 0;
     unsigned parked =
         observed_ms && wv_int(value, WV_DYNAMIC_GEAR_OFFSET) == CM_VEHICLE_DSI_GEAR_PARK;
     struct cm_vehicle_raw_measurements *raw = &s->owner->d->vehicle.raw;
     unsigned valid = observed_ms != 0;
-    if (raw->park_valid != valid || raw->parked != parked) {
-        cp_log_printf("vehicle_provider=gear_park valid=%u parked=%u\n", valid, parked);
+    if (raw->parked && now >= raw->park_observed_ms) {
+        uint64_t gap_ms = now - raw->park_observed_ms;
+        if (gap_ms > s->park_max_gap_ms) {
+            s->park_max_gap_ms = gap_ms;
+        }
     }
+    if (raw->park_valid != valid || raw->parked != parked) {
+        cp_log_printf("vehicle_provider=gear_park valid=%u parked=%u previous_park_samples=%u "
+                      "previous_park_max_gap_ms=%llu\n",
+                      valid, parked, s->park_samples, (unsigned long long)s->park_max_gap_ms);
+        s->park_samples = 0;
+        s->park_max_gap_ms = 0;
+    }
+    s->park_samples += parked;
     raw->park_valid = valid;
     raw->parked = parked;
     raw->park_observed_ms = observed_ms;

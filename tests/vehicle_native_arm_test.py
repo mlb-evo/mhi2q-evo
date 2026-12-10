@@ -192,6 +192,9 @@ def verify(path):
     assert get(park_valid) == 0
     apply(gear_callback, park)
     assert get(park_valid) == 1 and get(parked) == 1 and get(park_at) == 1234
+    clock = 2234
+    apply(gear_callback, park)
+    assert get(park_at) == 2234
     apply(gear_callback, drive)
     assert get(park_valid) == 1 and get(parked) == 0
     apply(gear_callback, park, validity=0x81)

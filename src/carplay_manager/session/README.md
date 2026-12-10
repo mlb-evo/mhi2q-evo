@@ -154,6 +154,11 @@ The P5092 vehicle provider records Park from the stock transmission-mode
 notification. The media path still needs an owned Cinemo session, verified
 audio and display routing, and live validation of Park notification timing.
 The stock `DSIMediaPlayer.setPlaybackURL` requires an active media source.
+`sh scripts/test_p5092_fileplayer.sh` exercises the shipped Media Java jobs
+with host audio and hardware doubles. The attach fast path can call
+`onActive` for an already selected, idle route. On close the jobs stop the
+player, wait for the stopped callback, release audio, and restore the
+previous source when there is no queued session.
 
 Not implemented: the Cinemo player, `setVideoPlaybackAllowed` events,
 overlay UI and the BB493F61 settings data stream,
