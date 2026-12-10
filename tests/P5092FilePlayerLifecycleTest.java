@@ -1,5 +1,6 @@
 import de.audi.app.media.audio.AudioState;
 import de.audi.app.media.audio.IAudioManager;
+import de.audi.app.media.content.media.PlayTime;
 import de.audi.app.media.content.media.fileplayer.FilePlayerSession;
 import de.audi.app.media.content.media.fileplayer.IFilePlayerController;
 import de.audi.app.media.content.media.fileplayer.JobSessionClose;
@@ -10,7 +11,16 @@ import de.audi.app.media.content.media.fileplayer.content.IFilePlayerListener;
 import de.audi.app.media.content.media.fileplayer.content.IFilePlayerState;
 import de.audi.app.media.content.media.fileplayer.content.JobAttachSession;
 import de.audi.app.media.content.media.fileplayer.content.JobDettachSession;
+import de.audi.app.media.content.media.fileplayer.content.JobPause;
+import de.audi.app.media.content.media.fileplayer.content.JobPlayURL;
+import de.audi.app.media.content.media.fileplayer.content.JobResume;
+import de.audi.app.media.content.media.fileplayer.content.JobSeek;
+import de.audi.app.media.content.media.online.content.IOnlinePlayer;
+import de.audi.app.media.content.media.online.content.JobSeekToTime;
+import de.audi.app.media.content.media.online.content.OnlinePlayerState;
 import de.audi.app.media.queue.IQueueExecutionContext;
+import de.audi.app.media.source.ISourceSlot;
+import de.audi.app.media.source.MediaCapabilities;
 import de.audi.atip.audio.AudioConnection;
 import de.audi.atip.interapp.media.IMediaFilePlayerSession;
 import de.audi.atip.interapp.media.IMediaFileSessionPlayer;
@@ -26,6 +36,7 @@ import java.lang.reflect.Proxy;
 public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
     private static final int AUDIO_IDLE = 0;
     private static final int AUDIO_AUDIBLE = 2;
+    private static final String URL = "http://example.invalid/fixture.mp4";
     private static final LogChannel LOG = new LogChannel() {
         public void log(int level, String message, Object a, Object b, Object c, Object d,
                         long x, long y, long z, int flags, Throwable error) {}
@@ -36,6 +47,8 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
     private final StringBuffer calls = new StringBuffer();
     private final IAudioManager audio = (IAudioManager) proxy(IAudioManager.class);
     private final IFilePlayerState state = (IFilePlayerState) proxy(IFilePlayerState.class);
+    private final ISourceSlot slot = (ISourceSlot) proxy(ISourceSlot.class);
+    private final OnlinePlayerState online = new OnlinePlayerState();
     private int connection = AudioConnection.UNDEFINED;
     private int audioState = AUDIO_IDLE;
     private int playback = DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY;
@@ -47,7 +60,7 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
 
     public Object invoke(Object proxy, Method method, Object[] args) {
         String name = method.getName();
-        if ("getState".equals(name)) return state;
+        if ("getState".equals(name)) return proxy instanceof IOnlinePlayer ? (Object) online : state;
         if ("getAudioManager".equals(name)) return audio;
         if ("getAudioState".equals(name)) return new AudioState(connection, audioState);
         if ("getAudioConnection".equals(name)) return new Integer(AudioConnection.FILE_PLAYER_BORDBOOK);
@@ -56,6 +69,9 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
         if ("getPlayerID".equals(name)) return new Integer(DSIMediaPlayer.PHYSICALPLAYERID_1);
         if ("getPlaybackState".equals(name)) return new Integer(playback);
         if ("getActiveSession".equals(name)) return active;
+        if ("getActiveSlot".equals(name)) return slot;
+        if ("getCapabilities".equals(name)) return MediaCapabilities.EMPTY_CAPABILITIES;
+        if ("getVideoScaling".equals(name)) return null;
         if ("isActiveSession".equals(name)) return Boolean.valueOf(active != null);
         if ("removeHighPrioSessionFromPendingList".equals(name)) return null;
         if ("setActiveSession".equals(name)) {
@@ -76,9 +92,17 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
             calls.append("active ");
         } else if ("updateState".equals(name)) {
             calls.append("state=").append(args[0]).append(' ');
+        } else if ("setPlaybackURL".equals(name)) {
+            check(URL.equals(args[0]), "wrong playback URL");
+            calls.append("setPlaybackURL ");
+        } else if ("seek".equals(name)) {
+            calls.append("seek=").append(args[0]).append(' ');
+        } else if ("setPlayposition".equals(name)) {
+            calls.append("entry=").append(args[0]).append(" position=").append(args[1]).append(' ');
         } else if ("requestVolumelock".equals(name) || "releaseAudio".equals(name)
                    || "jobFinished".equals(name) || "sessionDettached".equals(name)
                    || "stop".equals(name) || "onClose".equals(name)
+                   || "pause".equals(name) || "resume".equals(name) || "releaseVolumelock".equals(name)
                    || "detachActiveSession".equals(name) || "restoreLastAudioContext".equals(name)) {
             calls.append(name).append(' ');
         } else {
@@ -94,6 +118,47 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
     private void expect(String expected) {
         check(expected.equals(calls.toString()), "expected " + expected + "but saw " + calls);
         calls.setLength(0);
+    }
+
+    private void runUrl(IFilePlayer player, IQueueExecutionContext queue) {
+        playback = DSIMediaPlayer.PLAYBACKSTATE_PLAYING;
+        JobPlayURL load = new JobPlayURL(LOG, player, URL, false);
+        load.start(queue);
+        expect("stop ");
+        playback = DSIMediaPlayer.PLAYBACKSTATE_STOPPED;
+        load.onPlaybackStateChanged();
+        expect("setPlaybackURL ");
+        playback = DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY;
+        load.onPlaybackStateChanged();
+        expect("");
+        load.onResponsePlaybackURL();
+        expect("");
+        load.onPlaybackStateChanged();
+        expect("resume ");
+        playback = DSIMediaPlayer.PLAYBACKSTATE_PLAYING;
+        load.onPlaybackStateChanged();
+        expect("state=2 releaseVolumelock jobFinished ");
+
+        JobPause pause = new JobPause(LOG, player);
+        pause.start(queue);
+        expect("pause ");
+        playback = DSIMediaPlayer.PLAYBACKSTATE_PAUSED;
+        pause.onPlaybackStateChanged();
+        expect("state=3 releaseVolumelock jobFinished ");
+
+        JobSeek seek = new JobSeek(LOG, player, audio, true);
+        seek.start(queue);
+        expect("seek=true ");
+        playback = DSIMediaPlayer.PLAYBACKSTATE_SEEK_SLOWFW;
+        seek.onPlaybackStateChanged();
+        expect("state=4 releaseVolumelock jobFinished ");
+
+        JobResume resume = new JobResume(LOG, player);
+        resume.start(queue);
+        expect("resume ");
+        playback = DSIMediaPlayer.PLAYBACKSTATE_PLAYING;
+        resume.onPlaybackStateChanged();
+        expect("state=2 releaseVolumelock jobFinished ");
     }
 
     private void run() throws Exception {
@@ -121,6 +186,7 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
         audioState = AUDIO_AUDIBLE;
         attach.onAudioStateChanged();
         expect("attached context state=1 active jobFinished ");
+        runUrl(player, queue);
 
         playback = DSIMediaPlayer.PLAYBACKSTATE_PLAYING;
         JobSessionClose close = new JobSessionClose(
@@ -147,11 +213,30 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
         /* The fast path checks the route ID even when it is currently idle. */
         audioState = AUDIO_IDLE;
         attach.start(queue);
-        expect("attached context active jobFinished ");
+        expect("attached context state=1 active jobFinished ");
+    }
+
+    private void runAbsoluteSeek() {
+        IOnlinePlayer player = (IOnlinePlayer) proxy(IOnlinePlayer.class);
+        IQueueExecutionContext queue = (IQueueExecutionContext) proxy(IQueueExecutionContext.class);
+        online.setCurrentEntryId(4294967303L);
+        online.setCurrentPlayTime(new PlayTime(12, 150));
+        online.setPlaybackState(DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY);
+        new JobSeekToTime(LOG, player, 90).start(queue);
+        expect("jobFinished ");
+        online.setPlaybackState(DSIMediaPlayer.PLAYBACKSTATE_PLAYING);
+        new JobSeekToTime(LOG, player, 90).start(queue);
+        expect("entry=4294967303 position=90 jobFinished ");
+        new JobSeekToTime(LOG, player, -5).start(queue);
+        expect("entry=4294967303 position=0 jobFinished ");
+        new JobSeekToTime(LOG, player, 151).start(queue);
+        expect("entry=4294967303 position=150 jobFinished ");
     }
 
     public static void main(String[] args) throws Exception {
-        new P5092FilePlayerLifecycleTest().run();
-        System.out.println("P5092 stock FilePlayer audio grant, attach, stop and release PASS");
+        P5092FilePlayerLifecycleTest test = new P5092FilePlayerLifecycleTest();
+        test.run();
+        test.runAbsoluteSeek();
+        System.out.println("P5092 stock FilePlayer attach, URL, pause/resume, seek and release PASS");
     }
 }

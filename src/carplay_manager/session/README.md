@@ -155,10 +155,20 @@ notification. The media path still needs an owned Cinemo session, verified
 audio and display routing, and live validation of Park notification timing.
 The stock `DSIMediaPlayer.setPlaybackURL` requires an active media source.
 `sh scripts/test_p5092_fileplayer.sh` exercises the shipped Media Java jobs
-with host audio and hardware doubles. The attach fast path can call
-`onActive` for an already selected, idle route. On close the jobs stop the
-player, wait for the stopped callback, release audio, and restore the
-previous source when there is no queued session.
+with host audio and hardware doubles, and runs the adapter prototype under
+`tools/firmware/fileplayer/`. The prototype queues one URL, waits for an
+explicit play request and a stock session callback, and closes on permission
+loss. It is outside the shipped Java patch.
+
+The attach fast path can call `onActive` for an already selected, idle
+route. The stock URL job waits for both URL acknowledgment and a ready
+notification, then handles audible and idle audio differently. On close
+the jobs stop the player, wait for the stopped callback, release audio, and
+restore the previous source when there is no queued session.
+FilePlayer seek starts a directional scan. The stock OnlinePlayer instead
+clamps an absolute seek in seconds to the current entry's duration. Its
+Media DSI controller converts seconds to milliseconds for `setEntry`.
+That absolute path is still unverified for a FilePlayer URL session.
 
 Not implemented: the Cinemo player, `setVideoPlaybackAllowed` events,
 overlay UI and the BB493F61 settings data stream,
