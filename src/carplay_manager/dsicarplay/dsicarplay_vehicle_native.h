@@ -198,9 +198,9 @@ static void wv_gear(void *self, const struct wd_shared *data, int validity) {
         return;
     }
     const void *value = data ? wv_pointer(data) : NULL;
-    /* Stock dio_manager requires validity 1 for the mid-frequency report. */
+    /* DSI confirmation preserves the underlying validity, as for other reports. */
     uint64_t now = airplay_clock_now_ms();
-    uint64_t observed_ms = value && validity == CM_VEHICLE_DSI_VALID ? now : 0;
+    uint64_t observed_ms = value && cm_vehicle_dsi_valid(validity) ? now : 0;
     int mode = value ? wv_int(value, WV_DYNAMIC_GEAR_OFFSET) : 0;
     unsigned parked = observed_ms && mode == CM_VEHICLE_DSI_GEAR_PARK;
     struct cm_vehicle_raw_measurements *raw = &s->owner->d->vehicle.raw;

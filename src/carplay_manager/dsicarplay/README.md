@@ -21,8 +21,10 @@ WLAN dispatches them through `wlan/hmi_bridge`. Both use
 the same provider without sharing transport queues or session sockets.
 
 On P5092, `DSICarVehicleStates.updateDynamicVehicleInfoMidFrequent` reports
-the transmission mode. The Park sample uses the same validity and P value as
-stock `dio_manager`, stores the monotonic receive time, and clears on
+the transmission mode. The Park sample uses the stock `dio_manager` P value and the shared DSI
+validity rule: value 1, optionally with confirmation bit 0x80. This accepts
+the initial confirmed Park report (`validity=0x81`) captured on P5092. It
+stores the monotonic receive time and clears on
 invalidation or proxy retirement. The `vehicle_provider=gear_park` transition
 log reports the preceding Park interval's sample count and maximum gap
 between callbacks, including the callback ending that interval.

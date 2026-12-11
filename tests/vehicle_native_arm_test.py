@@ -197,8 +197,15 @@ def verify(path):
     assert get(park_at) == 2234
     apply(gear_callback, drive)
     assert get(park_valid) == 1 and get(parked) == 0
+    # Captured P5092 initial notification: valid + confirmation (0x81).
     apply(gear_callback, park, validity=0x81)
-    assert get(park_valid) == 0 and get(parked) == 0 and get(park_at) == 0
+    assert get(park_valid) == 1 and get(parked) == 1 and get(park_at) == 2234
+    apply(gear_callback, drive, validity=0x81)
+    assert get(park_valid) == 1 and get(parked) == 0
+    for validity in (0, 2, 3, 0x80, 0x82, 0x83, 0x101, -1):
+        apply(gear_callback, park, validity=0x81)
+        apply(gear_callback, park, validity=validity)
+        assert get(park_valid) == 0 and get(parked) == 0 and get(park_at) == 0
     apply(gear_callback, park)
     call('vehicle_oracle_apply', gear_callback, shared(0), 1, 0)
     assert get(park_valid) == 0 and get(parked) == 0
