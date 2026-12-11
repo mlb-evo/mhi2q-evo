@@ -137,6 +137,34 @@ def finish(p,expected_decrypts,expected_create=1):
     assert err.count(b'fake_sap=delete')==expected_create,err
     assert err.count(b'fake_sap=decrypt')==expected_decrypts,err
     return err
+SETTINGS_UUID = 'BB493F61-A6B8-4769-8D74-80C23A9F71C4'
+SETTINGS_STREAM = {'type': 130, 'clientTypeUUID': SETTINGS_UUID,
+                   'clientUUID': '01234567-89ab-cdef-0123-456789abcdef',
+                   'channelID': 'CarPlayVideo Settings App', 'wantsDedicatedSocket': True,
+                   'seed': 900, 'streamConnectionID': 901}
+
+def stream_request(c, streams, status=200, method='SETUP'):
+    body = plistlib.dumps({'streams': streams}, fmt=plistlib.FMT_BINARY)
+    c.sendall(f'{method} /session RTSP/1.0\r\nCSeq: 900\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body)
+    h, body = receive(c, status)
+    return plistlib.loads(body) if body else None
+
+def settings_socket(c, seed=900):
+    answer = stream_request(c, [dict(SETTINGS_STREAM, seed=seed)])['streams'][0]
+    assert answer == {'type':130, 'streamID':2, 'dataPort':42113,
+                      'streamConnectionID':901}, answer
+    return socket.create_connection(('::1', answer['dataPort']), timeout=3)
+
+def settings_sync(channel, seq, body=b'PRIVATE-SETTINGS-BODY'):
+    packet = ((32+len(body)).to_bytes(4, 'big') + b'sync' + bytes(8) +
+              bytes.fromhex('11223344') + seq + bytes(4) + body)
+    for at in range(0, len(packet), 7): channel.sendall(packet[at:at+7])
+    answer = b''
+    while len(answer) < 32:
+        part = channel.recv(32-len(answer)); assert part, answer
+        answer += part
+    assert answer == b'\0\0\0\x20rply' + bytes(12) + seq + bytes(4), answer
+
 # Current socket owner survives an extra connection. Real resources in SETUP.
 p,c,port=start()
 try:
@@ -154,7 +182,9 @@ parameters(c)
 # refused with 403 and the control session stays.
 c.sendall(b'RECORD /session RTSP/1.0\r\nCSeq: 72\r\nContent-Length: 0\r\n\r\n')
 receive(c, 403)
+stream_request(c, [SETTINGS_STREAM], 403)
 auth(c)
+stream_request(c, [SETTINGS_STREAM], 400)
 info(c, 8)
 # After auth-setup and before the session SETUP: RECORD is refused with 455;
 # /command is admitted (an unknown command is acknowledged).
@@ -165,10 +195,10 @@ c.sendall(b'POST /command RTSP/1.0\r\nCSeq: 74\r\nContent-Length: ' +
           str(len(body)).encode() + b'\r\n\r\n' + body)
 receive(c, 200)
 u=socket.socket(socket.AF_INET6,socket.SOCK_DGRAM);u.bind(('::1',0));u.settimeout(3)
-body=plistlib.dumps({'et':16,'ekey':bytes(range(16)),'eiv':b'3'*16,'timingPort':u.getsockname()[1]},fmt=plistlib.FMT_BINARY)
+body=plistlib.dumps({'et':16,'ekey':bytes(range(16)),'eiv':b'3'*16,'timingPort':u.getsockname()[1], 'features':['videoPlayback']},fmt=plistlib.FMT_BINARY)
 c.sendall(b'SETUP /session RTSP/1.0\r\nCSeq: 2\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
 h,b=receive(c);reply=plistlib.loads(b);assert h[b'CSeq'].strip()==b'2'
-assert set(reply)=={'eventPort','timingPort','enabledFeatures'} and reply['enabledFeatures']==[]
+assert set(reply)=={'eventPort','timingPort','enabledFeatures'} and reply['enabledFeatures']==['videoPlayback']
 assert 0<reply['eventPort']<=65535 and 0<reply['timingPort']<=65535
 event=socket.create_connection(('::1',reply['eventPort']),timeout=3)
 # The receiver is the NTP client toward the phone's SETUP timingPort
@@ -199,6 +229,38 @@ info(c, 71, 'POST')
 parameters(c)
 c.sendall(b'RECORD /session RTSP/1.0\r\nCSeq: 5\r\nContent-Length: 0\r\n\r\n')
 h, b = receive(c); assert not b and h[b'CSeq'].strip() == b'5'
+# Settings is a separate stream instance next to control, event and media.
+stream_request(c, [dict(SETTINGS_STREAM, seed=True)], 400)
+occupied_settings = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+occupied_settings.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+occupied_settings.bind(('::1',42113)); occupied_settings.listen(1)
+stream_request(c, [dict(SETTINGS_STREAM, seed=898)], 503)
+occupied_settings.close()
+stream_request(c, [dict(SETTINGS_STREAM, seed=898)], 400)
+settings = settings_socket(c)
+stream_request(c, [dict(SETTINGS_STREAM, seed=902)], 455)
+settings_sync(settings, bytes.fromhex('fedcba9876543210'))
+stream_request(c, [{'type':130,'streamID':2,'streamConnectionID':902}], 400, 'TEARDOWN')
+settings_sync(settings, bytes.fromhex('0123456789abcdef'))
+# A partially invalid batch is atomic.
+stream_request(c, [{'type':130,'streamID':2}, {'type':130,'streamID':999}], 400, 'TEARDOWN')
+settings_sync(settings, bytes(8))
+stream_request(c, [{'type':130,'streamID':2}], 200, 'TEARDOWN')
+assert settings.recv(1) == b''; settings.close()
+stream_request(c, [{'type':130,'streamID':2}], 200, 'TEARDOWN')
+stream_request(c, [SETTINGS_STREAM], 400)
+settings = settings_socket(c, 902)
+settings.sendall(bytes.fromhex('ffffffff'))
+assert settings.recv(1) == b''; settings.close()
+info(c, 899)  # A malformed settings stream leaves the control owner alive.
+settings = settings_socket(c, 903)
+# Many packages exercise bounded parsing and output backpressure.
+settings.sendall((bytes.fromhex('00000020') + b'sync' + bytes(24))*2000)
+answer = b''
+while len(answer) < 64000:
+    part = settings.recv(64000-len(answer)); assert part
+    answer += part
+assert answer == (bytes.fromhex('00000020') + b'rply' + bytes(24))*2000
 # Captured wired command: validate before calling the native adapter.
 for command_name in ('disableBluetooth', 'disable-bluetooth'):
     for params, status in (({'deviceID': '02:11:22:33:44:55'}, 200),
@@ -221,8 +283,9 @@ receive(event, 200)
 c.sendall(b'TEARDOWN /session RTSP/1.0\r\nCSeq: 6\r\nContent-Length: 0\r\n\r\n')
 h, b = receive(c); assert not b and h[b'CSeq'].strip() == b'6'
 assert c.recv(1) == b''
+assert settings.recv(1) == b''; settings.close()
 err=finish(p,1);assert b'initial_setup_queued media_ready=0' in err and b'request_order' not in err
-for secret in (b'NEVER_LOG_TEXT_VALUE', b'NEVER_LOG_QUALIFIER', b'NEVER_LOG_BYTES',
+for secret in (b'PRIVATE-SETTINGS-BODY', b'NEVER_LOG_TEXT_VALUE', b'NEVER_LOG_QUALIFIER', b'NEVER_LOG_BYTES',
                b'NEVER_LOG_KEY', b'NEVER_LOG_STRING', b'NEVER_LOG_RAW'):
     assert secret not in err
 assert err.count(b'wired_fixture=bluetooth_handoff') == 3

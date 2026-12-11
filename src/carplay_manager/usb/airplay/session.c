@@ -51,6 +51,7 @@ typedef char wired_screen_slots_match[((int)WIRED_SCREEN_MAIN == (int)CP_VIDEO_M
 void usb_airplay_session_init(struct usb_airplay_session *s) {
     memset(s, 0, sizeof(*s));
     usb_airplay_audio_init(&s->audio);
+    usb_airplay_settings_init(&s->settings);
     cp_session_init(&s->core);
     cp_channel_clear(&s->event);
 }
@@ -68,6 +69,7 @@ static void retire_commands(struct usb_airplay_session *s) {
 }
 void usb_airplay_session_stop(struct usb_airplay_session *s) {
     retire_commands(s);
+    usb_airplay_settings_stop(&s->settings);
     usb_airplay_audio_stop(&s->audio, airplay_clock_now_ms());
     cp_session_screens_end(&s->core, 0, airplay_clock_now_ms());
     /* Retain the one live helper owner until server_reap; never copy or wipe it. */
@@ -456,6 +458,23 @@ static const struct cp_stream_entry wired_streams[] = {
 static void port_close_screen(void *owner, unsigned screen, const char *reason) {
     cp_session_screen_close(&((struct usb_airplay_session *)owner)->core, screen, 0, reason);
 }
+static unsigned settings_open(void *owner, const struct ap_setup_descriptor *d,
+                              struct setup_stream *stream) {
+    struct usb_airplay_session *s = owner;
+    if (!d->seed.integer || (d->id.present && !d->id.integer)) {
+        return AP_HTTP_RESPONSE_BAD_REQUEST;
+    }
+    if (cp_stream_ids_used(&s->core.ids, d->seed.value)) {
+        return AP_HTTP_RESPONSE_BAD_REQUEST;
+    }
+    if (!cp_stream_ids_reserve(&s->core.ids, d->seed.value)) {
+        return AP_HTTP_RESPONSE_UNAVAILABLE;
+    }
+    return usb_airplay_settings_open(&s->settings, d, stream);
+}
+static void settings_close(void *owner) {
+    usb_airplay_settings_close(&((struct usb_airplay_session *)owner)->settings);
+}
 static struct cp_session_port session_port(struct wired_request *r) {
     struct usb_airplay_session *s = r->session;
     return (struct cp_session_port){.context = r,
@@ -481,7 +500,9 @@ static struct cp_session_port session_port(struct wired_request *r) {
                                     .auxiliary_diagnostic = port_auxiliary_diagnostic,
                                     .setup_policy = &setup_policy,
                                     .setup_capacity = CP_SETUP_PENDING_STREAMS,
-                                    .stream_open = stream_open};
+                                    .stream_open = stream_open,
+                                    .settings_open = settings_open,
+                                    .settings_close = settings_close};
 }
 static int buffered_answer(struct wired_request *r, enum cp_buffered_result rc) {
     const struct cp_buffered *b = &r->session->audio.buffered;

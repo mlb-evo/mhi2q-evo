@@ -41,3 +41,6 @@ src/carplay_manager/session/phase.c
 src/carplay_manager/session/buffered_setup.c
 src/carplay_manager/session/buffered.c
 src/common/wireless_audio/buffered_audio.c
+
+src/carplay_manager/usb/airplay/settings.c
+src/carplay_manager/airplay/settings_packages.c

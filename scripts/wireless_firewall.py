@@ -24,8 +24,8 @@ def ports():
 
 
 def wired_ports():
-    values = dict(re.findall(r'^#define CP_WIRED_(EVENT|TIMING|AUDIO_MAIN_DATA|AUDIO_MAIN_CONTROL|AUDIO_ALT_DATA|AUDIO_ALT_CONTROL|AUDIO_BUFFERED_DATA)_PORT ([0-9]+)u$', WIRED_PORTS.read_text(), re.M))
-    if set(values) != {'EVENT', 'TIMING', 'AUDIO_MAIN_DATA', 'AUDIO_MAIN_CONTROL', 'AUDIO_ALT_DATA', 'AUDIO_ALT_CONTROL', 'AUDIO_BUFFERED_DATA'}:
+    values = dict(re.findall(r'^#define CP_WIRED_(EVENT|TIMING|AUDIO_MAIN_DATA|AUDIO_MAIN_CONTROL|AUDIO_ALT_DATA|AUDIO_ALT_CONTROL|AUDIO_BUFFERED_DATA|SETTINGS)_PORT ([0-9]+)u$', WIRED_PORTS.read_text(), re.M))
+    if set(values) != {'EVENT', 'TIMING', 'AUDIO_MAIN_DATA', 'AUDIO_MAIN_CONTROL', 'AUDIO_ALT_DATA', 'AUDIO_ALT_CONTROL', 'AUDIO_BUFFERED_DATA', 'SETTINGS'}:
         raise ValueError('Invalid wired endpoint port definitions')
     values = {key: int(value) for key, value in values.items()}
     if len(set(values.values())) != len(values) or any(not 1024 <= value < 49152 for value in values.values()):
@@ -59,7 +59,7 @@ def rules():
             'port { ' + udp + extra + ' } keep state allow-opts\n'
             '# Wired IPv6 media; discovery/control/event/timing retain stock USB rules.\n'
             'pass in quick on carplay0 inet6 proto tcp from fe80::/10 to fe80::/10 '
-            'port { ' + str(p['VIDEO']) + ', ' + str(usb['AUDIO_BUFFERED_DATA']) +
+            'port { ' + str(p['VIDEO']) + ', ' + str(usb['AUDIO_BUFFERED_DATA']) + ', ' + str(usb['SETTINGS']) +
             ' } flags S/SA keep state allow-opts\n'
             'pass in quick on carplay0 inet6 proto udp from fe80::/10 to fe80::/10 '
             'port { ' + wired_udp + extra + ' } keep state allow-opts\n' +

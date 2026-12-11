@@ -48,7 +48,8 @@ int main(void) {
             assert(ap_video_settings_feed(s, input + at, n, output, &out));
             at += n;
         }
-        assert(ap_video_settings_complete(s) && s->packages == 1 && s->replies == 1);
+        assert(ap_video_settings_complete(s) && s->packages.packages == 1 &&
+               s->packages.replies == 1);
         assert(out.used == sizeof(expected) && !memcmp(out.bytes, expected, sizeof(expected)));
     }
     ap_video_settings_init(s, read, write);
@@ -96,7 +97,7 @@ int main(void) {
     out.used = 0;
     assert(ap_record_seal(&peer, plain, sizeof(plain), wire, sizeof(wire), &n));
     assert(ap_video_settings_feed(s, wire, n, output, &out));
-    assert(ap_video_settings_complete(s) && s->packages == 2 && s->replies == 1);
+    assert(ap_video_settings_complete(s) && s->packages.packages == 2 && s->packages.replies == 1);
     ap_video_settings_init(s, read, write);
     s->cipher.rx_end = 1;
     assert(!ap_video_settings_feed(s, input, sizeof(input), output, &out));

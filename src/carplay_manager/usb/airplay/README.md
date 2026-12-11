@@ -436,3 +436,45 @@ connection IDs remain subject to each transport’s existing epoch rules.
 Native announcement, telephony and Siri transactions have independent state.
 A type-only TEARDOWN is rejected when more than one instance matches.
 See the contract, limits and host checks.
+
+
+## Video Playback V2 settings transport
+
+`settings.*` owns a separate IPv6 TCP listener on `carplay0`, port 42113,
+streamID 2. Initial MFi SAP and `SETUP et=16` must complete before the server
+binds the settings owner to the current USB/control epochs and IPv6 peer/scope.
+Stream SETUP is admitted only after the sender proposes `videoPlayback`; its
+negotiation remains enabled. A listener is bound before a successful reply is
+queued. Settings and audio/video may be returned in the same SETUP batch.
+
+The shared `airplay/settings_packages.*` parser handles the 32-byte package
+headers, sequence-preserving `sync`/`rply` exchange, discarded bodies and 8 MiB
+bound. USB currently feeds that parser directly, without the WLAN ChaCha record
+layer. This USB record-protection choice is **not confirmed by an iPhone byte
+capture**. DiPlay establishes the package format and encrypted pair-verify
+path, not the legacy MFi SAP USB record format. Local macOS 27.2.1 (26B131)
+AirPlayReceiver, UUID `1FB2523E-B429-3F71-9AD0-E1B3BF8B57FB`, has
+`legacyPairing_SupportsChaChaEncryption` returning false and
+`legacyPairing_DeriveKey` accepting only 16-byte output. These facts rule out
+silently substituting the 16-byte screen master as a 32-byte WLAN key; they do
+not prove that this phone sends unprotected settings packages on USB. A USB
+PCAP is needed to validate or replace this record layer. This implementation
+must not be described as phone-verified USB video playback.
+
+Each tick bounds receive work and drains a bounded reply queue with partial
+writes before consuming more input. Wrong IPv6 peers are rejected while the
+listener remains available. Malformed input, EOF and selective TEARDOWN close
+only settings; control, event, audio/video and iAP remain owned by their current
+sessions. Whole teardown, USB authentication loss, interface change or epoch
+change closes/revokes the channel. No bodies, keys or client instance UUIDs are
+logged. Reviewed PF profiles open TCP 42113 only in the existing link-local
+`carplay0` rule.
+
+`scripts/test_wired_sap_session.sh` checks synthetic MFi SAP plus real IPv6
+settings SETUP, fragmented sync/rply and pipelined packages, port conflict,
+seed reservation, atomic/idempotent selective teardown, malformed channel
+isolation, complete session cleanup, owner revocation and wrong-peer/scope
+handling. It repeats server checks with real setter calls returning positive
+success through the existing `fcntl` shim. `scripts/test_airplay.sh` also
+checks the extracted parser with independent literal packages, maximum-size
+streamed bodies and output refusal, and retains the encrypted WLAN vectors.

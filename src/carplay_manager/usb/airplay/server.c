@@ -208,6 +208,11 @@ static int resources(struct usb_airplay_server *s, uint64_t now) {
         return failed(s, "timing_clock", errno, now);
     }
     s->session.clock = &s->clock;
+    if (s->control.security.state != WIRED_SECURITY_KEY_READY ||
+        !usb_airplay_settings_configure(&s->session.settings, &s->local, &s->peer, s->usb_epoch,
+                                        s->next_control_epoch)) {
+        return failed(s, "settings_owner", ESTALE, now);
+    }
     s->timing_request_at = 0;
     s->timing_synced_logged = 0;
     s->event_listener = bind_socket(s, 0, CP_WIRED_EVENT_PORT, &s->event_port);
@@ -429,6 +434,8 @@ int usb_airplay_server_tick(struct usb_airplay_server *s, uint64_t epoch, unsign
     if (s->connection < 0) {
         return 1;
     }
+    usb_airplay_settings_tick(&s->session.settings, s->usb_epoch, s->next_control_epoch);
+    s->session.core.settings.opened = s->session.settings.active;
     if (!usb_airplay_audio_tick(&s->session.audio, now)) {
         return failed(s, "audio_tick", EIO, now);
     }

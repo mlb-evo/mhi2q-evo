@@ -22,7 +22,7 @@ class FirewallTest(unittest.TestCase):
         self.assertEqual(added.count(b'pass in quick'), 4)
         self.assertEqual(added.count(b'on carplay0 inet6'), 2)
         self.assertEqual(added.count(b'from fe80::/10 to fe80::/10'), 2)
-        self.assertIn(b'port { 42104, 42112 }', added)
+        self.assertIn(b'port { 42104, 42112, 42113 }', added)
         self.assertIn(b'port { 42106, 42107, 42108, 42109, 42114, 42115, 42116, 42117, 42118, 42119, 42120, 42121, 42122, 42123 }', added)
         self.assertIn(b'port { 42100, 42101, 42102, 42104, 42105, 42112, 42113 }', added)
         self.assertIn(b'port { 42103, 42106, 42107, 42108, 42109, 42110, 42111, 42114, 42115, 42116, 42117, 42118, 42119, 42120, 42121, 42122, 42123 }', added)

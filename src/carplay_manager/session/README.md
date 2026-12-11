@@ -311,8 +311,9 @@ with an 8 MiB bound. Authentication failures, queue overflow, EOF and selective
 TEARDOWN close only this channel, clear keys and leave iAP intact. Outbound
 replies use a bounded queue and nonblocking partial writes. No message bodies
 or keys are logged. The settings listener is covered by the reviewed PF
-profiles. USB currently has no corresponding pair-verify key source and is
-not claimed to support this socket.
+profiles. The USB adapter owns a separate IPv6 settings listener and feeds
+the same package parser directly; its record protection is not yet confirmed
+from an iPhone capture (see `../usb/airplay/README.md`).
 
 `sh scripts/test_airplay.sh` includes independent Python-cryptography wire
 vectors, fragmented records/packages, sequence echo, invalid sizes and tags,
@@ -323,7 +324,7 @@ repeated setup, seed reuse, selective TEARDOWN and continued iAP activity.
 These are host checks; phone/P5092 validation is still required.
 
 Not implemented: the Cinemo player, `setVideoPlaybackAllowed` events,
-overlay UI, the USB settings transport,
+overlay UI,
 `featuresEx`/`playbackCapabilities`, feature bit 35 and TLS-PSK, and reply
 bodies (`playbackInfo` shapes are unconfirmed). Nothing here was run on a
 phone or on P5092.

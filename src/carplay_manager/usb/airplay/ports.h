@@ -10,4 +10,5 @@
 #define CP_WIRED_AUDIO_ALT_CONTROL_PORT 42109u
 /* Type-103 buffered media TCP listener on the USB IPv6 link. */
 #define CP_WIRED_AUDIO_BUFFERED_DATA_PORT 42112u
+#define CP_WIRED_SETTINGS_PORT 42113u
 #endif

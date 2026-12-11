@@ -9,3 +9,4 @@ src/carplay_manager/airplay/plist.c
 src/carplay_manager/airplay/clock.c
 src/carplay_manager/airplay/setup.c
 src/carplay_manager/airplay/video_settings.c
+src/carplay_manager/airplay/settings_packages.c
