@@ -169,12 +169,19 @@ FilePlayer seek starts a directional scan. The stock OnlinePlayer instead
 clamps an absolute seek in seconds to the current entry's duration. Its
 Media DSI controller converts seconds to milliseconds for `setEntry`.
 The saved P5092 native Media image also implements absolute seek for the
-FilePlayer URL session in Playing and Seeking. DSI event 6 stores the
+FilePlayer URL session in Paused, Playing and Seeking. DSI event 6 stores the
 64-bit entry ID and millisecond position. The FilePlayer compares both
 words against its active URL entry and selected entry, rejects a negative
 or out-of-range position, and submits the position through its track wrapper
 to the Cinemo TrackPlaybackService SeekToTime job. The ID must come from the
 current native media entry. The Playback V2 item UUID has a separate namespace.
+The ID originates in native `CFPAbstractPlayerState::playTrack` at 0x304188.
+For the pending URL request (23), the branch at 0x30435c increments the
+64-bit value at native player +0x588 with carry. The track descriptor
+constructed at 0x263f00 receives this ID and the requested URL together;
+0x30427c submits it to the track wrapper. The saved diagnostic string confirms
+the pair: `new entry: id=%lli, url=%s`. This is a confirmed association point
+for a future bridge; the Java session cannot access it through its public API.
 The public FilePlayer session API exposes position and duration callbacks
 without that native entry ID. In the pinned Java image,
 `MediaDSIPlayerListener.updatePlayPosition(long,int,int,int)` retains the ID
@@ -197,6 +204,15 @@ preserved through the stock listener and serialized with session activation,
 before adding absolute seek. A Java generation counter alone cannot prove
 that an already arriving native update belongs to the new URL.
 
+DSI `requestFullyQualifiedName(entryID)` is not a usable FilePlayer URL lookup
+on this image. Its native entry point at 0x32c3b0 submits event 5 with the
+requested ID. Handler 0x323e1c dispatches state slot 0x64. All ten exported
+FilePlayer state vtables, including the abstract state, resolve that slot to
+the empty `bx lr` function at 0x33061c. Merely seeing this method in the DSI
+interface does not establish a response for a URL session. An implementation
+must preserve the ID/URL pair at its producer rather than infer it from this
+request or predict the counter in the client.
+
 `sh scripts/test_p5092_fileplayer.sh` checks the pinned stock JAR's ID forwarding,
 URL acknowledgement and deferred listener lookup with the host-only
 `VerifyP5092FilePlayerEntry`, then runs the stock lifecycle and prototype tests.
@@ -204,7 +220,8 @@ The verifier checks bytecode; it does not execute the DSI event dispatcher.
 
 `python3 -m tools.firmware.inspect_p5092_fileplayer_seek /path/to/eso/bin/apps/media`
 checks the pinned image and selected ARM instructions, virtual table entries
-and direct calls. The path runs from DSI `setEntry` at 0x32c288 through
+and direct calls, including native ID creation and the FilePlayer name-lookup
+handlers. The path runs from DSI `setEntry` at 0x32c288 through
 FilePlayer state dispatch at 0x323e54, its Playing handler at 0x303b24,
 track wrapper at 0x268940 and queued job at 0x1d6e6c, to the Cinemo
 track seek boundary at 0x4a1c5c. URL seek execution on a real decoder,
