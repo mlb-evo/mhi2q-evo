@@ -176,8 +176,31 @@ or out-of-range position, and submits the position through its track wrapper
 to the Cinemo TrackPlaybackService SeekToTime job. The ID must come from the
 current native media entry. The Playback V2 item UUID has a separate namespace.
 The public FilePlayer session API exposes position and duration callbacks
-without that native entry ID, so the prototype still needs a source of the
-ID associated with its own session before adding absolute seek.
+without that native entry ID. In the pinned Java image,
+`MediaDSIPlayerListener.updatePlayPosition(long,int,int,int)` retains the ID
+and converts position and positive duration from milliseconds to seconds.
+Its deferred runnable `$21` resolves `controller.getPlayerListener()` when
+it executes, then forwards `(entryID, positionSeconds, durationSeconds)`.
+`FilePlayerContent$1.updatePlayPosition(long,int,int)` drops the ID and calls
+the running job's `onUpdatePlayPosition(int,int)`. The state exposed to the
+public FilePlayer session therefore cannot supply the native ID.
+
+`FilePlayerContent.activate` replaces the controller's single player listener;
+installing another listener would displace stock handling. Its
+`responseSetPlaybackURL(String)` also discards the URL argument and only
+acknowledges the running job. Neither this acknowledgement nor the first
+position callback after opening a session establishes which URL owns the ID.
+In particular, resolving the listener at deferred execution does not bind
+that event to the listener or session active when it was queued.
+The prototype still needs an authoritative native entry-to-URL association,
+preserved through the stock listener and serialized with session activation,
+before adding absolute seek. A Java generation counter alone cannot prove
+that an already arriving native update belongs to the new URL.
+
+`sh scripts/test_p5092_fileplayer.sh` checks the pinned stock JAR's ID forwarding,
+URL acknowledgement and deferred listener lookup with the host-only
+`VerifyP5092FilePlayerEntry`, then runs the stock lifecycle and prototype tests.
+The verifier checks bytecode; it does not execute the DSI event dispatcher.
 
 `python3 -m tools.firmware.inspect_p5092_fileplayer_seek /path/to/eso/bin/apps/media`
 checks the pinned image and selected ARM instructions, virtual table entries
