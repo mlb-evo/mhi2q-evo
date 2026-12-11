@@ -59,6 +59,8 @@ public final class CarplayBus {
     /* commands Java -> hook (mirror bus_protocol.h) */
     public static final int EVT_TEL_LISTS = 0x0040;
     public static final int EVT_TEL_COMM = 0x0041;
+    public static final int EVT_PLAYBACK = 0x0050;
+    public static final int CMD_PLAYBACK_REPLY = 0x0118;
     public static final int CMD_TEL = 0x0117;
     public static final int CMD_SYNC_REQ       = 0x0100;   /* replay all sticky state       */
     public static final int CMD_MAP_ZOOM       = 0x0110;   /* signed BE32 MapScale steps    */
@@ -66,6 +68,9 @@ public final class CarplayBus {
 
     public interface Listener {
         void onFrame(int type, int flags, byte[] payload, int len);
+    }
+    public interface ScopedListener extends Listener {
+        void onFrame(int type, int flags, byte[] payload, int len, int generation);
     }
 
     private static final CarplayBus INSTANCE = new CarplayBus();
@@ -133,6 +138,9 @@ public final class CarplayBus {
     public boolean isConnected() {
         synchronized (lock) { return sock != null; }
     }
+    public int currentGeneration() {
+        synchronized (lock) { return sock != null ? connectionGeneration : -1; }
+    }
 
     /* ---- listeners ---- */
     public void on(int type, Listener l) {
@@ -146,12 +154,15 @@ public final class CarplayBus {
 
     /* ---- writer (Java -> hook) ---- */
     public boolean send(int type, int flags, byte[] payload, int len) {
+        return sendScoped(type, flags, payload, len, -1);
+    }
+    public boolean sendScoped(int type, int flags, byte[] payload, int len, int expectedGeneration) {
         if (len < 0 || len > MAX_PAYLOAD) return false;
         if (len > 0 && payload == null) return false;
 
         int seq, generation;
         synchronized (lock) {
-            if (out == null) {
+            if (out == null || (expectedGeneration != -1 && expectedGeneration != connectionGeneration)) {
                 Log.w(TAG, "send dropped (no connection) type=0x" + Integer.toHexString(type));
                 return false;
             }
@@ -418,7 +429,12 @@ public final class CarplayBus {
                     if (len < 0 || len > MAX_PAYLOAD) { Log.w(TAG, "bad len " + len); break; }
                     byte[] payload = (len > 0) ? new byte[len] : new byte[0];
                     if (len > 0) din.readFully(payload);
-                    dispatch(type, flags, payload, len);
+                    int generation;
+                    synchronized (lock) {
+                        if (sock != owned) break;
+                        generation = connectionGeneration;
+                    }
+                    dispatch(type, flags, payload, len, generation);
                 } catch (IOException e) {
                     if (running) Log.i(TAG, "reader closed: " + e.getMessage());
                     break;
@@ -433,14 +449,17 @@ public final class CarplayBus {
         }
     }
 
-    private void dispatch(int type, int flags, byte[] payload, int len) {
+    private void dispatch(int type, int flags, byte[] payload, int len, int generation) {
         if (type < 0 || type >= MAX_TYPES) { Log.w(TAG, "rx type 0x" + Integer.toHexString(type) + " oob"); return; }
         Listener l;
         synchronized (lock) { l = listeners[type]; }
         if (l == null) {
             return;
         }
-        try { l.onFrame(type, flags, payload, len); }
+        try {
+            if (l instanceof ScopedListener) ((ScopedListener) l).onFrame(type, flags, payload, len, generation);
+            else l.onFrame(type, flags, payload, len);
+        }
         catch (Throwable t) { Log.w(TAG, "listener 0x" + Integer.toHexString(type) + " threw: " + t); }
     }
 

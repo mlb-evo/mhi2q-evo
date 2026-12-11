@@ -7,6 +7,7 @@
 struct carplay_cluster;
 struct cp_nav_fix;
 struct iap2_phone_state;
+struct cp_playback_command;
 struct carplay_cluster *carplay_cluster_start(void);
 void carplay_cluster_stop(struct carplay_cluster *);
 void carplay_cluster_begin(struct carplay_cluster *);
@@ -18,4 +19,9 @@ void carplay_cluster_receive_lists(struct carplay_cluster *, const unsigned char
 size_t carplay_cluster_phone_command(struct carplay_cluster *, uint64_t now, int admitted,
                                      unsigned char *, size_t);
 void carplay_cluster_tick(struct carplay_cluster *, uint64_t now, const struct cp_nav_fix *);
+void carplay_cluster_playback_park(struct carplay_cluster *, int allowed);
+unsigned carplay_cluster_playback(struct carplay_cluster *, uint64_t key, uint64_t stream,
+                                  const struct cp_playback_command *, uint64_t now);
+unsigned carplay_cluster_playback_poll(struct carplay_cluster *, uint64_t key, uint64_t now);
+void carplay_cluster_playback_close(struct carplay_cluster *, uint64_t stream);
 #endif

@@ -1,7 +1,8 @@
 # P5092 native FilePlayer entry lookup
 
-This component contains a QNX preload candidate for the native `media` process.
-It is not included in the installation package and has not run on the HU.
+This component contains the QNX preload for the native `media` process.
+The full profile packages it through the reviewed complete MediaLauncher replacement.
+It has not run on the HU.
 The saved image is pinned by SHA-256 during preparation and SHA-512 at candidate
 startup. The installed `framework.json`, boot scripts and Media ELF are unchanged.
 
@@ -58,7 +59,7 @@ PYTHONPATH=build/host-python-deps python3 -m tools.firmware.emulate_p5092_media_
 
 Artifacts:
 
-- `build/p5092-media-hook/libcarplay_media.so`: preload candidate; not packaged.
+- `build/p5092-media-hook/libcarplay_media.so`: preload library installed under `/mnt/app/root/hooks/`.
 - `build/p5092-media-hook/p5092_media_gates.h`: generated build input only.
 - `build/p5092-fileplayer-entry-lookup/lookup.so`: research kernel build.
 - `build/p5092-fileplayer-entry-lookup/adapter-oracle.so`: emulator-only library
@@ -79,7 +80,7 @@ thread scheduling, native string lifetime and Java delivery remain unverified.
 The Java entry source and pinned stock callback seams now live in
 `java_patch/com/luka/carplay/playback/`; raw ingress retains the original request
 owner before dispatch, and a pre-play counter fence rejects old same-URL entries.
-Remaining integration: review a complete MediaLauncher configuration replacement,
-wire the player
-into Playback V2 and package the complete profile. The production capability still
-reports playback disallowed. This candidate alone does not enable playback or seek.
+The manager/HMI command bridge now instantiates the adapter on the stock Media
+dispatcher. Permission publication, display/audio validation and Playback V2
+responses remain outstanding. The production capability still reports playback
+disallowed; packaging alone does not establish working playback on hardware.

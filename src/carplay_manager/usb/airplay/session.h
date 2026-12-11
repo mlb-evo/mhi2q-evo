@@ -9,6 +9,7 @@
 #include "../../session/video.h"
 #include "../../session/streams.h"
 #include "../../session/session.h"
+#include "../../session/command.h"
 #include "../../profile/audio_feedback.h"
 #include "../../profile/hmi_platform.h"
 #include "../../session/hmi.h"
@@ -25,6 +26,10 @@ struct usb_airplay_platform {
     void (*withdraw)(void *);
     void *context;
     int (*bluetooth_handoff)(void *, const char *address);
+    unsigned (*playback)(void *, uint64_t key, uint64_t stream, const struct cp_playback_command *,
+                         uint64_t now);
+    unsigned (*playback_poll)(void *, uint64_t key, uint64_t now);
+    void (*playback_close)(void *, uint64_t stream);
 };
 /* Screen lane state lives in core.screen; the UUID comes from stream SETUP. */
 struct usb_airplay_screen {
@@ -41,6 +46,10 @@ struct usb_airplay_session {
     /* The event channel (shared queue model); it borrows the server's
      * event socket and is cleared at session stop. */
     struct cp_channel event;
+    unsigned playback_pending, playback_event;
+    struct ap_http_request playback_request;
+    uint64_t playback_key;
+    struct cp_playback_player player;
 };
 void usb_airplay_session_init(struct usb_airplay_session *);
 void usb_airplay_session_stop(struct usb_airplay_session *);

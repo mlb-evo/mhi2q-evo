@@ -1,0 +1,265 @@
+#include "playback_bus.h"
+#include "../airplay/http.h"
+#include <limits.h>
+#include <math.h>
+#include <pthread.h>
+#include <string.h>
+
+static const char url_http[] = "http://";
+static const char url_https[] = "https://";
+
+static pthread_mutex_t scope_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t next_scope;
+static uint64_t get64(const unsigned char *p) {
+    uint64_t v = 0;
+    for (unsigned i = 0; i < 8; i++) {
+        v = (v << 8) | p[i];
+    }
+    return v;
+}
+static void put64(unsigned char *p, uint64_t v) {
+    for (unsigned i = 0; i < 8; i++) {
+        p[7 - i] = (unsigned char)(v >> (i * 8));
+    }
+}
+static unsigned get32(const unsigned char *p) {
+    unsigned v = 0;
+    for (unsigned i = 0; i < 4; i++) {
+        v = (v << 8) | p[i];
+    }
+    return v;
+}
+static void put32(unsigned char *p, unsigned v) {
+    for (unsigned i = 0; i < 4; i++) {
+        p[3 - i] = (unsigned char)(v >> (i * 8));
+    }
+}
+static int send_frame(struct playback_bus *p, unsigned op, unsigned value,
+                      const unsigned char *text, size_t n, uint64_t serial) {
+    unsigned char frame[CPP_REQUEST_BYTES + CPP_URL_LIMIT] = {0};
+    if (n > CPP_URL_LIMIT) {
+        return 0;
+    }
+    put64(frame + CPP_SCOPE_OFFSET, p->scope);
+    put64(frame + CPP_SERIAL_OFFSET, serial);
+    put32(frame + CPP_OPCODE_OFFSET, op);
+    put32(frame + CPP_VALUE_OFFSET, value);
+    if (n) {
+        memcpy(frame + CPP_TEXT_OFFSET, text, n);
+    }
+    return cluster_bus_signal(p->bus, CPHB_EVT_PLAYBACK, frame, CPP_REQUEST_BYTES + n);
+}
+static void ack(void *context, const unsigned char *frame) {
+    struct playback_bus *p = context;
+    unsigned status = get32(frame + CPP_STATUS_OFFSET);
+    if (get64(frame) == p->scope && get64(frame + CPP_SERIAL_OFFSET) == 0 && status != CPP_OK) {
+        p->failed = 1;
+        return;
+    }
+    if (!p->pending || get64(frame) != p->scope || get64(frame + CPP_SERIAL_OFFSET) != p->pending ||
+        status > CPP_FORBIDDEN) {
+        return;
+    }
+    p->status = status == CPP_OK          ? AP_HTTP_RESPONSE_OK
+                : status == CPP_INVALID   ? AP_HTTP_RESPONSE_BAD_REQUEST
+                : status == CPP_FORBIDDEN ? AP_HTTP_RESPONSE_FORBIDDEN
+                                          : AP_HTTP_RESPONSE_UNAVAILABLE;
+    if (status == CPP_OK && p->operation == CPP_PREPARE && !p->opening) {
+        p->stream = p->pending_stream;
+    }
+    if (status == CPP_OK && p->operation == CPP_STOP && !p->opening) {
+        p->stream = 0;
+    }
+    p->done = 1;
+}
+void playback_bus_init(struct playback_bus *p, struct cluster_bus *b) {
+    memset(p, 0, sizeof(*p));
+    p->bus = b;
+    b->playback_context = p;
+    b->playback_reply = ack;
+}
+void playback_bus_reset(struct playback_bus *p) {
+    struct cluster_bus *b = p->bus;
+    if (p->scope && b->connected) {
+        (void)send_frame(p, CPP_END, 0, NULL, 0, 0);
+    }
+    playback_bus_init(p, b);
+}
+void playback_bus_park(struct playback_bus *p, int allowed) {
+    if (p->allowed != !!allowed) {
+        p->heartbeat = 0;
+    }
+    p->allowed = !!allowed;
+}
+void playback_bus_tick(struct playback_bus *p, uint64_t now) {
+    if (p->failed) {
+        p->failed = 0;
+        p->ready = 0;
+        p->status = AP_HTTP_RESPONSE_UNAVAILABLE;
+        if (p->pending) {
+            p->done = 1;
+        }
+        cluster_bus_session_reset(p->bus);
+    }
+    if (!p->bus->connected) {
+        p->ready = 0;
+        return;
+    }
+    if (p->connection != p->bus->connects && p->pending && !p->opening) {
+        p->status = AP_HTTP_RESPONSE_UNAVAILABLE;
+        p->done = 1;
+        p->ready = 0;
+        return;
+    }
+    if (p->connection != p->bus->connects) {
+        if (p->pending && !p->opening) {
+            p->status = AP_HTTP_RESPONSE_UNAVAILABLE;
+            p->done = 1;
+        }
+        pthread_mutex_lock(&scope_lock);
+        p->scope = next_scope == UINT64_MAX ? 0 : ++next_scope;
+        pthread_mutex_unlock(&scope_lock);
+        if (!p->scope) {
+            return;
+        }
+        p->connection = p->bus->connects;
+        p->ready = 0;
+        p->stream = 0;
+        p->opening = 1;
+        p->pending = ++p->serial;
+        p->done = 0;
+        p->deadline = now + CPP_ACK_TIMEOUT_MS;
+        (void)send_frame(p, CPP_OPEN, p->allowed, NULL, 0, p->pending);
+    }
+    if (p->opening && p->done) {
+        p->ready = p->status == AP_HTTP_RESPONSE_OK;
+        p->pending = p->opening = p->done = 0;
+        if (!p->ready) {
+            cluster_bus_session_reset(p->bus);
+        }
+    }
+    if (p->pending && now >= p->deadline) {
+        p->status = AP_HTTP_RESPONSE_UNAVAILABLE;
+        p->done = 1;
+        cluster_bus_session_reset(p->bus);
+    }
+    if ((p->ready || p->opening) && (!p->heartbeat || now >= p->heartbeat)) {
+        (void)send_frame(p, CPP_PERMISSION, p->allowed, NULL, 0, 0);
+        p->heartbeat = now + CPP_HEARTBEAT_MS;
+    }
+}
+unsigned playback_bus_poll(struct playback_bus *p, uint64_t key, uint64_t now) {
+    if (p->opening || !p->pending || p->key != key) {
+        return AP_HTTP_RESPONSE_UNAVAILABLE;
+    }
+    if (!p->done &&
+        (!p->bus->connected || p->connection != p->bus->connects || now >= p->deadline)) {
+        p->done = 1;
+        p->status = AP_HTTP_RESPONSE_UNAVAILABLE;
+        cluster_bus_session_reset(p->bus);
+    }
+    if (!p->done) {
+        return 0; /* internal pending, never an HTTP status */
+    }
+    unsigned status = p->status;
+    p->pending = p->done = 0;
+    return status;
+}
+static int number(const struct bp_view *v, unsigned dict, const char *key, double *out) {
+    unsigned object;
+    return bp_dict(v, dict, key, &object) && bp_number(v, object, out) && isfinite(*out);
+}
+static int milliseconds(const struct bp_view *v, unsigned dict, unsigned *out) {
+    double value, scale;
+    if (!number(v, dict, AP_PLAYBACK_TIME_VALUE, &value) ||
+        !number(v, dict, AP_PLAYBACK_TIME_SCALE, &scale) || value < 0 || scale <= 0) {
+        return 0;
+    }
+    double ms = value / scale * CPP_MILLIS_PER_SECOND;
+    if (!isfinite(ms) || ms < 0 || ms > INT_MAX) {
+        return 0;
+    }
+    *out = (unsigned)ms;
+    return 1;
+}
+unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t stream,
+                              const struct cp_playback_command *c, uint64_t now) {
+    if (p->pending && !p->opening) {
+        return playback_bus_poll(p, key, now);
+    }
+    if (!p->ready || !p->bus->connected || !p->scope || p->serial == UINT64_MAX) {
+        return AP_HTTP_RESPONSE_UNAVAILABLE;
+    }
+    const struct bp_view *v = &c->inner;
+    unsigned op, value = 0, object;
+    const unsigned char *url = NULL;
+    size_t n = 0;
+    switch (c->message) {
+    case AP_PLAYBACK_MESSAGE_INSERT_ITEM:
+        op = CPP_PREPARE;
+        if (!bp_dict(v, v->root, AP_PLAYBACK_FIELD_ITEM, &object) || !bp_dict_valid(v, object)) {
+            return AP_HTTP_RESPONSE_BAD_REQUEST;
+        }
+        unsigned item = object;
+        if (!bp_dict(v, item, AP_PLAYBACK_ITEM_URL, &object) ||
+            !bp_bytes(v, object, BP_ASCII_STRING, &url, &n) || !n || n > CPP_URL_LIMIT ||
+            !((n >= sizeof(url_http) && !memcmp(url, url_http, sizeof(url_http) - 1)) ||
+              (n >= sizeof(url_https) && !memcmp(url, url_https, sizeof(url_https) - 1)))) {
+            return AP_HTTP_RESPONSE_BAD_REQUEST;
+        }
+        for (size_t i = 0; i < n; i++) {
+            if (url[i] <= 0x20 || url[i] >= 0x7f) {
+                return AP_HTTP_RESPONSE_BAD_REQUEST;
+            }
+        }
+        if (bp_dict(v, item, AP_PLAYBACK_START_SECONDS, &object)) {
+            double seconds;
+            if (!bp_number(v, object, &seconds) || !isfinite(seconds) || seconds < 0 ||
+                seconds * CPP_MILLIS_PER_SECOND > INT_MAX) {
+                return AP_HTTP_RESPONSE_BAD_REQUEST;
+            }
+            value = (unsigned)(seconds * CPP_MILLIS_PER_SECOND);
+        } else if (bp_dict(v, item, AP_PLAYBACK_START_TIME, &object) &&
+                   !milliseconds(v, object, &value)) {
+            return AP_HTTP_RESPONSE_BAD_REQUEST;
+        }
+        break;
+    case AP_PLAYBACK_MESSAGE_SET_RATE: {
+        double rate;
+        if (!number(v, v->root, AP_PLAYBACK_RATE, &rate) || (rate != 0 && rate != 1)) {
+            return AP_HTTP_RESPONSE_BAD_REQUEST;
+        }
+        op = rate == 1 ? CPP_PLAY : CPP_PAUSE;
+        break;
+    }
+    case AP_PLAYBACK_MESSAGE_SEEK:
+        op = CPP_SEEK;
+        if (!bp_dict(v, v->root, AP_PLAYBACK_TIME, &object) || !milliseconds(v, object, &value)) {
+            return AP_HTTP_RESPONSE_BAD_REQUEST;
+        }
+        break;
+    case AP_PLAYBACK_MESSAGE_STOP:
+    case AP_PLAYBACK_MESSAGE_REMOVE_ITEM:
+        op = CPP_STOP;
+        break;
+    default:
+        return AP_HTTP_RESPONSE_UNAVAILABLE;
+    }
+    if (p->stream && p->stream != stream) {
+        return AP_HTTP_RESPONSE_UNAVAILABLE;
+    }
+    if ((op == CPP_PLAY || op == CPP_SEEK) && !p->allowed) {
+        return AP_HTTP_RESPONSE_FORBIDDEN;
+    }
+    p->pending_stream = stream;
+    p->operation = op;
+    p->key = key;
+    p->pending = ++p->serial;
+    p->deadline = now + CPP_ACK_TIMEOUT_MS;
+    p->done = 0;
+    if (!send_frame(p, op, value, url, n, p->pending)) {
+        p->pending = 0;
+        return AP_HTTP_RESPONSE_UNAVAILABLE;
+    }
+    return 0;
+}

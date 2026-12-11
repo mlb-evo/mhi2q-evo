@@ -7,6 +7,7 @@
 #include "../dsicarplay/dsicarplay_port.h"
 #include "../native_session.h"
 #include "../vehicle_provider.h"
+#include "../cluster/carplay_cluster.h"
 #include "../../common/async_log.h"
 #include "../profile/info.h"
 #include <errno.h>
@@ -27,6 +28,17 @@ struct cm_usb_runtime {
     unsigned epoch;
     uint64_t interface_deadline, interface_retry;
 };
+static unsigned playback(void *context, uint64_t key, uint64_t stream,
+                         const struct cp_playback_command *command, uint64_t now) {
+    return carplay_cluster_playback(((struct cm_usb_runtime *)context)->app.cluster, key, stream,
+                                    command, now);
+}
+static unsigned playback_poll(void *context, uint64_t key, uint64_t now) {
+    return carplay_cluster_playback_poll(((struct cm_usb_runtime *)context)->app.cluster, key, now);
+}
+static void playback_close(void *context, uint64_t stream) {
+    carplay_cluster_playback_close(((struct cm_usb_runtime *)context)->app.cluster, stream);
+}
 static int vehicle_identity(void *context, unsigned epoch, unsigned *engine) {
     struct cm_usb_runtime *r = context;
     uint64_t start = airplay_clock_now_ms();
@@ -83,6 +95,7 @@ static int bluetooth_handoff(void *context, const char *address) {
 }
 static void withdraw(void *context) {
     struct cm_usb_runtime *r = context;
+    carplay_cluster_playback_close(r->app.cluster, 0);
     cm_native_bluetooth_release(r->manager, r->epoch);
     pthread_mutex_lock(&r->manager->mutex);
     r->manager->wired_record_ready = 0;
@@ -118,7 +131,10 @@ static int authenticated(void *context, unsigned epoch) {
                                       .alive = alive,
                                       .withdraw = withdraw,
                                       .context = r,
-                                      .bluetooth_handoff = bluetooth_handoff};
+                                      .bluetooth_handoff = bluetooth_handoff,
+                                      .playback = playback,
+                                      .playback_poll = playback_poll,
+                                      .playback_close = playback_close};
     r->server.session.audio.focus = r->native.focus;
     cm_native_session_begin(&r->native, epoch);
     uint64_t now = airplay_clock_now_ms();

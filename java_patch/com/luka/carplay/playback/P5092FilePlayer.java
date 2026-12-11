@@ -44,6 +44,7 @@ public final class P5092FilePlayer {
     private String url;
     private Session session;
     private boolean wantsPlay;
+    private int startMs;
 
     public P5092FilePlayer(IMediaFilePlayerService service, Permission permission, EntrySource entries,
                     int audioConnection, int sessionType) {
@@ -57,10 +58,16 @@ public final class P5092FilePlayer {
     }
 
     public boolean prepare(String url) {
-        if (session != null || url == null || url.length() == 0) return false;
+        return prepare(url, 0);
+    }
+    public boolean prepare(String url, int positionMs) {
+        if (session != null || url == null || url.length() == 0 || positionMs < 0) return false;
         this.url = url;
+        startMs = positionMs;
         return true;
     }
+    public boolean isClosed() { return session == null; }
+    public boolean isBound() { return session != null && session.entry != null && session.entry.target != null; }
 
     /** True means the command was admitted. The stock jobs finish asynchronously. */
     public boolean setPlaying(boolean play) {
@@ -93,17 +100,19 @@ public final class P5092FilePlayer {
 
     /** Submission only. Native completion and stream seekability are asynchronous. */
     public boolean seekToSeconds(int seconds) {
+        return seekToMillis(seconds >= 0 && seconds <= MAX_SEEK_SECONDS ? seconds * MILLIS_PER_SECOND : -1);
+    }
+    public boolean seekToMillis(int positionMs) {
         if (!permission.allowed()) {
             stop();
             return false;
         }
         Session current = session;
-        if (seconds < 0 || seconds > MAX_SEEK_SECONDS || current == null
+        if (positionMs < 0 || current == null
                 || current.closing || !current.started || current.entry == null) return false;
         Entry entry = current.entry;
         if (!entry.valid || entry.target == null || !current.seekableState()
                 || !entries.isCurrent(entry)) return false;
-        int positionMs = seconds * MILLIS_PER_SECOND;
         if (entry.durationMs > 0 && positionMs > entry.durationMs) return false;
         try {
             entry.target.setEntry(entry.id, positionMs);
@@ -171,6 +180,7 @@ public final class P5092FilePlayer {
             }
             this.target = target;
             this.id = entryID;
+            owner.startPosition();
         }
 
         public void position(long entryID, int positionMs, int durationMs) {
@@ -204,6 +214,13 @@ public final class P5092FilePlayer {
             return state == IMediaPlayerSession.STATE_PLAYING
                 || state == IMediaPlayerSession.STATE_PAUSED
                 || state == IMediaPlayerSession.STATE_SEEKING;
+        }
+        void startPosition() {
+            if (startMs > 0 && seekableState() && entry != null && entry.target != null) {
+                int position = startMs;
+                startMs = 0;
+                if (!seekToMillis(position)) stop();
+            }
         }
 
         void startIfReady() {
@@ -259,6 +276,7 @@ public final class P5092FilePlayer {
         public void updateState(int state) {
             if (session != this || closing) return;
             this.state = state;
+            startPosition();
             if (started && !seekableState() && state != IMediaPlayerSession.STATE_READY
                     && entry != null) entry.unavailable();
         }

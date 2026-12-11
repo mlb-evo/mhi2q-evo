@@ -11,6 +11,7 @@
 #include "../session/video.h"
 #include "../session/hmi.h"
 #include "../session/request.h"
+#include "../session/command.h"
 #include "../session/io.h"
 #include "../session/profile.h"
 #include "../session/buffered.h"
@@ -63,6 +64,11 @@ struct receiver {
     unsigned input_send_calls, input_send_eagain;
     /* Transport-independent session state (session engine step 1). */
     struct cp_session core;
+    unsigned playback_pending;
+    struct cp_channel *playback_channel;
+    struct ap_http_request playback_request;
+    uint64_t playback_key;
+    struct cp_playback_player player;
     struct dm_configuration info_configuration;
     unsigned info_cluster;
     char info_bluetooth_id[DM_CONFIG_BT_BYTES];

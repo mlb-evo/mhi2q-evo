@@ -36,6 +36,9 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
     public interface Target {
         DSIMediaPlayer carplayTarget();
     }
+    public interface MediaOwner {
+        DispatcherBase carplayDispatcher();
+    }
 
     private static final class Request {
         final IMediaFileSessionPlayer player;

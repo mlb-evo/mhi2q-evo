@@ -42,6 +42,7 @@ src/carplay_manager/session/buffered.c
 src/carplay_manager/native_session.c
 src/carplay_manager/telephony/phone_lists.c
 src/carplay_manager/cluster/carplay_cluster.c
+src/carplay_manager/cluster/playback_bus.c
 src/carplay_manager/telephony/carplay_phone.c
 src/carplay_manager/navigation/map_match.c
 src/carplay_manager/navigation/stock_psf.c

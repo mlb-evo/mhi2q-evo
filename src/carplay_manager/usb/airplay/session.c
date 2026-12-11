@@ -69,6 +69,7 @@ static void retire_commands(struct usb_airplay_session *s) {
 }
 void usb_airplay_session_stop(struct usb_airplay_session *s) {
     retire_commands(s);
+    s->playback_pending = 0;
     usb_airplay_settings_stop(&s->settings);
     usb_airplay_audio_stop(&s->audio, airplay_clock_now_ms());
     cp_session_screens_end(&s->core, 0, airplay_clock_now_ms());
@@ -475,8 +476,33 @@ static unsigned settings_open(void *owner, const struct ap_setup_descriptor *d,
 static void settings_close(void *owner) {
     usb_airplay_settings_close(&((struct usb_airplay_session *)owner)->settings);
 }
+static unsigned playback_message(void *context, uint64_t stream,
+                                 const struct cp_playback_command *command) {
+    struct wired_request *r = context;
+    struct usb_airplay_session *s = r->session;
+    if (s->playback_pending || s->playback_key == UINT64_MAX) {
+        return AP_HTTP_RESPONSE_UNAVAILABLE;
+    }
+    uint64_t key = ++s->playback_key;
+    unsigned status = s->platform.playback
+                          ? s->platform.playback(s->platform.context, key, stream, command, r->now)
+                          : AP_HTTP_RESPONSE_UNAVAILABLE;
+    if (!status) {
+        s->playback_pending = 1;
+        s->playback_event = !r->control;
+        s->playback_request = *r->request;
+    }
+    return status;
+}
+static void playback_closed(void *owner, uint64_t stream) {
+    struct usb_airplay_session *s = owner;
+    if (s->platform.playback_close) {
+        s->platform.playback_close(s->platform.context, stream);
+    }
+}
 static struct cp_session_port session_port(struct wired_request *r) {
     struct usb_airplay_session *s = r->session;
+    s->player = (struct cp_playback_player){r, playback_message};
     return (struct cp_session_port){.context = r,
                                     .owner = s,
                                     .reply = port_reply,
@@ -502,7 +528,9 @@ static struct cp_session_port session_port(struct wired_request *r) {
                                     .setup_capacity = CP_SETUP_PENDING_STREAMS,
                                     .stream_open = stream_open,
                                     .settings_open = settings_open,
-                                    .settings_close = settings_close};
+                                    .settings_close = settings_close,
+                                    .player = &s->player,
+                                    .playback_closed = playback_closed};
 }
 static int buffered_answer(struct wired_request *r, enum cp_buffered_result rc) {
     const struct cp_buffered *b = &r->session->audio.buffered;
@@ -561,6 +589,16 @@ int usb_airplay_session_request(struct usb_airplay_session *s, struct usb_airpla
         return 1;
     }
     request.request = q;
+    if (s->playback_pending && !s->playback_event) {
+        unsigned status = s->platform.playback_poll
+                              ? s->platform.playback_poll(s->platform.context, s->playback_key, now)
+                              : AP_HTTP_RESPONSE_UNAVAILABLE;
+        if (!status) {
+            return 1;
+        }
+        s->playback_pending = 0;
+        return port_reply(&request, status, NULL, NULL, 0);
+    }
     int buffered = wired_buffered(&request, body);
     if (buffered >= 0) {
         return buffered;
@@ -663,6 +701,17 @@ int usb_airplay_session_tick(struct usb_airplay_session *s, struct usb_airplay_c
     }
     /* The channel borrows the server's event socket. */
     s->event.fd = event_fd;
+    if (s->playback_pending && s->playback_event) {
+        unsigned status = s->platform.playback_poll
+                              ? s->platform.playback_poll(s->platform.context, s->playback_key, now)
+                              : AP_HTTP_RESPONSE_UNAVAILABLE;
+        if (status) {
+            s->playback_pending = 0;
+            if (!cp_channel_reply(&s->event, &s->playback_request, status, NULL, NULL, 0)) {
+                return event_failure(s, "playback_reply", 0);
+            }
+        }
+    }
     int error = 0;
     enum cp_io io;
     if (cp_channel_pending(&s->event) &&
@@ -682,12 +731,15 @@ int usb_airplay_session_tick(struct usb_airplay_session *s, struct usb_airplay_c
         /* As on WLAN, the event channel acknowledges everything but
          * /command, which goes through the shared engine. */
         struct wired_request request = {s, "event", NULL, {0}, &q, NULL, NULL, NULL, now, NULL};
+        const struct cp_playback_player player = {&request, playback_message};
         const struct cp_session_port request_port = {.context = &request,
                                                      .owner = s,
                                                      .reply = event_reply,
                                                      .command = &command_policy,
                                                      .hmi = &s->platform.hmi,
-                                                     .channel = "event"};
+                                                     .channel = "event",
+                                                     .player = &player,
+                                                     .playback_closed = playback_closed};
         if (!cp_session_event_request(&s->core, &s->event, &request_port, &q,
                                       s->event.input + q.head)) {
             return event_failure(s, "dispatch", q.response);

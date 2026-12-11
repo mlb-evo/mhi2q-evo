@@ -79,6 +79,16 @@ def known_builds(current):
             entry = json.loads(path.read_text())
             # Older entries may list targets the profile no longer touches.
             names = {name for name, _, _ in single.TARGETS}
+            # The reviewed profile addition was untouched by every older build:
+            # stock MediaLauncher plus an absent preload. Require the complete
+            # previous target inventory, never fill arbitrary missing entries.
+            import single_profile_history as history
+            prior = {name for name, _, _ in history.PRE_MEDIA_TARGETS}
+            added = names - prior
+            if prior <= set(entry['cksums']) and added == {'medialauncher.json', 'libcarplay_media.so'}:
+                from media_preload_bundle import STOCK_CKSUM
+                entry['cksums'].setdefault('medialauncher.json', STOCK_CKSUM + '\n')
+                entry['cksums'].setdefault('libcarplay_media.so', 'absent\n')
             if entry['id'] != current and names <= set(entry['cksums']):
                 entry['cksums'] = {name: entry['cksums'][name] for name in sorted(names)}
                 entries.append(entry)

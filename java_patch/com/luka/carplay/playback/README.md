@@ -3,9 +3,13 @@
 `P5092FilePlayer` owns one stock FilePlayer session. `NativeEntrySource` connects
 its seek capability to the physical DSI controller through the pinned seams in
 `tools/java_patch/PatchFilePlayerEntry.java`. Both are compiled into the Java
-patch. They are not yet instantiated by Playback V2: the manager/HMI command
-bridge, Media preload packaging, display/audio validation and Park permission
-publication remain outstanding. Playback still reports disallowed.
+patch. `PlaybackModule` instantiates them through the stock Media dispatcher.
+The manager uses scoped CPHB requests with deferred acknowledgments for URL,
+play/pause, seek and stop. Park loss, lease expiry and connection replacement
+close the owned session. Acknowledgment means command admission, not decoding.
+The full profile packages the native Media preload. Display/audio validation,
+Playback V2 responses and Park permission publication remain outstanding.
+Playback still reports disallowed.
 
 All adapter calls and lifecycle callbacks belong to the stock Media dispatcher.
 The stock service owns attach, audio acquisition, URL jobs, detach and restoration

@@ -14,15 +14,17 @@ public final class PatchFilePlayerEntry implements Opcodes {
     static final String SESSION = CONTENT + "$SessionPlayer";
     static final String CONTROLLER = BASE + "dsi/media/MediaDSIPlayerControllerImpl";
     static final String LISTENER = BASE + "dsi/media/MediaDSIPlayerListener";
+    static final String SERVICE = BASE + "content/media/fileplayer/FilePlayerController";
     static final String HELPER = "com/luka/carplay/playback/NativeEntrySource";
     static final String DSI = "Lorg/dsi/ifc/media/DSIMediaPlayer;";
     static final String DISPATCHER = "Lde/esolutions/fw/util/commons/job/DispatcherBase;";
-    static final String[] OWNERS = {CONTENT, SESSION, CONTROLLER, LISTENER};
+    static final String[] OWNERS = {CONTENT, SESSION, CONTROLLER, LISTENER, SERVICE};
     static final String[] HASHES = {
         "367b3a965fafcdeb8ba080f7de277d4df77167b19a745f51b1bf60224b60cad1",
         "400f10ccdb1ffc4f3d67766334c547193923e9cdff13b7149949b4fae81e1ccf",
         "5dd96a4f5807396122e8eae4e352c12b5c3761c3a893e06d3e0d3e8bb123b487",
-        "a3fc515e6aef4ca287842ee0757a114f7c1e1cdf180a68a9bd6f154392df67b6"
+        "a3fc515e6aef4ca287842ee0757a114f7c1e1cdf180a68a9bd6f154392df67b6",
+        "8c992d569fa3ef1f3a5de3590b04e2b51ab69ec8ef324a01da61600c5265cc44"
     };
 
     static MethodNode method(ClassNode cls, String name, String desc) {
@@ -53,7 +55,12 @@ public final class PatchFilePlayerEntry implements Opcodes {
             hash.append(String.format("%02x", b & 255));
         if (!HASHES[index].equals(hash.toString()))
             throw new IllegalArgumentException("Unreviewed P5092 class " + cls.name);
-        if (CONTENT.equals(cls.name)) {
+        if (SERVICE.equals(cls.name)) {
+            cls.interfaces.add(HELPER + "$MediaOwner");
+            MethodNode m = getter(cls, "carplayDispatcher", DISPATCHER);
+            m.instructions.add(new FieldInsnNode(GETFIELD, SERVICE, "mediaDispatcher", DISPATCHER));
+            m.instructions.add(new InsnNode(ARETURN));
+        } else if (CONTENT.equals(cls.name)) {
             MethodNode m = getter(cls, "carplayController", "Ljava/lang/Object;");
             m.instructions.add(new FieldInsnNode(GETFIELD, CONTENT, "dsiPlayer",
                 "L" + BASE + "dsi/media/IMediaDSIPlayerController;"));

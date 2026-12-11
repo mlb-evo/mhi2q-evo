@@ -168,6 +168,9 @@ static unsigned lane_close(void *context, int lane, uint64_t type) {
         }
         uint64_t id = c->session->playback.stream[lane - PLAYBACK_LANE].stream_id;
         unsigned active = cp_playback_close(&c->session->playback, id);
+        if (active && p->playback_closed) {
+            p->playback_closed(p->owner, id);
+        }
         cp_log_printf("playback_stream=closed stream_id=%llu reason=peer_stream_teardown\n",
                       (unsigned long long)id);
         return active;
@@ -291,8 +294,9 @@ int cp_session_command(struct cp_session *s, const struct cp_session_port *p,
                           AP_HTTP_RESPONSE_NOT_FOUND);
             return reply(p, AP_HTTP_RESPONSE_NOT_FOUND);
         }
-        return reply(
-            p, cp_playback_command_dispatch(body, q->body, q->stream_id, p->player, p->channel));
+        unsigned status =
+            cp_playback_command_dispatch(body, q->body, q->stream_id, p->player, p->channel);
+        return status ? reply(p, status) : 1; /* backend owns the deferred reply */
     }
     return reply(p, cp_command_dispatch(body, q->body, p->command, p->hmi, p->channel, p->context));
 }

@@ -1,0 +1,216 @@
+package com.luka.carplay.playback;
+
+import com.luka.carplay.bus.CarplayBus;
+import de.audi.atip.audio.AudioConnection;
+import de.audi.atip.interapp.media.IMediaFilePlayerService;
+import de.audi.atip.interapp.media.IMediaFilePlayerSession;
+import de.esolutions.fw.util.commons.job.DispatcherBase;
+
+/** Bounded actor. All FilePlayer operations execute on its stock Media dispatcher. */
+public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092FilePlayer.Permission {
+    public interface Peer {
+        int generation();
+        boolean reply(int generation, byte[] payload);
+    }
+    public interface Clock { long now(); }
+    private static final int QUEUE_LIMIT = 16;
+    private static final int CLOSE_TIMEOUT_MS = 5500;
+    private final Object lock = new Object();
+    private final DispatcherBase dispatcher;
+    private final Peer peer;
+    private final Clock clock;
+    private final P5092FilePlayer player;
+    private final Request[] queue = new Request[QUEUE_LIMIT];
+    private int count, generation = -1, playerGeneration = -1;
+    private long scope, playerScope, heartbeat, lastSerial, playDeadline;
+    private boolean permitted, queued, closing;
+    private volatile boolean closed;
+    private Request pending;
+    private long pendingDeadline;
+
+    private static final class Request {
+        int generation, opcode, value;
+        long scope, serial;
+        String url;
+    }
+
+    public PlaybackEndpoint(IMediaFilePlayerService service, DispatcherBase dispatcher,
+                            P5092FilePlayer.EntrySource entries, Peer peer, Clock clock) {
+        this.dispatcher = dispatcher; this.peer = peer; this.clock = clock;
+        player = new P5092FilePlayer(service, this, entries,
+            AudioConnection.FILE_PLAYER_BORDBOOK, IMediaFilePlayerSession.TYPE_BOARDBOOK);
+    }
+    public boolean isClosed() { return closed; }
+    public boolean isClosing() { synchronized (lock) { return closing; } }
+    public boolean allowed() {
+        synchronized (lock) {
+            long now = clock.now();
+            return !closing && permitted && scope != 0 && playerScope == scope
+                && playerGeneration == generation
+                && peer.generation() == generation && now >= heartbeat
+                && now - heartbeat < PlaybackWire.LEASE_MS;
+        }
+    }
+    public void close() {
+        synchronized (lock) { closing = true; permitted = false; }
+        pulse();
+    }
+    public void onFrame(int type, int flags, byte[] data, int length) {
+        // A playback frame without its socket generation has no authority.
+    }
+    public void onFrame(int type, int flags, byte[] data, int length, int connection) {
+        if (type != CarplayBus.EVT_PLAYBACK || flags != CarplayBus.FLAG_BINARY || data == null
+                || length < PlaybackWire.REQUEST_BYTES || length > PlaybackWire.REQUEST_BYTES + PlaybackWire.URL_LIMIT
+                || length != data.length || connection != peer.generation()) return;
+        Request request = new Request();
+        request.generation = connection;
+        request.scope = PlaybackWire.get64(data, PlaybackWire.SCOPE);
+        request.serial = PlaybackWire.get64(data, PlaybackWire.SERIAL);
+        request.opcode = PlaybackWire.get32(data, PlaybackWire.OPCODE);
+        request.value = PlaybackWire.get32(data, PlaybackWire.VALUE);
+        if (request.scope == 0) return;
+        boolean valid = request.opcode >= PlaybackWire.OPEN && request.opcode <= PlaybackWire.END
+            && request.value >= 0;
+        if (request.opcode == PlaybackWire.PREPARE) {
+            try {
+                for (int i = PlaybackWire.TEXT; i < length; i++)
+                    if (data[i] <= 0x20 || data[i] >= 0x7f) valid = false;
+                request.url = new String(data, PlaybackWire.TEXT, length - PlaybackWire.TEXT, "US-ASCII");
+                valid &= (request.url.startsWith("http://") && request.url.length() > 7)
+                    || (request.url.startsWith("https://") && request.url.length() > 8);
+            } catch (Exception failure) { valid = false; }
+        } else valid &= length == PlaybackWire.REQUEST_BYTES;
+        if (request.opcode == PlaybackWire.OPEN || request.opcode == PlaybackWire.PERMISSION)
+            valid &= request.value <= 1;
+        else if (request.opcode != PlaybackWire.SEEK && request.opcode != PlaybackWire.PREPARE)
+            valid &= request.value == 0;
+        if (!valid) { answer(request, PlaybackWire.INVALID); return; }
+        if (request.serial == 0 && request.opcode != PlaybackWire.PERMISSION && request.opcode != PlaybackWire.END) return;
+        synchronized (lock) {
+            if (closing) return;
+            if (request.opcode == PlaybackWire.OPEN) {
+                // Revoke old queued commands and native callbacks before owner dispatch.
+                if (scope != request.scope || generation != connection) {
+                    for (int i = 0; i < count; i++) queue[i] = null;
+                    count = 0;
+                }
+                scope = request.scope; generation = connection;
+                permitted = request.value == 1; heartbeat = clock.now();
+            } else if (scope != request.scope || generation != connection) return;
+            if (request.opcode == PlaybackWire.PERMISSION) {
+                if (request.serial != 0) { answer(request, PlaybackWire.INVALID); return; }
+                permitted = request.value == 1; heartbeat = clock.now();
+                pulse(); return;
+            }
+            if (request.serial == 0 && request.opcode != PlaybackWire.END) return;
+            if (count == QUEUE_LIMIT) {
+                permitted = false;
+                answer(request, PlaybackWire.UNAVAILABLE);
+                closing = true;
+            } else queue[count++] = request;
+        }
+        pulse();
+    }
+    private void answer(Request request, int status) {
+        if (request.serial != 0 && request.generation == peer.generation())
+            peer.reply(request.generation, PlaybackWire.reply(request.scope, request.serial, status));
+    }
+    private boolean current(Request request) {
+        synchronized (lock) {
+            return !closing && request.scope == scope && request.generation == generation
+                && request.generation == peer.generation();
+        }
+    }
+    public void pulse() {
+        synchronized (lock) {
+            if (closed || queued) return;
+            queued = true;
+        }
+        try {
+            dispatcher.execute(new Runnable() { public void run() { step(); } });
+        } catch (RuntimeException failure) {
+            synchronized (lock) { queued = false; permitted = false; closing = true; }
+        }
+    }
+    private void failedScope() {
+        synchronized (lock) {
+            permitted = false;
+            if (scope != 0) peer.reply(generation, PlaybackWire.reply(scope, 0, PlaybackWire.UNAVAILABLE));
+            scope = 0;
+            for (int i = 0; i < count; i++) queue[i] = null;
+            count = 0;
+        }
+        pending = null; playDeadline = 0;
+        try { player.stop(); } catch (RuntimeException retryOnOwnerTick) { }
+    }
+    private void step() {
+        try {
+            long now = clock.now();
+            boolean lost;
+            synchronized (lock) {
+                lost = closing || (scope != 0 && (peer.generation() != generation
+                    || now < heartbeat || now - heartbeat >= PlaybackWire.LEASE_MS));
+            }
+            if (lost) {
+                failedScope();
+                synchronized (lock) { if (closing && player.isClosed()) closed = true; }
+                return;
+            }
+            if (!allowed()) player.permissionChanged();
+            if (playDeadline != 0 && (now >= playDeadline || now < playDeadline - CLOSE_TIMEOUT_MS)) {
+                if (!player.isBound()) { failedScope(); return; }
+                playDeadline = 0;
+            }
+            if (pending != null && !current(pending)) { player.stop(); pending = null; }
+            if (pending == null) {
+                synchronized (lock) {
+                    if (count != 0) {
+                        pending = queue[0];
+                        System.arraycopy(queue, 1, queue, 0, --count);
+                        queue[count] = null;
+                        pendingDeadline = now + CLOSE_TIMEOUT_MS;
+                    }
+                }
+            }
+            if (pending == null || !current(pending)) return;
+            Request request = pending;
+            if (request.opcode == PlaybackWire.OPEN
+                    && (request.scope != playerScope || request.generation != playerGeneration))
+                lastSerial = 0;
+            if (request.serial != 0 && lastSerial != 0
+                    && (request.serial ^ Long.MIN_VALUE) <= (lastSerial ^ Long.MIN_VALUE)) {
+                answer(request, PlaybackWire.INVALID); pending = null; return;
+            }
+            int status = PlaybackWire.OK;
+            if (request.opcode == PlaybackWire.OPEN || request.opcode == PlaybackWire.PREPARE
+                    || request.opcode == PlaybackWire.STOP || request.opcode == PlaybackWire.END) {
+                player.stop();
+                playDeadline = 0;
+                if (!player.isClosed()) {
+                    if (now >= pendingDeadline) { answer(request, PlaybackWire.UNAVAILABLE); failedScope(); }
+                    return;
+                }
+                synchronized (lock) { playerScope = request.scope; playerGeneration = request.generation; }
+                if (request.opcode == PlaybackWire.PREPARE && !player.prepare(request.url, request.value))
+                    status = PlaybackWire.UNAVAILABLE;
+                if (request.opcode == PlaybackWire.END) {
+                    synchronized (lock) { permitted = false; scope = 0; }
+                }
+            } else if (request.opcode == PlaybackWire.PLAY || request.opcode == PlaybackWire.PAUSE) {
+                boolean play = request.opcode == PlaybackWire.PLAY;
+                if (!player.setPlaying(play)) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
+                else if (play) playDeadline = now + CLOSE_TIMEOUT_MS;
+            } else if (request.opcode == PlaybackWire.SEEK) {
+                if (!player.seekToMillis(request.value)) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
+            }
+            lastSerial = request.serial;
+            answer(request, status);
+            pending = null;
+        } catch (RuntimeException failure) {
+            if (pending != null) answer(pending, PlaybackWire.UNAVAILABLE);
+            failedScope();
+        } finally {
+            synchronized (lock) { queued = false; }
+        }
+    }
+}

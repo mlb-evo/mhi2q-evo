@@ -134,7 +134,9 @@ int cluster_bus_publish(struct cluster_bus *b, unsigned type, const void *payloa
     return 1;
 }
 int cluster_bus_signal(struct cluster_bus *b, unsigned type, const void *payload, size_t n) {
-    if (type != CPHB_EVT_GUIDANCE_ALIVE || n != CPHB_GUIDANCE_ALIVE_BYTES) {
+    if (!((type == CPHB_EVT_GUIDANCE_ALIVE && n == CPHB_GUIDANCE_ALIVE_BYTES) ||
+          (type == CPHB_EVT_PLAYBACK && n >= CPP_REQUEST_BYTES &&
+           n <= CPP_REQUEST_BYTES + CPP_URL_LIMIT))) {
         return 0;
     }
     return enqueue(b, type, CPHB_FLAG_BINARY, payload, n);
@@ -228,11 +230,14 @@ static void read_commands(struct cluster_bus *b, uint64_t now) {
         for (size_t at = 0; at < (size_t)n;) {
             if (b->skip) {
                 size_t take = (size_t)n - at < b->skip ? (size_t)n - at : b->skip;
-                if (b->command_type == CPHB_CMD_TEL) {
+                if (b->command_type == CPHB_CMD_TEL || b->command_type == CPHB_CMD_PLAYBACK_REPLY) {
                     memcpy(b->command + b->command_used, buffer + at, take);
                     b->command_used += (unsigned)take;
                 }
                 b->skip -= (uint32_t)take;
+                if (!b->skip && b->command_type == CPHB_CMD_PLAYBACK_REPLY && b->playback_reply) {
+                    b->playback_reply(b->playback_context, b->command);
+                }
                 if (!b->skip && b->command_type == CPHB_CMD_TEL &&
                     b->phone_command_count < CPHB_PHONE_QUEUE_LIMIT) {
                     unsigned slot = b->phone_command_count++;
@@ -255,7 +260,8 @@ static void read_commands(struct cluster_bus *b, uint64_t now) {
                 disconnect(b, "bad_frame", now);
                 return;
             }
-            b->command_type = type == CPHB_CMD_TEL && length == CPHB_PHONE_COMMAND_BYTES &&
+            b->command_type = ((type == CPHB_CMD_TEL && length == CPHB_PHONE_COMMAND_BYTES) ||
+                               (type == CPHB_CMD_PLAYBACK_REPLY && length == CPP_REPLY_BYTES)) &&
                                       b->header[CPHB_FLAGS_OFFSET] == CPHB_FLAG_BINARY &&
                                       !b->header[CPHB_RESERVED_OFFSET]
                                   ? type

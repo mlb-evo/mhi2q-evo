@@ -97,8 +97,9 @@ int receiver_listen_on(struct receiver *r, unsigned *port, int udp, unsigned req
     struct sockaddr_in a;
     socklen_t n = sizeof(a);
     int fd = socket(AF_INET, udp ? SOCK_DGRAM : SOCK_STREAM, 0);
-    if (fd < 0)
+    if (fd < 0) {
         return -1;
+    }
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
     a.sin_addr = r->bind_address;
@@ -125,8 +126,9 @@ int receiver_listen_on(struct receiver *r, unsigned *port, int udp, unsigned req
     return fd;
 }
 static void close_fd(int *fd) {
-    if (*fd >= 0)
+    if (*fd >= 0) {
         close(*fd);
+    }
     *fd = -1;
 }
 static void channel_clear(struct cp_channel *c) {
@@ -146,21 +148,27 @@ static const char *diagnostic_method(const struct ap_http_request *q) {
     static const char *const names[] = {"GET",           AP_HTTP_METHOD_POST, "SETUP",
                                         "RECORD",        "TEARDOWN",          "OPTIONS",
                                         "GET_PARAMETER", "SET_PARAMETER"};
-    if (q->response)
+    if (q->response) {
         return "reply";
-    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
-        if (!strcmp(q->method, names[i]))
+    }
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        if (!strcmp(q->method, names[i])) {
             return names[i];
+        }
+    }
     return "other";
 }
 static const char *diagnostic_route(const struct ap_http_request *q) {
     static const char *const names[] = {"/info",       WC_PATH,        WFB_PATH,
                                         "/pair-setup", "/pair-verify", "/auth-setup"};
-    if (q->response)
+    if (q->response) {
         return "reply_status";
-    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
-        if (!strcmp(q->path, names[i]))
+    }
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        if (!strcmp(q->path, names[i])) {
             return names[i];
+        }
+    }
     return !strncmp(q->path, "rtsp://", sizeof("rtsp://") - 1) ? "rtsp_session" : "other";
 }
 static void channel_history_add(struct cp_channel *c, const struct ap_http_request *q,
@@ -300,12 +308,14 @@ static int receive_iap(void *opaque, const unsigned char *p, size_t n) {
     unsigned before = r->app.messages;
     int ok = wlan_iap2_tunnel_feed(&r->app, p, n, airplay_clock_now_ms());
     network_iap_diagnostic(r, "receive");
-    if (r->app.messages != before)
+    if (r->app.messages != before) {
         cp_log_printf("network_iap_csm count=%u last_id=0x%04x\n", r->app.messages,
                       r->app.last_message);
-    if (!ok)
+    }
+    if (!ok) {
         cp_log_printf("network_iap_error=%u name=%s\n", wlan_iap2_tunnel_error_code(&r->app),
                       wlan_iap2_tunnel_failure_name(&r->app));
+    }
     return ok;
 }
 /* IDs remain reserved after lane teardown, until the verified key epoch ends. */
@@ -399,16 +409,20 @@ static void session_release(struct receiver *r, unsigned keep) {
     wireless_audio_close(r, RX_AUDIO_MEDIA, CP_AUDIO_CLOSE_OTHER, "control_session_end");
     wireless_audio_service_stop(r);
     wireless_video_close(r);
-    if (r->data_opened)
+    if (r->data_opened) {
         cp_log_printf(
             "network_iap_end identified=%u authenticated=%u subscriptions=%u ready=%u error=%u "
             "partial=%lu\n",
             r->app.core.identify_accepted, r->app.core.auth_success, r->app.scheduler.subscriptions,
             r->app.ready, wlan_iap2_tunnel_error_code(&r->app),
             (unsigned long)(r->app.core.used + r->app.core.csm_used));
-    if (r->mfi_active)
+    }
+    if (r->mfi_active) {
         mfi_auth_job_cancel(&r->mfi_job);
+    }
     carplay_coverart_reset(r->coverart);
+    r->playback_pending = 0;
+    carplay_cluster_playback_close(r->cluster, 0);
     if (r->data_opened) {
         carplay_cluster_reset(r->cluster, "disconnect");
     }
@@ -509,8 +523,9 @@ int receiver_video_ipc_progress(void *context) {
 }
 static int reply_plist(struct receiver *r, const struct ap_http_request *q, int root) {
     size_t n;
-    if (root < 0 || !bp_finish(&r->writer, (unsigned)root, &n))
+    if (root < 0 || !bp_finish(&r->writer, (unsigned)root, &n)) {
         return RX_FAIL("validation_or_state");
+    }
     return response(&r->control, q, 200, "application/x-apple-binary-plist", r->writer.bytes, n);
 }
 static void close_data(void *owner, uint64_t type);
@@ -537,17 +552,20 @@ static void session_feature_diagnostic(const char *stage, const char *field,
             invalid++;
             continue;
         }
-        for (j = 0; j < sizeof(known) / sizeof(known[0]); j++)
+        for (j = 0; j < sizeof(known) / sizeof(known[0]); j++) {
             if (size == strlen(known[j]) && !memcmp(text, known[j], size)) {
                 present[j]++;
                 break;
             }
-        if (j == sizeof(known) / sizeof(known[0]))
+        }
+        if (j == sizeof(known) / sizeof(known[0])) {
             unknown++;
+        }
     }
-    for (j = 0; j < sizeof(known) / sizeof(known[0]); j++)
+    for (j = 0; j < sizeof(known) / sizeof(known[0]); j++) {
         cp_log_printf("session_feature stage=%s field=%s name=%s count=%u\n", stage, field,
                       known[j], present[j]);
+    }
     cp_log_printf("session_feature_other stage=%s field=%s unknown=%u invalid=%u\n", stage, field,
                   unknown, invalid);
 }
@@ -555,12 +573,15 @@ static int feature_offered(const struct bp_view *v, const char *name) {
     unsigned array, count, obj;
     const unsigned char *text;
     size_t size;
-    if (!bp_dict(v, v->root, "features", &array) || !bp_array_count(v, array, &count))
+    if (!bp_dict(v, v->root, "features", &array) || !bp_array_count(v, array, &count)) {
         return 0;
-    for (unsigned i = 0; i < count; i++)
+    }
+    for (unsigned i = 0; i < count; i++) {
         if (bp_array_at(v, array, i, &obj) && bp_bytes(v, obj, BP_ASCII_STRING, &text, &size) &&
-            size == strlen(name) && !memcmp(text, name, size))
+            size == strlen(name) && !memcmp(text, name, size)) {
             return 1;
+        }
+    }
     return 0;
 }
 /* Log allowlisted structure only: never dump a peer plist or arbitrary values. */
@@ -569,17 +590,19 @@ static void session_plist_diagnostic(const char *stage, const struct bp_view *v)
     static const char *numbers[] = {"features", "reason", "error", "status"};
     unsigned count, obj, i;
     uint64_t value;
-    if (bp_dict_count(v, v->root, &count))
+    if (bp_dict_count(v, v->root, &count)) {
         cp_log_printf("session_plist stage=%s dictionary=1 fields=%u\n", stage, count);
-    else
+    } else {
         cp_log_printf("session_plist stage=%s dictionary=0\n", stage);
+    }
     for (i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++) {
         int present = bp_dict(v, v->root, arrays[i], &obj);
         int valid = present && bp_array_count(v, obj, &count);
         cp_log_printf("session_array stage=%s field=%s present=%d valid=%d count=%u\n", stage,
                       arrays[i], present, valid, valid ? count : 0);
-        if (valid && strcmp(arrays[i], "streams"))
+        if (valid && strcmp(arrays[i], "streams")) {
             session_feature_diagnostic(stage, arrays[i], v, obj, count);
+        }
     }
     /* Numeric fields are metadata, not interpreted error semantics. */
     for (i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
@@ -616,21 +639,25 @@ static void transport_idle_diagnostic(struct receiver *r) {
         r->event.fd < 0) {
         return;
     }
-    if (!control_at)
+    if (!control_at) {
         control_at = r->core.record.queued_at;
-    if (!event_at)
+    }
+    if (!event_at) {
         event_at = r->core.record.queued_at;
+    }
     if (diagnostic_age(now, control_at) < RX_TRANSPORT_IDLE_LOG_MS ||
         diagnostic_age(now, event_at) < RX_TRANSPORT_IDLE_LOG_MS) {
-        if (r->transport_idle_report_ms)
+        if (r->transport_idle_report_ms) {
             cp_log_printf("transport_idle state=read_resumed mono_ms=%llu epoch=%llu\n",
                           (unsigned long long)now, (unsigned long long)r->control_epoch);
+        }
         r->transport_idle_report_ms = 0;
         return;
     }
     if (r->transport_idle_report_ms &&
-        diagnostic_age(now, r->transport_idle_report_ms) < RX_TRANSPORT_IDLE_LOG_MS)
+        diagnostic_age(now, r->transport_idle_report_ms) < RX_TRANSPORT_IDLE_LOG_MS) {
         return;
+    }
     r->transport_idle_report_ms = now;
     for (unsigned lane = 0; lane < 2; ++lane) {
         const struct cp_channel *c = lane ? &r->event : &r->control;
@@ -668,8 +695,9 @@ static void connection_failure_diagnostic(const struct receiver *r, const char *
         const char *name = lane ? "event" : "control";
         int socket_error = 0, query_error = 0;
         socklen_t length = sizeof(socket_error);
-        if (c->fd >= 0 && getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &socket_error, &length))
+        if (c->fd >= 0 && getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &socket_error, &length)) {
             query_error = errno;
+        }
         cp_log_printf("connection_channel channel=%s open=%u encrypted=%u failure=%s "
                       "io_errno=%d so_error=%d so_error_query_errno=%d rx_bytes=%llu "
                       "tx_bytes=%llu rx_seen=%u rx_age_ms=%llu tx_seen=%u tx_age_ms=%llu "
@@ -717,20 +745,23 @@ static void connection_failure_diagnostic(const struct receiver *r, const char *
                       (unsigned long long)a->state.stats.driver_bytes,
                       (unsigned long long)a->state.stats.queue_drops, a->state.stats.error);
     }
-    for (unsigned i = 0; i < RX_SCREEN_COUNT; ++i)
+    for (unsigned i = 0; i < RX_SCREEN_COUNT; ++i) {
         cp_log_printf("connection_video slot=%u enabled=%u opened=%u owner_connected=%u\n", i,
                       r->screens[i].video_enabled, r->core.screen[i].opened,
                       r->core.screen[i].owner >= 0);
+    }
 }
 static void info_diagnostic(const struct receiver *r) {
     static const char *arrays[] = {"displays", "audioFormats", "audioLatencies", "hidDevices"};
     struct bp_view v;
     unsigned i, obj, count;
     uint64_t value;
-    if (!bp_open(&v, r->info, r->info_n))
+    if (!bp_open(&v, r->info, r->info_n)) {
         return;
-    if (bp_dict(&v, v.root, "features", &obj) && bp_uint(&v, obj, &value))
+    }
+    if (bp_dict(&v, v.root, "features", &obj) && bp_uint(&v, obj, &value)) {
         cp_log_printf("info_profile features=%llu\n", (unsigned long long)value);
+    }
     for (i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++) {
         int valid = bp_dict(&v, v.root, arrays[i], &obj) && bp_array_count(&v, obj, &count);
         cp_log_printf("info_array field=%s valid=%d count=%u\n", arrays[i], valid,
@@ -743,16 +774,19 @@ static int setup_data(struct receiver *r, const struct ap_setup_descriptor *d,
     const unsigned char *uuid;
     size_t n;
     int status;
-    if (r->data_opened)
+    if (r->data_opened) {
         return AP_HTTP_RESPONSE_INVALID_STATE;
+    }
     uuid = d->client_uuid;
     n = d->client_uuid_size;
     if (!d->client_uuid_valid || n != sizeof(RX_DATA_CLIENT_TYPE_UUID) - 1) {
         return AP_HTTP_RESPONSE_BAD_REQUEST;
     }
-    for (i = 0; i < sizeof(RX_DATA_CLIENT_TYPE_UUID) - 1; i++)
-        if (toupper(uuid[i]) != RX_DATA_CLIENT_TYPE_UUID[i])
+    for (i = 0; i < sizeof(RX_DATA_CLIENT_TYPE_UUID) - 1; i++) {
+        if (toupper(uuid[i]) != RX_DATA_CLIENT_TYPE_UUID[i]) {
             return AP_HTTP_RESPONSE_BAD_REQUEST;
+        }
+    }
     if (!d->seed.valid) {
         return AP_HTTP_RESPONSE_BAD_REQUEST;
     }
@@ -763,12 +797,14 @@ static int setup_data(struct receiver *r, const struct ap_setup_descriptor *d,
     }
     stream->id = d->id.value;
     status = receiver_reserve_setup_id(r, stream);
-    if (status != AP_HTTP_RESPONSE_OK)
+    if (status != AP_HTTP_RESPONSE_OK) {
         return status;
+    }
     if (!iap2_tunnel_derive_read_key(r->verify.shared, stream->seed, crypto_hmac_sha512, NULL,
                                      r->data_key) ||
-        !iap2_tunnel_init(&r->tunnel, open_tunnel, receive_iap, r))
+        !iap2_tunnel_init(&r->tunnel, open_tunnel, receive_iap, r)) {
         goto resource_failure;
+    }
     if (!pair_store_read_file(r->iap_identity_path, r->iap_identity, sizeof(r->iap_identity),
                               &r->iap_identity_n)) {
         goto resource_failure;
@@ -818,8 +854,9 @@ static int setup_data(struct receiver *r, const struct ap_setup_descriptor *d,
         }
     }
     r->data_listener = receiver_listen_on(r, &r->data_port, 0, WCP_BIND_PORT(WCP_DATA_PORT));
-    if (r->data_listener < 0)
+    if (r->data_listener < 0) {
         goto resource_failure;
+    }
     stream->data_port = r->data_port;
     r->data_opened = 1;
     return AP_HTTP_RESPONSE_OK;
@@ -873,10 +910,11 @@ static int setup_session(struct receiver *r, const struct ap_http_request *q,
     session_plist_diagnostic("setup", v);
     {
         uint64_t mask;
-        if (bp_dict(v, v->root, "features", &obj) && bp_uint(v, obj, &mask))
+        if (bp_dict(v, v->root, "features", &obj) && bp_uint(v, obj, &mask)) {
             cp_log_printf("setup_peer_features=%llu\n", (unsigned long long)mask);
-        else
+        } else {
             cp_log_puts("setup_peer_features=absent_or_noninteger");
+        }
         /* Metadata only: never log ekey/eiv, device identity or auth material. */
         cp_log_printf(
             "setup_peer_options timingPort=%d keepAliveLowPower=%d updateSessionRequest=%d\n",
@@ -885,16 +923,18 @@ static int setup_session(struct receiver *r, const struct ap_http_request *q,
     }
     r->event_listener = receiver_listen_on(r, &r->event_port, 0, WCP_BIND_PORT(WCP_EVENT_PORT));
     r->timing_fd = receiver_listen_on(r, &r->timing_port, 1, WCP_BIND_PORT(WCP_TIMING_PORT));
-    if (r->event_listener < 0 || r->timing_fd < 0)
+    if (r->event_listener < 0 || r->timing_fd < 0) {
         return RX_FAIL("validation_or_state");
+    }
     keys[0] = (unsigned)bp_text(&r->writer, "eventPort");
     values[0] = (unsigned)bp_int(&r->writer, r->event_port);
     keys[1] = (unsigned)bp_text(&r->writer, "timingPort");
     values[1] = (unsigned)bp_int(&r->writer, r->timing_port);
     items[0] = (unsigned)bp_text(&r->writer, "iAPChannel");
     count = 1;
-    if (r->screens[RX_SCREEN_CLUSTER].video_enabled)
+    if (r->screens[RX_SCREEN_CLUSTER].video_enabled) {
         items[count++] = (unsigned)bp_text(&r->writer, "altScreen");
+    }
     r->core.view_areas = r->screens[RX_SCREEN_CLUSTER].video_enabled &&
                          feature_offered(v, "viewAreas") && wireless_video_has_view_areas(r);
     if (r->core.view_areas) {
@@ -921,11 +961,13 @@ static int setup_session(struct receiver *r, const struct ap_http_request *q,
     }
     if (bp_dict(v, v->root, "timingPort", &obj)) {
         uint64_t peer_port;
-        if (bp_uint(v, obj, &peer_port) && peer_port > 0 && peer_port <= UINT16_MAX)
+        if (bp_uint(v, obj, &peer_port) && peer_port > 0 && peer_port <= UINT16_MAX) {
             r->timing_peer_port = (unsigned)peer_port;
+        }
     }
-    if (!reply_plist(r, q, bp_object(&r->writer, keys, values, 3)))
+    if (!reply_plist(r, q, bp_object(&r->writer, keys, values, 3))) {
         return RX_FAIL("setup_session_reply");
+    }
     if (!cp_phase_advance(&r->core.lifetime.phase, CP_PHASE_SETUP)) {
         return RX_FAIL("request_phase");
     }
@@ -1011,20 +1053,24 @@ static int handle_setup(const struct wlan_request *request, const struct ap_http
     struct receiver *r = request->receiver;
     struct bp_view v;
     unsigned streams;
-    if (!bp_open(&v, body, q->body))
+    if (!bp_open(&v, body, q->body)) {
         return response(&r->control, q, AP_HTTP_RESPONSE_BAD_REQUEST, NULL, NULL, 0);
+    }
     /* Diagnose parsed audio requests before resource or session-state refusal.
      * No peer body, keys or audio bytes are logged. Bound work to SETUP limit. */
     if (bp_dict(&v, v.root, "streams", &streams)) {
         unsigned count, entry, obj, i;
         uint64_t type;
-        if (bp_array_count(&v, streams, &count))
-            for (i = 0; i < count && i < RX_SETUP_STREAM_LIMIT; ++i)
+        if (bp_array_count(&v, streams, &count)) {
+            for (i = 0; i < count && i < RX_SETUP_STREAM_LIMIT; ++i) {
                 if (bp_array_at(&v, streams, i, &entry) && bp_dict(&v, entry, "type", &obj) &&
                     bp_uint(&v, obj, &type) &&
                     (type == RX_STREAM_MAIN_AUDIO || type == RX_STREAM_ALT_AUDIO ||
-                     type == RX_STREAM_MAIN_HIGH_AUDIO || type == RX_STREAM_MAIN_BUFFERED_AUDIO))
+                     type == RX_STREAM_MAIN_HIGH_AUDIO || type == RX_STREAM_MAIN_BUFFERED_AUDIO)) {
                     wireless_audio_setup_report(&v, entry, (unsigned)type);
+                }
+            }
+        }
     }
     if (!wlan_hmi_info(r)) {
         return response(&r->control, q, AP_HTTP_RESPONSE_UNAVAILABLE, NULL, NULL, 0);
@@ -1037,10 +1083,12 @@ static int handle_setup(const struct wlan_request *request, const struct ap_http
     }
     struct cp_admission admission = cp_phase_admit(
         r->core.lifetime.phase, stream_setup ? CP_REQUEST_STREAM_SETUP : CP_REQUEST_SESSION_SETUP);
-    if (admission.action == CP_ADMIT_FAIL)
+    if (admission.action == CP_ADMIT_FAIL) {
         return RX_FAIL("request_phase");
-    if (admission.action == CP_ADMIT_REFUSE)
+    }
+    if (admission.action == CP_ADMIT_REFUSE) {
         return response(&r->control, q, admission.status, NULL, NULL, 0);
+    }
     if (!stream_setup) {
         return setup_session(r, q, &v);
     }
@@ -1069,8 +1117,9 @@ static int handle_pair_setup(struct receiver *r, struct cp_channel *c,
         cp_log_puts("pair_setup=rejected_verified_control");
         return response(c, q, AP_HTTP_RESPONSE_FORBIDDEN, NULL, NULL, 0);
     }
-    if (!pair_store_random_bytes(rnd, sizeof(rnd)))
+    if (!pair_store_random_bytes(rnd, sizeof(rnd))) {
         return RX_FAIL("validation_or_state");
+    }
     ok = pair_setup_handle(&r->setup, body, q->body, rnd, r->identity.sk,
                            (const unsigned char *)r->identity.id, sizeof(r->identity.id) - 1, out,
                            &out_n);
@@ -1100,8 +1149,9 @@ static int handle_pair_setup(struct receiver *r, struct cp_channel *c,
             }
             cp_log_puts("pairing_store=reused");
         } else {
-            if (!pair_store_peer_save(r->peer_path, r->token, &r->identity, &candidate))
+            if (!pair_store_peer_save(r->peer_path, r->token, &r->identity, &candidate)) {
                 return RX_FAIL("validation_or_state");
+            }
             r->peer = candidate;
             cp_log_puts("pairing_store=committed");
         }
@@ -1123,39 +1173,47 @@ static int handle_pair_verify(struct receiver *r, struct cp_channel *c,
         return RX_FAIL("validation_or_state");
     }
     p = pair_tlv8_get(&map, PAIR_TLV8_STATE, &n);
-    if (!p || n != sizeof(state))
+    if (!p || n != sizeof(state)) {
         return RX_FAIL("validation_or_state");
+    }
     state = p[0];
     if (state == PAIR_TLV8_M1) {
         unsigned char sealed[PAIR_VERIFY_SUB_MAX + CRYPTO_CHACHA20POLY1305_TAG_BYTES];
         size_t sealed_n;
         p = pair_tlv8_get(&map, PAIR_TLV8_PUBLIC_KEY, &n);
         if (!p || n != sizeof(r->verify.peer) ||
-            !pair_store_random_bytes(rnd, sizeof(r->verify.own)))
+            !pair_store_random_bytes(rnd, sizeof(r->verify.own))) {
             return RX_FAIL("validation_or_state");
+        }
         ok = pair_verify_start(&r->verify, p, rnd, r->identity.sk,
                                (const unsigned char *)r->identity.id, sizeof(r->identity.id) - 1,
                                sealed, &sealed_n);
         crypto_wipe(rnd, sizeof(rnd));
-        if (!ok)
+        if (!ok) {
             return RX_FAIL("validation_or_state");
+        }
         state = PAIR_TLV8_M2;
         if (!pair_tlv8_put(out, sizeof(out), &out_n, PAIR_TLV8_STATE, &state, sizeof(state)) ||
             !pair_tlv8_put(out, sizeof(out), &out_n, PAIR_TLV8_PUBLIC_KEY, r->verify.own,
                            sizeof(r->verify.own)) ||
-            !pair_tlv8_put(out, sizeof(out), &out_n, PAIR_TLV8_ENCRYPTED_DATA, sealed, sealed_n))
+            !pair_tlv8_put(out, sizeof(out), &out_n, PAIR_TLV8_ENCRYPTED_DATA, sealed, sealed_n)) {
             return RX_FAIL("validation_or_state");
+        }
     } else if (state == PAIR_TLV8_M3) {
         p = pair_tlv8_get(&map, PAIR_TLV8_ENCRYPTED_DATA, &n);
-        if (!p || !pair_verify_finish(&r->verify, p, n, r->peer.id, r->peer.id_n, r->peer.pk))
+        if (!p || !pair_verify_finish(&r->verify, p, n, r->peer.id, r->peer.id_n, r->peer.pk)) {
             return RX_FAIL("validation_or_state");
+        }
         state = PAIR_TLV8_M4;
-        if (!pair_tlv8_put(out, sizeof(out), &out_n, PAIR_TLV8_STATE, &state, sizeof(state)))
+        if (!pair_tlv8_put(out, sizeof(out), &out_n, PAIR_TLV8_STATE, &state, sizeof(state))) {
             return RX_FAIL("validation_or_state");
-    } else
+        }
+    } else {
         return RX_FAIL("validation_or_state");
-    if (!response(c, q, AP_HTTP_RESPONSE_OK, "application/pairing+tlv8", out, out_n))
+    }
+    if (!response(c, q, AP_HTTP_RESPONSE_OK, "application/pairing+tlv8", out, out_n)) {
         return RX_FAIL("validation_or_state");
+    }
     if (state == PAIR_TLV8_M4) {
         cp_channel_secure(c, r->verify.read, r->verify.write);
         if (!cp_phase_advance(&r->core.lifetime.phase, CP_PHASE_AUTHENTICATE)) {
@@ -1165,7 +1223,6 @@ static int handle_pair_verify(struct receiver *r, struct cp_channel *c,
     }
     return 1;
 }
-
 
 static int process_input(struct receiver *, struct cp_channel *);
 static int handle_auth_setup(struct receiver *r, struct cp_channel *c,
@@ -1197,8 +1254,9 @@ static int handle_auth_setup(struct receiver *r, struct cp_channel *c,
     return 1;
 }
 static int sap_tick(struct receiver *r, uint64_t now) {
-    if (!r->sap_job.started)
+    if (!r->sap_job.started) {
         return 1;
+    }
     int rc = mfi_sap_job_poll(&r->sap_job, now);
     if (!r->sap_pending) {
         if (rc) {
@@ -1221,8 +1279,9 @@ static int sap_tick(struct receiver *r, uint64_t now) {
                       (unsigned long long)(now - r->sap_job.start_ms));
         return RX_FAIL("sap_failed");
     }
-    if (!rc)
+    if (!rc) {
         return 1;
+    }
     cp_log_printf("network_sap stage=complete mono_ms=%llu generation=%llu control_epoch=%llu "
                   "duration_ms=%llu acceptance_not_yet_known=1\n",
                   (unsigned long long)now, (unsigned long long)r->sap_si_generation,
@@ -1304,8 +1363,39 @@ static const struct cp_stream_entry wlan_streams[] = {
 static void port_close_screen(void *owner, unsigned screen, const char *reason) {
     wireless_video_lane_close(owner, screen, reason);
 }
+static unsigned playback_message(void *context, uint64_t stream,
+                                 const struct cp_playback_command *command) {
+    struct wlan_request *request = context;
+    struct receiver *r = request->receiver;
+    if (r->playback_pending || r->playback_key == UINT64_MAX) {
+        return AP_HTTP_RESPONSE_UNAVAILABLE;
+    }
+    unsigned status = carplay_cluster_playback(r->cluster, ++r->playback_key, stream, command,
+                                               airplay_clock_now_ms());
+    if (!status) {
+        r->playback_pending = 1;
+        r->playback_channel = request->channel;
+        r->playback_request = *request->request;
+    }
+    return status;
+}
+static void playback_closed(void *owner, uint64_t stream) {
+    carplay_cluster_playback_close(((struct receiver *)owner)->cluster, stream);
+}
+static int playback_tick(struct receiver *r) {
+    if (r->playback_pending) {
+        unsigned status =
+            carplay_cluster_playback_poll(r->cluster, r->playback_key, airplay_clock_now_ms());
+        if (status) {
+            r->playback_pending = 0;
+            return response(r->playback_channel, &r->playback_request, status, NULL, NULL, 0);
+        }
+    }
+    return 1;
+}
 static struct cp_session_port session_port(struct wlan_request *request) {
     struct receiver *r = request->receiver;
+    r->player = (struct cp_playback_player){request, playback_message};
     r->audio_engine = wireless_audio_engine(r);
     return (struct cp_session_port){.context = request,
                                     .owner = r,
@@ -1336,7 +1426,9 @@ static struct cp_session_port session_port(struct wlan_request *request) {
                                     .settings_open = settings_open,
                                     .settings_close = settings_close,
                                     .stream_accepted = stream_accepted,
-                                    .setup_completed = setup_completed};
+                                    .setup_completed = setup_completed,
+                                    .player = &r->player,
+                                    .playback_closed = playback_closed};
 }
 /* Session requests go through the shared engine; the receiver keeps its
  * channels, pairing, auth-setup, /info and SETUP preparation. */
@@ -1349,8 +1441,9 @@ static int handle_session(struct receiver *r, struct cp_channel *c, const struct
 }
 static int handle(struct receiver *r, struct cp_channel *c, const struct ap_http_request *q,
                   const unsigned char *body) {
-    if (q->response)
+    if (q->response) {
         return handle_peer_response(r, c, q);
+    }
     /* No private request body or identifiers are logged. */
     cp_log_printf("request_channel=%s method=%s path=%s bytes=%lu mono_ms=%llu\n",
                   c == &r->control ? "control" : "event", q->method, q->path,
@@ -1419,6 +1512,8 @@ static int application_tick(struct receiver *r) {
     }
     struct cm_vehicle_measurements navigation_measurements = {0};
     (void)receive_vehicle_state(r, &navigation_measurements);
+    carplay_cluster_playback_park(r->cluster, navigation_measurements.park_valid &&
+                                                  navigation_measurements.parked);
     carplay_cluster_tick(r->cluster, airplay_clock_now_ms(), &navigation_measurements.fix);
     if (r->data_fd < 0) {
         (void)carplay_cluster_phone_command(r->cluster, airplay_clock_now_ms(), 0, NULL, 0);
@@ -1493,6 +1588,7 @@ static int process_input(struct receiver *r, struct cp_channel *c) {
     struct ap_http_request q;
     enum cp_channel_input rc = CP_CHANNEL_INCOMPLETE;
     while ((!cp_session_closing(&r->core.lifetime) || c == &r->event) &&
+           !(r->playback_pending && c == r->playback_channel) &&
            !(c == &r->control && (r->sap_pending || r->buffered.pending || r->core.setup.active)) &&
            (rc = cp_channel_next(c, &q)) == CP_CHANNEL_REQUEST) {
         channel_history_add(c, &q, q.response ? "peer_response" : "request", 0, q.body, 0);
@@ -1567,10 +1663,11 @@ static void control_read_and_expire(struct receiver *r, const fd_set *rd) {
     }
 }
 static void control_connected(struct receiver *r, int fd) {
-    if (r->control_epoch == UINT64_MAX)
+    if (r->control_epoch == UINT64_MAX) {
         r->terminate = 1;
-    else
+    } else {
         ++r->control_epoch;
+    }
     r->control.fd = fd;
     (void)cp_phase_advance(&r->core.lifetime.phase, CP_PHASE_CONNECT);
     r->clients++;
@@ -1617,10 +1714,12 @@ static int flush_channel(struct receiver *r, struct cp_channel *c) {
     if (send_at_ns) {
         uint64_t end_ns = airplay_clock_now_ns();
         ++r->input_send_calls;
-        if (end_ns >= send_at_ns)
+        if (end_ns >= send_at_ns) {
             r->input_send_ns += end_ns - send_at_ns;
-        if (io == CP_IO_AGAIN)
+        }
+        if (io == CP_IO_AGAIN) {
             ++r->input_send_eagain;
+        }
     }
     if (io == CP_IO_DONE) {
         if (c == &r->control) {
@@ -1637,8 +1736,8 @@ static int flush_channel(struct receiver *r, struct cp_channel *c) {
         return 1;
     }
     cp_log_printf("channel_io operation=%s channel=%s result=%ld errno=%d encrypted=%u\n", __func__,
-                  c == &r->control ? "control" : "event", io == CP_IO_CLOSED ? 0L : -1L,
-                  send_errno, c->encrypted);
+                  c == &r->control ? "control" : "event", io == CP_IO_CLOSED ? 0L : -1L, send_errno,
+                  c->encrypted);
     return RX_FAIL(io == CP_IO_CLOSED ? "peer_eof_or_zero_write" : "socket_error");
 }
 /* Normal cleanup waits for the complete queued reply to reach the socket.
@@ -1672,8 +1771,9 @@ static int accept_peer(struct receiver *r, int listener, int control) {
     struct sockaddr_in a;
     socklen_t len = sizeof(a);
     int fd = accept(listener, (struct sockaddr *)&a, &len);
-    if (fd < 0)
+    if (fd < 0) {
         return -1;
+    }
     uint64_t now = airplay_clock_now_ms();
     unsigned authorized = authorised(r), permitted = handshake_permitted(r);
     unsigned log_attempt = r->tcp_attempts++ < RX_TCP_LOG_LIMIT;
@@ -1682,16 +1782,16 @@ static int accept_peer(struct receiver *r, int listener, int control) {
     if (!nonblock(fd)) {
         reason = "socket_setup";
         setup_errno = errno;
-    } else if (!authorized)
+    } else if (!authorized) {
         reason = "authorization_revoked";
-    else if (!permitted)
+    } else if (!permitted) {
         reason = "service_gate_closed";
-    else if (control && r->control.fd >= 0)
+    } else if (control && r->control.fd >= 0) {
         reason = "control_busy";
-    else if (!control && a.sin_addr.s_addr != r->peer_address.s_addr)
+    } else if (!control && a.sin_addr.s_addr != r->peer_address.s_addr) {
         reason = "stream_peer_mismatch";
-    else if (control && (r->core.screen[RX_SCREEN_MAIN].owner >= 0 ||
-                         r->core.screen[RX_SCREEN_CLUSTER].owner >= 0)) {
+    } else if (control && (r->core.screen[RX_SCREEN_MAIN].owner >= 0 ||
+                           r->core.screen[RX_SCREEN_CLUSTER].owner >= 0)) {
         reason = "video_owner_busy";
     } else if (control && r->mfi_active) {
         reason = "mfi_busy";
@@ -1717,19 +1817,22 @@ static int accept_peer(struct receiver *r, int listener, int control) {
         close(fd);
         return -1;
     }
-    if (control)
+    if (control) {
         r->peer_address = a.sin_addr;
+    }
     return fd;
 }
 /* The single-instance lock lives beside the bootstrap gate (boot-local /tmp). */
 static int instance_lock(struct receiver *r) {
     const char *slash = strrchr(r->gate, '/');
     size_t n;
-    if (!slash)
+    if (!slash) {
         return 0;
+    }
     n = (size_t)(slash - r->gate);
-    if (n + 20 >= sizeof(r->lock_path))
+    if (n + 20 >= sizeof(r->lock_path)) {
         return 0;
+    }
     memcpy(r->lock_path, r->gate, n);
     strcpy(r->lock_path + n, "/wcp-receiver.lock");
     if (!wr_instance_acquire(&r->instance, r->lock_path)) {
@@ -1807,8 +1910,9 @@ static void receiver_latency_report(struct receiver *r, uint64_t now_ns) {
                   (unsigned long)(r->event.tx_n - r->event.tx_at));
     for (unsigned i = 0; i < RX_LATENCY_STAGE_COUNT; ++i) {
         const struct rx_latency_sample *s = &m->stage[i];
-        if (!s->calls)
+        if (!s->calls) {
             continue;
+        }
         cp_log_printf("receiver_latency stage=%s window_end_ns=%llu calls=%llu total_ns=%llu "
                       "max_ns=%llu max_at_ns=%llu\n",
                       names[i], (unsigned long long)now_ns, (unsigned long long)s->calls,
@@ -1830,8 +1934,9 @@ static int receiver_run(const struct wlan_receiver_config *config,
         return 2;
     }
     r = calloc(1, sizeof(*r));
-    if (!r)
+    if (!r) {
         return 1;
+    }
     r->host = host;
     wr_instance_init(&r->instance);
     r->authorization_owner = host->authorization_owner;
@@ -1904,8 +2009,9 @@ static int receiver_run(const struct wlan_receiver_config *config,
             cp_log_puts("stop=network_iap_config reason=invalid_wireless_endpoint");
             goto done;
         }
-        for (i = 0; i < sizeof(r->identity.pk); ++i)
+        for (i = 0; i < sizeof(r->identity.pk); ++i) {
             snprintf(r->iap_public_key + 2 * i, 3, "%02x", r->identity.pk[i]);
+        }
         r->iap_endpoint.device_id.data = (const unsigned char *)r->device_id;
         r->iap_endpoint.device_id.size = strlen(r->device_id);
         r->iap_endpoint.public_key.data = (const unsigned char *)r->iap_public_key;
@@ -1941,10 +2047,12 @@ static int receiver_run(const struct wlan_receiver_config *config,
     /* AP interface may not exist at earliest boot; bounded wait before ready. */
     while (!receiver_stopping(r) && airplay_clock_now_ms() - start < RX_BIND_TIMEOUT_MS) {
         r->listener = receiver_listen_on(r, &r->port, 0, WCP_BIND_PORT(WCP_CONTROL_PORT));
-        if (r->listener >= 0)
+        if (r->listener >= 0) {
             break;
-        if (errno != EADDRNOTAVAIL)
+        }
+        if (errno != EADDRNOTAVAIL) {
             break;
+        }
         {
             struct timespec wait = {0, 250000000};
             nanosleep(&wait, NULL);
@@ -1984,12 +2092,13 @@ static int receiver_run(const struct wlan_receiver_config *config,
         }
         cp_log_puts(updated ? "info_mac_address=live_bound_interface"
                             : "info_mac_address=not_advertised");
-        if (updated)
+        if (updated) {
             cp_log_printf(
                 "info_mac_selection interface=%s entries=%u ipv4_entries=%u link_entries=%u "
                 "bind_matches=%u matching_links=%u\n",
                 diagnostic.interface_name, diagnostic.entries, diagnostic.ipv4_entries,
                 diagnostic.link_entries, diagnostic.bind_matches, diagnostic.matching_links);
+        }
     }
     r->mdns = wm_open(r->bind_address, r->port, r->device_id, r->identity.id, r->identity.pk);
     if (!r->mdns) {
@@ -2019,8 +2128,9 @@ static int receiver_run(const struct wlan_receiver_config *config,
         uint64_t loop_ns = airplay_clock_now_ns();
         rx_latency_loop(&r->latency, loop_ns);
         receiver_latency_mark(r, RX_LATENCY_REPORT);
-        if (rx_latency_due(&r->latency, loop_ns))
+        if (rx_latency_due(&r->latency, loop_ns)) {
             receiver_latency_report(r, loop_ns);
+        }
         receiver_latency_mark(r, RX_LATENCY_NATIVE);
         fd_set rd, wr;
         int max = -1, rc, fds[9], i;
@@ -2075,12 +2185,14 @@ static int receiver_run(const struct wlan_receiver_config *config,
                     FD_SET(r->event.fd, &drain);
                 }
                 FD_SET(r->event.fd, &drain_read);
-                if (r->event.fd > drain_max)
+                if (r->event.fd > drain_max) {
                     drain_max = r->event.fd;
+                }
                 if (r->data_fd >= 0) {
                     FD_SET(r->data_fd, &drain_read);
-                    if (r->data_fd > drain_max)
+                    if (r->data_fd > drain_max) {
                         drain_max = r->data_fd;
+                    }
                 }
             } else {
                 r->app.scheduler.stop_done = 1;
@@ -2089,15 +2201,19 @@ static int receiver_run(const struct wlan_receiver_config *config,
             if (rc > 0 && r->data_fd >= 0 && FD_ISSET(r->data_fd, &drain_read)) {
                 unsigned char incoming[IAP2_NETWORK_FRAME];
                 ssize_t received = recv(r->data_fd, incoming, sizeof(incoming), 0);
-                if (received > 0)
+                if (received > 0) {
                     drain_ok = drain_ok && iap2_tunnel_feed(&r->tunnel, incoming, (size_t)received);
-                else if (!received || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK))
+                } else if (!received ||
+                           (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
                     drain_ok = 0;
+                }
             }
-            if (rc > 0 && r->event.fd >= 0 && FD_ISSET(r->event.fd, &drain_read))
+            if (rc > 0 && r->event.fd >= 0 && FD_ISSET(r->event.fd, &drain_read)) {
                 drain_ok = drain_ok && read_channel(r, &r->event);
-            if (rc > 0 && r->event.fd >= 0 && FD_ISSET(r->event.fd, &drain))
+            }
+            if (rc > 0 && r->event.fd >= 0 && FD_ISSET(r->event.fd, &drain)) {
                 drain_ok = drain_ok && flush_channel(r, &r->event);
+            }
             if (!drain_ok || (rc < 0 && errno != EINTR)) {
                 cp_log_puts("teardown scope=session reason=select_error result=closed "
                             "delivery=unconfirmed");
@@ -2119,7 +2235,7 @@ static int receiver_run(const struct wlan_receiver_config *config,
         wlan_timing_request(r);
         receiver_latency_mark(r, RX_LATENCY_AUDIO);
         wireless_audio_tick(r);
-        if (!wireless_buffered_tick(r) || !audio_setup_complete(r) ||
+        if (!wireless_buffered_tick(r) || !playback_tick(r) || !audio_setup_complete(r) ||
             (!r->buffered.pending && r->control.fd >= 0 && !process_input(r, &r->control))) {
             session_close(r);
             continue;
@@ -2176,8 +2292,9 @@ static int receiver_run(const struct wlan_receiver_config *config,
                 wait.tv_usec = (long)remaining_ms * 1000;
             }
         }
-        if (r->mfi_active && r->data_fd < 0)
+        if (r->mfi_active && r->data_fd < 0) {
             (void)application_tick(r);
+        }
         FD_ZERO(&rd);
         FD_ZERO(&wr);
         fds[0] = r->listener;
@@ -2189,7 +2306,7 @@ static int receiver_run(const struct wlan_receiver_config *config,
         fds[6] = r->provider ? dsicarplay_wakeup(r->provider) : -1;
         fds[7] = r->settings_listener;
         fds[8] = r->settings_fd;
-        for (i = 0; i < 9; i++)
+        for (i = 0; i < 9; i++) {
             if (fds[i] >= 0) {
                 if (fds[i] >= FD_SETSIZE) {
                     cp_log_printf("stop=select_fd_limit slot=%d fd=%d limit=%d\n", i, fds[i],
@@ -2200,9 +2317,11 @@ static int receiver_run(const struct wlan_receiver_config *config,
                 if (i != 8 || r->settings_tx_used == r->settings_tx_sent) {
                     FD_SET(fds[i], &rd);
                 }
-                if (fds[i] > max)
+                if (fds[i] > max) {
                     max = fds[i];
+                }
             }
+        }
 
         (void)wm_select(r->mdns, &rd, &max);
         wm_control_select(r->mdns, &rd, &wr, &max);
@@ -2213,13 +2332,16 @@ static int receiver_run(const struct wlan_receiver_config *config,
                 goto done;
             }
             FD_SET(r->timing_fd, &rd);
-            if (r->timing_fd > max)
+            if (r->timing_fd > max) {
                 max = r->timing_fd;
+            }
         }
-        if (r->control.fd >= 0 && r->control.tx_n > r->control.tx_at)
+        if (r->control.fd >= 0 && r->control.tx_n > r->control.tx_at) {
             FD_SET(r->control.fd, &wr);
-        if (r->event.fd >= 0 && r->event.tx_n > r->event.tx_at)
+        }
+        if (r->event.fd >= 0 && r->event.tx_n > r->event.tx_at) {
             FD_SET(r->event.fd, &wr);
+        }
         if (r->settings_fd >= 0 && r->settings_tx_used > r->settings_tx_sent) {
             FD_SET(r->settings_fd, &wr);
         }
@@ -2227,14 +2349,16 @@ static int receiver_run(const struct wlan_receiver_config *config,
         rc = select(max + 1, &rd, &wr, NULL, &wait);
         receiver_latency_mark(r, RX_LATENCY_WAKE);
         if (rc < 0) {
-            if (errno == EINTR)
+            if (errno == EINTR) {
                 continue;
+            }
             cp_log_printf("stop=select errno=%d\n", errno);
             goto done;
         }
 
-        if (fds[6] >= 0 && FD_ISSET(fds[6], &rd))
+        if (fds[6] >= 0 && FD_ISSET(fds[6], &rd)) {
             dsicarplay_drain(r->provider);
+        }
         receiver_latency_mark(r, RX_LATENCY_MDNS_IO);
         wm_process(r->mdns, &rd);
         wm_control_process(r->mdns, &rd, &wr,
@@ -2244,9 +2368,9 @@ static int receiver_run(const struct wlan_receiver_config *config,
         if (FD_ISSET(r->listener, &rd)) {
             int fd = accept_peer(r, r->listener, 1);
             if (fd >= 0) {
-                if (r->control.fd >= 0)
+                if (r->control.fd >= 0) {
                     close(fd);
-                else {
+                } else {
                     control_connected(r, fd);
                 }
             }
@@ -2363,8 +2487,9 @@ static int receiver_run(const struct wlan_receiver_config *config,
         }
 
         receiver_latency_mark(r, RX_LATENCY_TIMING_READ);
-        if (r->timing_fd >= 0 && FD_ISSET(r->timing_fd, &rd))
+        if (r->timing_fd >= 0 && FD_ISSET(r->timing_fd, &rd)) {
             wlan_timing_receive(r);
+        }
         if (r->core.events.exhausted) {
             session_close(r);
             continue;
@@ -2375,8 +2500,9 @@ static int receiver_run(const struct wlan_receiver_config *config,
             session_close(r);
         }
         transport_idle_diagnostic(r);
-        if (r->terminate && r->control.tx_n == r->control.tx_at)
+        if (r->terminate && r->control.tx_n == r->control.tx_at) {
             break;
+        }
     }
     cp_log_printf("receiver_exit reason=%s mono_ms=%llu\n",
                   receiver_stopping(r) ? "owner_stop"
@@ -2406,10 +2532,12 @@ done:
             struct timespec pause = {0, WAI_TICK_MS * 1000000u};
             wireless_audio_tick(r);
             running = 0;
-            if (r->audio_service.pid > 0)
+            if (r->audio_service.pid > 0) {
                 ++running;
-            if (running)
+            }
+            if (running) {
                 nanosleep(&pause, NULL);
+            }
         } while (running && airplay_clock_now_ms() < end);
         if (running) {
             cp_log_printf("audio_cleanup reap_deadline=1 children=%u\n", running);
@@ -2426,8 +2554,9 @@ done:
         struct timespec pause = {0, 10000000};
         (void)application_tick(r);
         (void)sap_tick(r, airplay_clock_now_ms());
-        if (r->mfi_active || r->sap_job.started)
+        if (r->mfi_active || r->sap_job.started) {
             nanosleep(&pause, NULL);
+        }
     }
     mfi_auth_job_clear(&r->mfi_job);
     if (!wr_instance_release(&r->instance)) {

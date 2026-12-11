@@ -17,7 +17,7 @@ def crc(path):
 
 
 class SingleProfileTest(unittest.TestCase):
-    FACTORY = ('si_loader_launcher', 'bt_loader_launcher', 'smartphone_integrator.json', 'dsistartup.json')
+    FACTORY = ('si_loader_launcher', 'bt_loader_launcher', 'smartphone_integrator.json', 'dsistartup.json', 'medialauncher.json')
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -42,6 +42,9 @@ class SingleProfileTest(unittest.TestCase):
             (self.bundle / name).write_bytes(('new-profile:' + name).encode())
             if name in self.FACTORY or name.startswith('pf.'):
                 data = ('factory:' + name).encode()
+                if name == 'medialauncher.json':
+                    import media_preload_bundle
+                    data = media_preload_bundle.validate().replace(media_preload_bundle.PRELOAD, b'')
                 self.originals[name] = data
                 self.initial[name] = data
             if name in self.initial:
@@ -86,6 +89,7 @@ class SingleProfileTest(unittest.TestCase):
             ('/etc/eso/production/framework.json', str(self.framework)),
             (' /eso/bin/apps/', ' ' + str(alias / 'apps') + '/'),
             (' /etc/eso/production/smartphone_integrator.json', ' ' + str(self.root / 'mnt/system/etc/eso/production/smartphone_integrator.json')),
+            (' /etc/eso/production/medialauncher.json', ' ' + str(self.root / 'mnt/system/etc/eso/production/medialauncher.json')),
         ]
         for index, (path, _) in enumerate(substitutions):
             source = source.replace(path, '\0%d\0' % index)
@@ -113,13 +117,16 @@ class SingleProfileTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'differs from its factory checksum'):
                     single.factory(self.root)
         self.assertEqual(set(factory), {'si_loader_launcher', 'bt_loader_launcher', 'smartphone_integrator.json',
-                                        'dsistartup.json', 'pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'})
+                                        'dsistartup.json', 'medialauncher.json', 'pf.conf', 'pf.ecm0.conf', 'pf.mlan0.conf', 'pf.ppp0.conf'})
         self.assertNotIn('carplay_hook.jar', factory)
         sources = {
             'smartphone_integrator.original': base / 'si_loader_launcher',
             'btstack.original': base / 'bt_loader_launcher',
             'pf.conf': base / 'pf.conf', 'pf.conf.original': base / 'pf.conf',
         }
+        media = self.root / 'deploy/media'
+        media.mkdir(parents=True)
+        (media / 'medialauncher.json').write_bytes((ROOT / 'deploy/media/medialauncher.json').read_bytes())
         single.augment(sources, self.root)
         self.assertFalse([name for name in sources if name.endswith('.original')])
         stage = self.root / 'stage'
@@ -252,7 +259,7 @@ class SingleProfileTest(unittest.TestCase):
         single.validate_update_contract(old, self.bundle)
 
     ENTRY = ('si_loader_launcher', 'bt_loader_launcher', 'carplay_hook.jar',
-             'smartphone_integrator.json', 'dsistartup.json')
+             'smartphone_integrator.json', 'dsistartup.json', 'medialauncher.json')
 
     def commit_order(self, action):
         """Targets in the order the installer replaces or removes them."""

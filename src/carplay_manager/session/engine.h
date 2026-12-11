@@ -64,6 +64,7 @@ struct cp_session_port {
     void (*settings_close)(void *);
     /* Playback V2 receiver-side player; NULL answers its messages 503. */
     const struct cp_playback_player *player;
+    void (*playback_closed)(void *, uint64_t stream);
     void (*stream_accepted)(void *, const struct setup_stream *);
     void (*setup_completed)(void *, unsigned status, unsigned streams);
 };

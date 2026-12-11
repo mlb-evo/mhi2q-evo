@@ -21,6 +21,13 @@
 #define AP_PLAYBACK_FIELD_MESSAGE_ID "messageID"
 #define AP_PLAYBACK_FIELD_ITEM "item"
 #define AP_PLAYBACK_FIELD_ITEM_UUID "uuid"
+#define AP_PLAYBACK_ITEM_URL "Content-Location"
+#define AP_PLAYBACK_START_SECONDS "Start-Position-Seconds"
+#define AP_PLAYBACK_START_TIME "Start-Position"
+#define AP_PLAYBACK_RATE "rate"
+#define AP_PLAYBACK_TIME "time"
+#define AP_PLAYBACK_TIME_VALUE "value"
+#define AP_PLAYBACK_TIME_SCALE "timescale"
 
 /* Inner player message types seen in the receiver dispatcher
  * (_processMessageWithDictionaryInternal) and by DiPlay. */
