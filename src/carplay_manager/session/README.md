@@ -186,6 +186,30 @@ observe the separate native `media` process. Production hookup and the native
 request-to-session correlation remain outstanding, so a full package rebuild
 still does not enable this offline adapter or absolute seek on the HU.
 
+The native lookup bridge kernel is implemented separately in
+`tools/firmware/fileplayer/p5092_entry_lookup.c`. It owns up to eight retained
+native strings, keyed by track wrapper and native entry ID. Its intended capture
+point is the submitted track descriptor, where ID and URL are already paired.
+A lookup replies only when the requested, current, selected and captured IDs
+all match for that wrapper. Capture failure retires an older tuple; exhausted
+capacity refuses a new wrapper without evicting another one's tuple. Forget
+and clear release retained strings. Its caller must serialize capture, query
+and cleanup, and preserve the native shared-string lifetime through the reply.
+It is a tested kernel with injected firmware operations, not a loaded hook.
+`sh scripts/check_p5092_entry_lookup_qnx.sh` checks QNX ARM compilation and the
+eight-byte native shared-string layout; it produces a research library only.
+
+A possible deployment route is the stock `medialauncher.json` controller
+`media_app`, whose executable is `/mnt/app/eso/bin/apps/media` and whose `envs`
+array is explicit. No replacement configuration or preload has been installed
+or packaged. The intended reply route uses the existing DSI
+`responseFullyQualifiedName`: stock MSP code at 0x36f340 calls helper 0x3329d8
+with the client selector, 64-bit entry ID and retained string. That helper
+selects the registered listener by client and invokes virtual slot 0x54.
+This gives a concrete existing transport for a future FilePlayer handler;
+stock FilePlayer's empty handler is still unchanged. The Java bridge must also
+retain the originating listener/session while the lookup is pending.
+
 The attach fast path can call `onActive` for an already selected, idle
 route. The stock URL job waits for both URL acknowledgment and a ready
 notification, then handles audible and idle audio differently. On close
@@ -261,6 +285,12 @@ the 64-bit high bit. It checks that the incremented ID enters the submitted
 descriptor and the original URL object is passed to the descriptor's string
 copy helper. That helper is intercepted at the call boundary; Unicode copying,
 allocation, live hooks, request/session correlation and IPC are not exercised.
+The same emulator executes stock reply helper 0x3329d8 against synthetic
+listener registrations: each of two clients gets its own listener with the
+unchanged 64-bit ID and string pointer; an unknown client gets no callback.
+The final listener is doubled, so actual DSI serialization and Java delivery
+are still outside this check. Host lookup tests run with AddressSanitizer and
+UBSan as part of `sh scripts/test_p5092_fileplayer.sh`.
 
 Not implemented: the Cinemo player, `setVideoPlaybackAllowed` events,
 overlay UI and the BB493F61 settings data stream,

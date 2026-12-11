@@ -31,6 +31,11 @@ WORDS = {
     0x323e30: 0xedc00b28,  # requested ID -> pending +0xa0
     0x323e48: 0xe5933064,  # requestFullyQualifiedName state slot
     0x33061c: 0xe12fff1e,  # FilePlayer states use an empty handler
+    0x3329d8: 0xe590c008,  # responseFullyQualifiedName: listener count
+    0x3329fc: 0xe1510003,  # select listener by request client ID
+    0x332a40: 0xe59dc010,  # retain URL shared-pointer argument
+    0x332a50: 0xe5911054,  # reply listener virtual slot
+    0x36f334: 0xe58d6000,  # stock MSP caller passes retained string on stack
     0x305900: 0xeafff887,  # Paused setEntry -> 303b24
     0x305b7c: 0xeafff7e8,  # Playing setEntry -> 303b24
     0x305e84: 0xeafff726,  # Seeking setEntry -> 303b24
@@ -66,6 +71,7 @@ CALLS = {
     0x30426c: 0x263f00,  # descriptor combines native ID and URL
     0x30427c: 0x2765c4,  # descriptor submitted to track wrapper
     0x32c404: 0x327fd8,
+    0x36f340: 0x3329d8,  # stock fully-qualified-name reply path
     0x32c2e4: 0x327f78,
     0x303c68: 0x276618,
     0x26a230: 0x266158,
