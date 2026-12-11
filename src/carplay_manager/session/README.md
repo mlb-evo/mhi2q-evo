@@ -160,6 +160,32 @@ with host audio and hardware doubles, and runs the adapter prototype under
 explicit play request and a stock session callback, and closes on permission
 loss. It is outside the shipped Java patch.
 
+The offline adapter now accepts an injected `EntrySource` and supports
+`seekToSeconds(int)` through the bound physical `DSIMediaPlayer`. Each URL
+submission gets its own listener object. A binding includes the exact URL,
+64-bit native entry ID and physical player proxy; it cannot change ID or proxy
+after being accepted. Old listeners cannot bind a replacement session, even
+when it plays the same URL. Stop, suspend, unexpected close, source loss and
+terminal playback states revoke the binding. Permission is checked again for
+every seek. Only Playing, Paused and Seeking admit it; seconds must fit signed
+DSI milliseconds and cannot exceed a known duration. Duration comes only from
+entry-tagged source updates. Public FilePlayer position callbacks cannot
+authorize a seek or change that bound. Admission means command submission,
+not confirmed decoder movement. Source cancellation failures still close the
+stock session, leave the listener revoked and permit cancellation retry.
+
+`EntrySource` is a required integration contract, not an implemented native
+interceptor. The test source submits stock play and supplies synthetic native
+tuples to exercise ownership and failure cases. There is no production source
+or `media` process loader in this package. A real source must preserve request
+ownership from URL submission through the native producer and report the pair
+on the adapter's serialized owner. Matching a URL at callback arrival, or
+attaching the latest Java session token to an old native event, does not meet
+this contract. The existing CPHB connection joins manager and HMI; it does not
+observe the separate native `media` process. Production hookup and the native
+request-to-session correlation remain outstanding, so a full package rebuild
+still does not enable this offline adapter or absolute seek on the HU.
+
 The attach fast path can call `onActive` for an already selected, idle
 route. The stock URL job waits for both URL acknowledgment and a ready
 notification, then handles audible and idle audio differently. On close
@@ -199,9 +225,9 @@ acknowledges the running job. Neither this acknowledgement nor the first
 position callback after opening a session establishes which URL owns the ID.
 In particular, resolving the listener at deferred execution does not bind
 that event to the listener or session active when it was queued.
-The prototype still needs an authoritative native entry-to-URL association,
+The production hookup still needs an authoritative native entry-to-URL association,
 preserved through the stock listener and serialized with session activation,
-before adding absolute seek. A Java generation counter alone cannot prove
+before using the offline seek implementation. A Java generation counter alone cannot prove
 that an already arriving native update belongs to the new URL.
 
 DSI `requestFullyQualifiedName(entryID)` is not a usable FilePlayer URL lookup
@@ -226,6 +252,15 @@ FilePlayer state dispatch at 0x323e54, its Playing handler at 0x303b24,
 track wrapper at 0x268940 and queued job at 0x1d6e6c, to the Cinemo
 track seek boundary at 0x4a1c5c. URL seek execution on a real decoder,
 stream seekability and network behavior remain unverified.
+
+With the existing build's Unicorn dependency available,
+`PYTHONPATH=build/host-python-deps python3 -m tools.firmware.emulate_p5092_fileplayer_entry /path/to/eso/bin/apps/media`
+executes the saved native ID increment and descriptor constructor through
+submission argument setup. Three synthetic vectors include low-word carry and
+the 64-bit high bit. It checks that the incremented ID enters the submitted
+descriptor and the original URL object is passed to the descriptor's string
+copy helper. That helper is intercepted at the call boundary; Unicode copying,
+allocation, live hooks, request/session correlation and IPC are not exercised.
 
 Not implemented: the Cinemo player, `setVideoPlaybackAllowed` events,
 overlay UI and the BB493F61 settings data stream,
