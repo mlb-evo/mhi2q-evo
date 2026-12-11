@@ -168,7 +168,24 @@ restore the previous source when there is no queued session.
 FilePlayer seek starts a directional scan. The stock OnlinePlayer instead
 clamps an absolute seek in seconds to the current entry's duration. Its
 Media DSI controller converts seconds to milliseconds for `setEntry`.
-That absolute path is still unverified for a FilePlayer URL session.
+The saved P5092 native Media image also implements absolute seek for the
+FilePlayer URL session in Playing and Seeking. DSI event 6 stores the
+64-bit entry ID and millisecond position. The FilePlayer compares both
+words against its active URL entry and selected entry, rejects a negative
+or out-of-range position, and submits the position through its track wrapper
+to the Cinemo TrackPlaybackService SeekToTime job. The ID must come from the
+current native media entry. The Playback V2 item UUID has a separate namespace.
+The public FilePlayer session API exposes position and duration callbacks
+without that native entry ID, so the prototype still needs a source of the
+ID associated with its own session before adding absolute seek.
+
+`python3 -m tools.firmware.inspect_p5092_fileplayer_seek /path/to/eso/bin/apps/media`
+checks the pinned image and selected ARM instructions, virtual table entries
+and direct calls. The path runs from DSI `setEntry` at 0x32c288 through
+FilePlayer state dispatch at 0x323e54, its Playing handler at 0x303b24,
+track wrapper at 0x268940 and queued job at 0x1d6e6c, to the Cinemo
+track seek boundary at 0x4a1c5c. URL seek execution on a real decoder,
+stream seekability and network behavior remain unverified.
 
 Not implemented: the Cinemo player, `setVideoPlaybackAllowed` events,
 overlay UI and the BB493F61 settings data stream,
