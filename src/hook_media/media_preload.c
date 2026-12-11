@@ -1,0 +1,115 @@
+#include "p5092_entry_adapter.h"
+#include "media_image.h"
+#include "../common/async_log.h"
+#include <dlfcn.h>
+#include <pthread.h>
+#include <string.h>
+#include <unistd.h>
+#include "p5092_media_gates.h"
+
+/* No code patches: these are relocated, writable data slots in the pinned ELF. */
+enum {
+    FP_IMPL_PLAY_SLOT = 0x6cc008,
+    FP_IMPL_PLAY = 0x268b28,
+    FP_FQN_EMPTY = 0x33061c,
+    FP_STRING_CREATE = 0x15f7f0,
+    FP_STRING_COPY = 0x15f8b0,
+    FP_STRING_DROP = 0x15f700,
+    FP_FQN_REPLY = 0x3329d8
+};
+static struct fp_entry_lookup lookup;
+static pthread_mutex_t lookup_mutex = PTHREAD_MUTEX_INITIALIZER;
+struct reply_snapshot {
+    void *bus;
+    int client, ready;
+    uint64_t id;
+    struct fp_native_string url;
+};
+/* Only accessed under lookup_mutex, never retained across the query call. */
+static struct reply_snapshot *pending_reply;
+
+static void snapshot_reply(void *bus, int client, uint64_t id, const struct fp_native_string *url) {
+    void (*copy)(struct fp_native_string *, const struct fp_native_string *) =
+        (void (*)(struct fp_native_string *, const struct fp_native_string *))FP_STRING_COPY;
+    pending_reply->bus = bus;
+    pending_reply->client = client;
+    pending_reply->id = id;
+    copy(&pending_reply->url, url);
+    pending_reply->ready = pending_reply->url.storage && pending_reply->url.value;
+}
+static const struct fp_lookup_ops ops = {
+    (void (*)(struct fp_native_string *, const void *))FP_STRING_CREATE,
+    (void (*)(struct fp_native_string *))FP_STRING_DROP, snapshot_reply};
+
+static uint32_t play(void *implementation, const void *descriptor, int start) {
+    uint32_t (*original)(void *, const void *, int) =
+        (uint32_t(*)(void *, const void *, int))FP_IMPL_PLAY;
+    if (pthread_mutex_lock(&lookup_mutex) == 0) {
+        fp_p5092_capture(&lookup, &ops, implementation, descriptor);
+        pthread_mutex_unlock(&lookup_mutex);
+    }
+    return original(implementation, descriptor, start);
+}
+static void fully_qualified_name(const void *state, int client) {
+    struct reply_snapshot reply = {0};
+    void (*send)(void *, int, uint64_t, const struct fp_native_string *) =
+        (void (*)(void *, int, uint64_t, const struct fp_native_string *))FP_FQN_REPLY;
+    if (pthread_mutex_lock(&lookup_mutex) != 0) {
+        return;
+    }
+    pending_reply = &reply;
+    fp_p5092_query(&lookup, &ops, state, client);
+    pending_reply = NULL;
+    pthread_mutex_unlock(&lookup_mutex);
+    /* Never invoke the DSI listener under the cache mutex. The local shared
+     * string copy survives another track replacing the cached tuple. */
+    if (reply.ready) {
+        send(reply.bus, reply.client, reply.id, &reply.url);
+    }
+    if (reply.url.storage || reply.url.value) {
+        ops.drop_string(&reply.url);
+    }
+}
+
+__attribute__((constructor)) static void initialize(void) {
+    size_t i;
+    /* Refuse inherited preloads in helpers before dereferencing any fixed VA. */
+    if ((uintptr_t)dlsym(RTLD_DEFAULT, "_ZTVN5media18DSIMediaPlayerImplE") != 0x6d5bc0 ||
+        (uintptr_t)dlsym(RTLD_DEFAULT, "_ZTVN5media13tpAbstraction20CTPAbstractionCinemoE") !=
+            0x6cbff0) {
+        return;
+    }
+    if (cp_log_start(STDERR_FILENO, "media-entry")) {
+        return;
+    }
+    if (!fp_media_image_matches("/mnt/app/eso/bin/apps/media", fp_image_sha512,
+                                FP_MEDIA_IMAGE_BYTES)) {
+        cp_log_puts("[media-entry] refused: image identity");
+        goto done;
+    }
+    for (i = 0; i < sizeof(fp_memory_gates) / sizeof(fp_memory_gates[0]); i++) {
+        const struct fp_memory_gate *gate = &fp_memory_gates[i];
+        if (memcmp((const void *)gate->address, gate->bytes, gate->size)) {
+            cp_log_puts("[media-entry] refused: memory fingerprint");
+            goto done;
+        }
+    }
+    if (*(const uintptr_t *)FP_IMPL_PLAY_SLOT != FP_IMPL_PLAY) {
+        goto done;
+    }
+    for (i = 0; i < sizeof(fp_fqn_slots) / sizeof(fp_fqn_slots[0]); i++) {
+        if (*(const uintptr_t *)fp_fqn_slots[i] != FP_FQN_EMPTY) {
+            goto done;
+        }
+    }
+    /* All gates precede every store. Constructor-time installation only;
+     * there is no supported dlopen/dlclose or runtime unpatch operation. */
+    *(volatile uintptr_t *)FP_IMPL_PLAY_SLOT = (uintptr_t)play;
+    for (i = 0; i < sizeof(fp_fqn_slots) / sizeof(fp_fqn_slots[0]); i++) {
+        *(volatile uintptr_t *)fp_fqn_slots[i] = (uintptr_t)fully_qualified_name;
+    }
+    __sync_synchronize();
+    cp_log_puts("[media-entry] vtable hook installed; live operation unvalidated");
+done:
+    cp_log_stop();
+}

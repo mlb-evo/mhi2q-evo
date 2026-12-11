@@ -1,4 +1,4 @@
-#include "../tools/firmware/fileplayer/p5092_entry_lookup.h"
+#include "../src/hook_media/p5092_entry_lookup.h"
 #include <assert.h>
 
 static unsigned copies, drops, replies;

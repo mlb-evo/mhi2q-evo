@@ -11,9 +11,15 @@ docker run --rm --network none --platform=linux/amd64 \
     export QNX_HOST=/opt/qnx650/host/linux/x86 QNX_TARGET=/opt/qnx650/target/qnx6
     arm-unknown-nto-qnx6.5.0eabi-gcc -shared -fPIC -marm -O2 -std=c99 \
         -Wall -Wextra -Werror -fno-builtin -Wl,-z,defs \
-        /src/tools/firmware/fileplayer/p5092_entry_lookup.c -o /out/lookup.so.part
+        /src/src/hook_media/p5092_entry_lookup.c -o /out/lookup.so.part
     count=$(arm-unknown-nto-qnx6.5.0eabi-nm /out/lookup.so.part | grep -ci emutls || true)
     [ "$count" = 0 ] || { echo "REJECTED: emutls present"; exit 1; }
     mv /out/lookup.so.part /out/lookup.so
+    arm-unknown-nto-qnx6.5.0eabi-gcc -shared -fPIC -marm -O2 -std=c99 \
+        -Wall -Wextra -Werror -fno-builtin -nostdlib -Wl,-z,defs,-Bsymbolic \
+        /src/src/hook_media/p5092_entry_lookup.c \
+        /src/src/hook_media/p5092_entry_adapter.c \
+        /src/tests/p5092_entry_adapter_oracle.c -o /out/adapter-oracle.so.part
+    mv /out/adapter-oracle.so.part /out/adapter-oracle.so
     '
 echo 'P5092 native lookup kernel: QNX ARM compile PASS (not a loadable media hook)'

@@ -5,10 +5,15 @@ cd "${0%/*}/.."
 native_tests=$(mktemp -d)
 trap 'rm -rf "$native_tests"' EXIT HUP INT TERM
 cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined \
-    tools/firmware/fileplayer/p5092_entry_lookup.c tests/p5092_entry_lookup_test.c \
+    src/hook_media/p5092_entry_lookup.c tests/p5092_entry_lookup_test.c \
     -o "$native_tests/entry_lookup"
 "$native_tests/entry_lookup"
 echo 'P5092 native lookup kernel: tuple ownership, stale IDs, capacity and string release PASS'
+cc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    tests/p5092_media_image_test.c third_party/monocypher/monocypher.c \
+    third_party/monocypher/monocypher-ed25519.c -o "$native_tests/media_image"
+"$native_tests/media_image" "$native_tests/image"
+echo 'P5092 media file gate: SHA-512, mutation/truncation and positive fcntl success PASS'
 docker run --rm --network none -v "$PWD":/src:ro eclipse-temurin:8-jdk-jammy sh -c '
     set -eu
     jar=/src/local_logs/p5092-analysis/P5092-lsd.jar

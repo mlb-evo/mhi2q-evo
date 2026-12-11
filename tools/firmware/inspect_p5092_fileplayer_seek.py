@@ -54,6 +54,8 @@ WORDS = {
     0x303c4c: 0xe3560000,  # reject negative position
     0x303c58: 0xe1a01006,  # position passed unchanged to wrapper
     0x276628: 0xe5933020,  # wrapper seek virtual slot
+    0x2765c4: 0xe5903004,  # outer wrapper -> Cinemo implementation
+    0x2765d4: 0xe5933010,  # implementation play virtual slot
     0x268944: 0xe3a03001,  # queued command requires execution
     0x26894c: 0xe3a01006,  # pending seek operation 6
     0x2689a0: 0xe5835000,  # save position
@@ -87,6 +89,7 @@ TABLES = {
     0x6d3c3c: 0x305b7c,  # CFPPlaying setEntry -> 303b24
     0x6d3dac: 0x305e84,  # CFPSeeking setEntry -> 303b24
     0x6cbff8 + 0x20: 0x268940,
+    0x6cbff8 + 0x10: 0x268b28,  # implementation play interception slot
     0x6c66e8: 0x1d7864,  # TrackPlaybackServiceJob_SeekToTime dispatcher
 }
 

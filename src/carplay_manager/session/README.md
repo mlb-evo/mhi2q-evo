@@ -187,7 +187,7 @@ request-to-session correlation remain outstanding, so a full package rebuild
 still does not enable this offline adapter or absolute seek on the HU.
 
 The native lookup bridge kernel is implemented separately in
-`tools/firmware/fileplayer/p5092_entry_lookup.c`. It owns up to eight retained
+`src/hook_media/p5092_entry_lookup.c`. It owns up to eight retained
 native strings, keyed by track wrapper and native entry ID. Its intended capture
 point is the submitted track descriptor, where ID and URL are already paired.
 A lookup replies only when the requested, current, selected and captured IDs
@@ -195,7 +195,8 @@ all match for that wrapper. Capture failure retires an older tuple; exhausted
 capacity refuses a new wrapper without evicting another one's tuple. Forget
 and clear release retained strings. Its caller must serialize capture, query
 and cleanup, and preserve the native shared-string lifetime through the reply.
-It is a tested kernel with injected firmware operations, not a loaded hook.
+It is a tested kernel with injected firmware operations. A separate preload
+candidate and the native object adapter now live in [`../hook_media`](../../hook_media/README.md).
 `sh scripts/check_p5092_entry_lookup_qnx.sh` checks QNX ARM compilation and the
 eight-byte native shared-string layout; it produces a research library only.
 
@@ -207,8 +208,11 @@ or packaged. The intended reply route uses the existing DSI
 with the client selector, 64-bit entry ID and retained string. That helper
 selects the registered listener by client and invokes virtual slot 0x54.
 This gives a concrete existing transport for a future FilePlayer handler;
-stock FilePlayer's empty handler is still unchanged. The Java bridge must also
-retain the originating listener/session while the lookup is pending.
+the candidate replaces its data slot in process memory after fingerprint gates.
+The installed stock FilePlayer and deployment configuration are still unchanged.
+The Java bridge must also retain the originating listener/session while the lookup
+is pending. The candidate has compiled and passed bounded ARM emulation; it is
+not included in the installation package or loaded on the HU.
 
 The attach fast path can call `onActive` for an already selected, idle
 route. The stock URL job waits for both URL acknowledgment and a ready
