@@ -37,6 +37,15 @@ existing ID/URL checks. The reply string uses the pinned stock ASCII-string
 constructor and is released after sending, outside the cache mutex. This is
 our extension, not a stock FilePlayer or AirPlay capability.
 
+The native URL counter resets to zero in the pinned CFPInitial method; it is
+not a session identifier. ID and URL private requests therefore use a separate
+nonce. ID snapshots a confirmed current/selected/captured native ID into one of
+eight bus/client/wrapper-scoped tickets and replies with that ID as hex. URL
+redeems the same nonce only if the native ID and captured pair still agree,
+consumes the ticket and replies with the captured URL. Both echo request tokens,
+not reusable native IDs. New snapshots replace only the same client's ticket;
+wrapper retirement clears its tickets. Ordinary FQN replies are unchanged.
+
 Local checks, from the repository root:
 
 ```sh

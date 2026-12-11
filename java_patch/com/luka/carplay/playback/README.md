@@ -24,29 +24,36 @@ within a JVM. Native IDs at or above the private namespace are unsupported and
 fail closed. The hook snapshots the actual native counter even before a track
 wrapper exists; Java never predicts the next ID.
 
-Only an entry newer than that fence can trigger a normal FQN lookup. Binding
-requires the exact requested URL and the native hook's current/selected/captured
-ID agreement. The source also requires the exact stock active session, physical
-proxy and controller on callbacks and immediately before seek. The stock close
-and attach lifecycle must serialize source ownership; live native dispatcher
-ordering and cross-JVM restart behavior still need HU validation.
+Only an entry newer than that fence can start confirmation. Native IDs are
+not lifetime-unique: the pinned `CFPInitial` method at 0x3050cc calls reset
+0x3049c8, which writes zero to the counter at player +0x588. Therefore each
+confirmation uses two private requests with the session's unique nonce. ID
+returns the current/selected/captured native ID and reserves a native ticket;
+URL redeems that ticket only while the same native entry and captured URL still
+match. Every reply echoes its private request token. Old replies cannot select
+a new same-URL owner even after the native ID resets. Normal stock FQN requests
+and replies retain their original semantics.
 
-Raw ingress captures the originating request before scheduling Java delivery.
-Canceled pending lookups retain their owner until their reply, so a late reply
-does not select the newest session, including for the same URL. There are two
-active owners and sixteen pending lookups at most. Missing replies can exhaust
-that fixed table; new lookups then fail closed rather than evict an unresolved
-owner. Position callbacks are coalesced to one queued task per request. A queued
-invalidity or ID change cannot be overwritten by a later valid update. The
-five-second binding timeout, source/proxy loss and permission/pause during the
-fence revoke the request. Source failures close the adapter's stock session.
-Ingress queue refusal is contained before returning to stock DSI handling; the
-next owner operation or timeout revokes the source and closes its session.
+The native ticket table has eight entries, scoped to native bus/client/wrapper.
+A newer ID request replaces that client's prior ticket. URL redemption consumes
+it; wrapper retirement and cache clear revoke it. An exhausted table refuses
+new clients rather than evict another pending request. Java owns at most two
+active sources. Raw ingress captures the originating request before scheduling
+delivery, and consumes canceled private replies before stock logging. Position
+callbacks are coalesced to one queued task per request. A queued invalidity or
+ID change cannot be overwritten by a later valid update. The five-second binding
+timeout, source/proxy loss and permission/pause during the fence revoke the
+request. Ingress queue refusal is contained before stock handling; the next
+owner operation or timeout revokes the source and closes its stock session.
+The source checks the exact active stock session, physical proxy and controller
+on callbacks and immediately before seek. Stock close/attach must serialize
+native source ownership; live dispatcher ordering and cross-JVM restart behavior
+still need HU validation.
 The source logs no URLs, IDs or message bodies.
 
 `sh scripts/test_p5092_fileplayer.sh` executes the bridge, the patched stock
 controller/listener/session-handle getters, and the stock lifecycle jobs with
 host services. Tests cover same-URL reopen, queued and late callbacks, raw
-millisecond positions, proxy/session loss, malformed fences, timeout and normal
-stock callback forwarding. These checks do not establish live DSI delivery,
+millisecond positions, native ID reset/reuse, proxy/session loss, malformed
+fences, timeout and normal stock callback forwarding. These checks do not establish live DSI delivery,
 Cinemo decoding, seekability or correct audio/display routing.

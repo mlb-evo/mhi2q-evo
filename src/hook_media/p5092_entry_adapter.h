@@ -8,7 +8,7 @@
  * not install patches, validate arbitrary pointers, or load into a process. */
 int fp_p5092_capture(struct fp_entry_lookup *lookup, const struct fp_lookup_ops *ops,
                      const void *wrapper, const void *descriptor);
-int fp_p5092_query(const struct fp_entry_lookup *lookup, const struct fp_lookup_ops *ops,
+int fp_p5092_query(struct fp_entry_lookup *lookup, const struct fp_lookup_ops *ops,
                    const void *state, int client);
 
 #endif

@@ -175,7 +175,8 @@ def emulate(media_path, preload_path):
                 string = word(uc.reg_read(UC_ARM_REG_SP))
                 token, url = word(string), word(string + 4)
                 identity = c | uc.reg_read(UC_ARM_REG_R3) << 32
-                expected_refs = 1 if identity == 0x4350465000000009 else 2
+                expected_refs = 1 if identity & 0xffffffff00000000 in (
+                    0x4350465000000000, 0x4350465100000000) else 2
                 if held[0] or allocations[token][0] != expected_refs:
                     raise ValueError('Reply must own a string reference outside mutex')
                 observed.append((a, c | uc.reg_read(UC_ARM_REG_R3) << 32, url))
@@ -256,6 +257,27 @@ def emulate(media_path, preload_path):
         if [value[0] for value in allocations.values()] != [1, 0]:
             raise ValueError('Counter-fence reply leaked its temporary native string')
         reports.append('counter-fence-before-wrapper-request-echo-string-release')
+        # A private ID ticket and URL redemption keep correlation separate
+        # from a native entry ID that the Initial state can reuse.
+        put(source + 0x590, wrapper)
+        for address in (source + 0x578, descriptor + 8):
+            u.mem_write(address, struct.pack('<Q', 0x100000007))
+        call(0x2765c4, wrapper, descriptor, 1)
+        observed.clear()
+        u.mem_write(event + 16, struct.pack('<Q', 0x435046510000000a))
+        call(0x323e1c, source, event)
+        if observed != [(listener, 0x435046510000000a, pool + 0xa000)]:
+            raise ValueError('Private ID ticket reply failed')
+        observed.clear()
+        u.mem_write(event + 16, struct.pack('<Q', 0x435046520000000a))
+        call(0x323e1c, source, event)
+        if observed != [(listener, 0x435046520000000a, descriptor + 16)]:
+            raise ValueError('Private URL ticket reply failed')
+        observed.clear()
+        call(0x323e1c, source, event)
+        if observed or held[0] or sum(value[0] for value in allocations.values()) != 1:
+            raise ValueError('Consumed ticket replay or native reference leak')
+        reports.append('private-ticket-id-url-echo-replay-and-string-release')
     return {'status': 'PASS', 'preload_sha256': preload.sha256, 'cases': reports,
             'executed': 'compiled preload constructor/hot paths plus stock wrapper, DSI dispatch/reply',
             'doubles': 'file identity result, libc/locks/logger, native string operations and DSI listener',

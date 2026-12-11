@@ -82,7 +82,7 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         opened.updateState(IMediaPlayerSession.STATE_PLAYING);
         fence("0000000100000007");
         position(0x100000008L, 12003, 150001, 1);
-        reply(0x100000008L, URL);
+        tuple(0x100000008L, URL);
         check(adapter.seekToSeconds(90) && seekID == 0x100000008L && seekMs == 90000,
             "native tuple did not reach actual adapter setEntry in milliseconds");
         mayPlay = false;
@@ -120,6 +120,17 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         check(NativeEntrySource.response(controller, id, value), "owned reply escaped to stock logger");
         queue.drain();
     }
+    static String hex(long value) {
+        String s = Long.toHexString(value);
+        while (s.length() < 16) s = "0" + s;
+        return s;
+    }
+    void tuple(long id, String url) {
+        check((lastQuery & NativeEntrySource.FENCE_MASK) == NativeEntrySource.ID_TAG, "missing ID ticket query");
+        reply(lastQuery, hex(id));
+        check((lastQuery & NativeEntrySource.FENCE_MASK) == NativeEntrySource.URL_TAG, "missing URL ticket redemption");
+        reply(lastQuery, url);
+    }
     void position(long id, int pos, int duration, int validity) {
         NativeEntrySource.position(controller, id, pos, duration, validity);
         queue.drain();
@@ -144,8 +155,10 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         position(7, 12000, 150000, 1);
         check(queries == before && bindings == 0, "old same-URL entry admitted");
         position(8, 12001, 150001, 0x81);
-        check(lastQuery == 8 && !source.isCurrent(this), "unconfirmed entry bound");
-        NativeEntrySource.response(controller, 8, URL);
+        check((lastQuery & NativeEntrySource.FENCE_MASK) == NativeEntrySource.ID_TAG
+            && !source.isCurrent(this), "unconfirmed entry bound");
+        reply(lastQuery, hex(8));
+        NativeEntrySource.response(controller, lastQuery, URL);
         source.cancel(this);
         start();
         queue.drain();
@@ -154,7 +167,7 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         position(8, 0, 1000000, 1);
         check(bindings == 0, "old native entry survived newer fence");
         position(9, 17003, 150001, 1);
-        reply(9, URL);
+        tuple(9, URL);
         check(bindings == 1 && boundID == 9 && lastPosition == 17003
             && lastDuration == 150001 && source.isCurrent(this), "entry ID or milliseconds lost");
         position(9, 18123, -1, 1);
@@ -165,13 +178,14 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
 
         start(); fence("0000000000000009");
         position(10, 0, 1000, 1);
+        long oldIDQuery = lastQuery;
         source.cancel(this);
         start();
-        reply(10, URL); // late raw ingress must still select the canceled lookup owner
+        reply(oldIDQuery, hex(10)); // late ingress cannot select the replacement owner
         check(bindings == 1, "late reply selected latest Java listener");
         fence("000000000000000a");
         position(11, 0, 1000, 1);
-        reply(11, URL + "-wrong");
+        tuple(11, URL + "-wrong");
         check(failures == 2 && !source.isCurrent(this), "wrong URL accepted");
 
         start(); fence("invalid");
@@ -189,7 +203,7 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         start(); fence("000000000000000c");
         for (int i = 0; i < 1000; i++) NativeEntrySource.position(controller, 13, i, 150001, 1);
         check(queue.ready.size() == 1, "raw position burst queued unbounded work");
-        queue.drain(); reply(13, URL);
+        queue.drain(); tuple(13, URL);
         check(boundID == 13 && lastPosition == 999, "coalescing lost latest raw position");
         NativeEntrySource.position(controller, 13, 0, 0, 2);
         NativeEntrySource.position(controller, 13, 1000, 150000, 1);
@@ -202,6 +216,23 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         check(!source.isCurrent(this) && failures == 10, "queue refusal retained authority or escaped ingress");
         check(!NativeEntrySource.response(controller, 123, "unrelated"), "unrelated stock lookup consumed");
         check(NativeEntrySource.response(controller, first, "late"), "canceled private reply reached stock logger");
+        // The real FilePlayer Initial state resets its native entry counter.
+        start(); fence("0000000000000000");
+        position(1, 0, 1000, 1); reply(lastQuery, hex(1));
+        long oldURLQuery = lastQuery;
+        source.cancel(this);
+        start(); fence("0000000000000000");
+        position(1, 0, 1000, 1);
+        long newIDQuery = lastQuery;
+        int beforeBinding = bindings;
+        reply(oldURLQuery, URL);
+        check(bindings == beforeBinding && !source.isCurrent(this), "reused native ID admitted old URL reply");
+        reply(newIDQuery, hex(1));
+        reply(oldIDQuery, hex(1));
+        check(bindings == beforeBinding, "old ID ticket selected new same-URL owner");
+        reply(lastQuery, URL);
+        check(bindings == beforeBinding + 1 && boundID == 1, "fresh ticket after native reset failed");
+        source.cancel(this);
         queue.owner = false;
         try { start(); throw new AssertionError("foreign thread admitted"); }
         catch (IllegalStateException expected) { }

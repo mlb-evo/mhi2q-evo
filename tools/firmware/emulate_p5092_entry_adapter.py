@@ -98,6 +98,10 @@ def emulate(media_path, oracle_path):
             fences.append((uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1),
                            uc.reg_read(UC_ARM_REG_R2) | uc.reg_read(UC_ARM_REG_R3) << 32,
                            counter))
+        elif address == 0x22a2a0:
+            if (uc.reg_read(UC_ARM_REG_R0) != source + 0x458
+                    or uc.reg_read(UC_ARM_REG_R1) != 0):
+                raise ValueError('Unexpected Initial-state string reset boundary')
         elif address == reply_callback:
             value = struct.unpack('<I', uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 4))[0]
             observed.append((uc.reg_read(UC_ARM_REG_R0),
@@ -105,6 +109,8 @@ def emulate(media_path, oracle_path):
                              struct.unpack('<II', uc.mem_read(value, 8))))
         elif (oracle_first <= address < oracle_last
               or 0x323e1c <= address <= 0x323e50
+              or 0x3050cc <= address <= 0x3050dc
+              or 0x3049c8 <= address <= 0x3049f0
               or 0x3329d8 <= address <= 0x332a58):
             return
         else:
@@ -190,8 +196,33 @@ def emulate(media_path, oracle_path):
     if call(symbol('fp_test_capture'), wrapper, other_descriptor) != 0:
         raise ValueError('Unsupported descriptor accepted')
     query('unsupported-descriptor-retires-pair', requested=identity + 1, target=None)
+    put(descriptor, 0)
+    put_id(descriptor + 8, 1)
+    put_id(source + 0x578, 1)
+    put_id(source + 0x588, 1)
+    call(symbol('fp_test_capture'), wrapper, descriptor)
+    put_id(event + 16, 0x435046510000000a)
+    call(0x323e1c, source, event)
+    if fences[-1] != (bus, 123, 0x435046510000000a, 1):
+        raise ValueError('Private ID snapshot did not preserve the request token')
+    query('private-ticket-url', requested=0x435046520000000a)
+    query('private-ticket-replay', requested=0x435046520000000a, target=None)
+    put_id(event + 16, 0x435046510000000b)
+    call(0x323e1c, source, event)
+    call(0x3050cc, state)
+    if (struct.unpack('<Q', machine.mem_read(source + 0x588, 8))[0] != 0
+            or struct.unpack('<Q', machine.mem_read(source + 0x578, 8))[0] != 0xffffffffffffffff):
+        raise ValueError('Saved Initial handler did not reset native ID/selection')
+    cases.append('saved-Initial-handler-resets-counter-and-selection')
+    put_id(source + 0x578, 1)
+    put_id(source + 0x588, 1)
+    call(symbol('fp_test_capture'), wrapper, descriptor)
+    put_id(event + 16, 0x435046510000000c)
+    call(0x323e1c, source, event)
+    query('same-ID-new-ticket-rejects-old-owner', requested=0x435046520000000b, target=None)
+    query('same-ID-new-ticket-url', requested=0x435046520000000c)
     call(symbol('fp_test_clear'))
-    if copies != [descriptor + 16, other_descriptor + 16] or len(drops) != len(copies):
+    if copies != [descriptor + 16, other_descriptor + 16, descriptor + 16, descriptor + 16] or len(drops) != len(copies):
         raise ValueError('Native tuple string ownership mismatch')
     return {'status': 'PASS', 'media_sha256': media.sha256, 'oracle_sha256': oracle.sha256,
             'cases': cases,

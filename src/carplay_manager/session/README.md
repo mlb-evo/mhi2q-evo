@@ -169,7 +169,9 @@ The adapter accepts the implemented `NativeEntrySource` and supports
 play, the source obtains an actual native counter fence through a private
 preload extension. Only a newer entry with the confirmed ID/URL pair can bind.
 Raw DSI ingress snapshots the originating request before dispatch, including
-pending FQN replies that arrive after cancellation. Stock listeners are retained.
+private replies that arrive after cancellation. A two-step ID/URL ticket
+keeps request correlation separate from native IDs, which reset in CFPInitial.
+Stock listeners are retained.
 The pinned build-time seams expose the exact active stock session, physical
 proxy and dispatcher; ownership is checked again immediately before seek.
 Source failure closes the stock session. Permission is checked for each seek;

@@ -9,6 +9,14 @@ from tools.firmware.inspect_p5092_comm_runtime import DynamicELF
 MEDIA_SHA256 = 'b18cf3cdccd7288b43c609db2f170d5008a3af3aa57dfb642d12fc78c4d02c59'
 # Selected stock ARM instructions, independent of the prototype implementation.
 WORDS = {
+    0x3049cc: 0xeddf0b09,  # reset loads the zero counter literal
+    0x302dfc: 0xe280ae45,  # constructor payload at player +0x450
+    0x302e9c: 0xe28a0008,  # payload member at +8
+    0x3049d4: 0xedc00b4c,  # payload +0x130 = player +0x588
+    0x3049f8: 0, 0x3049fc: 0,
+    0x3050d4: 0xe2800e45,  # Initial handler -> player +0x450
+    0x3050d8: 0xe2800008,  # payload +8
+    0x3050dc: 0xeafffe39,  # Initial reset -> 3049c8
     0x3279e0: 0xe3a02017,  # setPlaybackURL submits request 23
     0x304204: 0xe3500017,  # playTrack distinguishes a new URL request
     0x304208: 0x0a000053,  # new URL -> increment ID at 30435c
@@ -81,6 +89,7 @@ CALLS = {
     0x4b91fc: 0x4a1c5c,
 }
 TABLES = {
+    0x6d36d4: 0x3050cc,  # CFPInitial entry handler resets the counter
     0x6d5be0: 0x32c3b0,  # DSIMediaPlayer requestFullyQualifiedName
     0x6d5988: 0x323e1c,  # requestFullyQualifiedName event handler
     0x6d3acc: 0x305900,  # CFPPaused setEntry
@@ -121,6 +130,7 @@ def inspect(path):
         'verified_calls': len(CALLS),
         'entry_id': '64-bit native current URL entry ID; both words must match',
         'entry_origin': 'playTrack increments the native ID for request 23 and submits it with the URL',
+        'entry_reuse': 'Initial-state handler resets the native counter to zero; IDs are not lifetime-unique',
         'seek_states': ['Paused', 'Playing', 'Seeking'],
         'fully_qualified_name': 'empty handler in all 10 FilePlayer state vtables; no URL lookup established',
         'position': 'DSI milliseconds, forwarded unchanged to the track seek job',

@@ -11,6 +11,8 @@ import org.dsi.ifc.media.DSIMediaPlayer;
 public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
     // Private preload extension; mirror src/hook_media/entry_protocol.h.
     public static final long FENCE_TAG = 0x4350465000000000L;
+    public static final long ID_TAG = 0x4350465100000000L;
+    public static final long URL_TAG = 0x4350465200000000L;
     public static final long FENCE_MASK = 0xffffffff00000000L;
     private static final long NONCE_MASK = 0xffffffffL;
     private static final int FENCE_HEX_LENGTH = 16;
@@ -19,9 +21,7 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
     private static final int VALIDITY_INVALID = 2;
     private static final long LOOKUP_TIMEOUT_MS = 5000;
     private static final int MAX_OWNERS = 2;
-    private static final int MAX_PENDING_LOOKUPS = 16;
     private static final Request[] owners = new Request[MAX_OWNERS];
-    private static final Request[] lookups = new Request[MAX_PENDING_LOOKUPS];
     private static long nonce;
 
     /** Implemented on the pinned stock SessionPlayer by the build-time patch. */
@@ -46,7 +46,7 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         final P5092FilePlayer.EntryListener listener;
         final String url;
         final long challenge;
-        boolean active = true, submitted, lookupPending, bound;
+        boolean active = true, submitted, lookupPending, idConfirmed, bound;
         volatile boolean ingressFailed;
         long fence, entry;
         int positionMs, durationMs;
@@ -76,6 +76,22 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
             return true;
         }
 
+        long idQuery() { return ID_TAG | (challenge & NONCE_MASK); }
+        long urlQuery() { return URL_TAG | (challenge & NONCE_MASK); }
+
+        long counter(String value) {
+            if (value == null || value.length() != FENCE_HEX_LENGTH) return -1;
+            long result = 0;
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                int digit = c >= '0' && c <= '9' ? c - '0'
+                    : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+                if (digit < 0) return -1;
+                result = (result << 4) | digit;
+            }
+            return result >= 0 && result < FENCE_TAG ? result : -1;
+        }
+
         void retire(boolean notify) {
             synchronized (owners) {
                 if (!active) return;
@@ -91,25 +107,18 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
             try {
                 if (!submitted) {
                     if (id != challenge) return;
-                    if (value == null || value.length() != FENCE_HEX_LENGTH) {
-                        retire(true);
-                        return;
-                    }
-                    long counter = 0;
-                    for (int i = 0; i < value.length(); i++) {
-                        char c = value.charAt(i);
-                        int digit = c >= '0' && c <= '9' ? c - '0'
-                            : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-                        if (digit < 0) { retire(true); return; }
-                        counter = (counter << 4) | digit;
-                    }
+                    long counter = counter(value);
                     // Fail closed at namespace exhaustion, never wrap a fence.
                     if (counter < 0 || counter >= FENCE_TAG) { retire(true); return; }
                     fence = counter;
                     if (!listener.mayPlay()) { retire(true); return; }
                     submitted = true;
                     player.play(url, false);
-                } else if (lookupPending && id == entry) {
+                } else if (lookupPending && !idConfirmed && id == idQuery()) {
+                    if (counter(value) != entry) { retire(true); return; }
+                    idConfirmed = true;
+                    target.requestFullyQualifiedName(urlQuery());
+                } else if (lookupPending && idConfirmed && id == urlQuery()) {
                     if (!url.equals(value)) { retire(true); return; }
                     lookupPending = false;
                     bound = true;
@@ -140,16 +149,7 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
             } else if (!lookupPending) {
                 entry = id;
                 lookupPending = true;
-                boolean reserved = false;
-                synchronized (owners) {
-                    int slot = -1;
-                    for (int i = 0; i < lookups.length; i++)
-                        if (lookups[i] == null) { slot = i; break; }
-                    // Retain original ownership even if canceled before the reply.
-                    if (slot >= 0) { lookups[slot] = this; reserved = true; }
-                }
-                if (!reserved) { retire(true); return; }
-                try { target.requestFullyQualifiedName(id); }
+                try { target.requestFullyQualifiedName(idQuery()); }
                 catch (RuntimeException failure) { retire(true); throw failure; }
             }
         }
@@ -234,24 +234,16 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
     /** Called at raw DSI ingress, before stock delayed listener selection. */
     public static boolean response(Object controller, final long id, final String value) {
         // Consume private replies even after cancellation, before stock URL logging.
-        boolean fence = (id & FENCE_MASK) == FENCE_TAG;
+        long tag = id & FENCE_MASK;
+        boolean privateReply = tag == FENCE_TAG || tag == ID_TAG || tag == URL_TAG;
+        if (!privateReply) return false;
         Request found = null;
         synchronized (owners) {
-            if (fence) {
-                for (int i = 0; i < owners.length; i++)
-                    if (owners[i] != null && owners[i].controller == controller
-                            && owners[i].challenge == id) found = owners[i];
-            } else {
-                for (int i = 0; i < lookups.length; i++)
-                    if (lookups[i] != null && lookups[i].controller == controller
-                            && lookups[i].entry == id) {
-                        found = lookups[i];
-                        lookups[i] = null;
-                        break;
-                    }
-            }
+            for (int i = 0; i < owners.length; i++)
+                if (owners[i] != null && owners[i].controller == controller
+                        && (owners[i].challenge & NONCE_MASK) == (id & NONCE_MASK)) found = owners[i];
         }
-        if (found == null) return fence;
+        if (found == null) return true;
         final Request request = found;
         enqueue(request, new Runnable() {
             public void run() { request.response(id, value); }

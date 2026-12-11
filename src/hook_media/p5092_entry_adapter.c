@@ -50,7 +50,7 @@ int fp_p5092_capture(struct fp_entry_lookup *lookup, const struct fp_lookup_ops 
                              (const unsigned char *)descriptor + FP_DESCRIPTOR_URL);
 }
 
-int fp_p5092_query(const struct fp_entry_lookup *lookup, const struct fp_lookup_ops *ops,
+int fp_p5092_query(struct fp_entry_lookup *lookup, const struct fp_lookup_ops *ops,
                    const void *state, int client) {
     const void *context, *pending, *player, *wrapper;
     uint64_t request, counter;
@@ -80,6 +80,11 @@ int fp_p5092_query(const struct fp_entry_lookup *lookup, const struct fp_lookup_
         return 0;
     }
     wrapper = pointer(wrapper, FP_WRAPPER_IMPLEMENTATION);
+    if ((request & FP_ENTRY_FENCE_MASK) == FP_ENTRY_ID_TAG ||
+        (request & FP_ENTRY_FENCE_MASK) == FP_ENTRY_URL_TAG) {
+        return fp_lookup_ticket(lookup, ops, wrapper, counter,
+                                entry_id(player, FP_PLAYER_SELECTED_ID), request, bus, client);
+    }
     return fp_lookup_reply(lookup, ops, wrapper, counter, entry_id(player, FP_PLAYER_SELECTED_ID),
                            request, bus, client);
 }

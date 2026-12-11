@@ -115,8 +115,12 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
         check(play == 1 && stockName == 0, "private fence leaked to stock listener");
         listener.updatePlayPosition(8, 12003, 150001, 1);
         queue.drain();
-        check(query == 8 && stockPosition == 1, "raw position seam or stock callback failed");
-        listener.responseFullyQualifiedName(8, NativeEntrySourceTest.URL);
+        check((query & NativeEntrySource.FENCE_MASK) == NativeEntrySource.ID_TAG
+            && stockPosition == 1, "raw position seam or stock callback failed");
+        listener.responseFullyQualifiedName(query, "0000000000000008");
+        queue.drain();
+        check((query & NativeEntrySource.FENCE_MASK) == NativeEntrySource.URL_TAG, "URL ticket not requested");
+        listener.responseFullyQualifiedName(query, NativeEntrySourceTest.URL);
         queue.drain();
         check(bound == 1 && stockName == 0 && source.isCurrent(this), "native FQN seam failed");
         listener.responseFullyQualifiedName(123, "stock-fixture");
