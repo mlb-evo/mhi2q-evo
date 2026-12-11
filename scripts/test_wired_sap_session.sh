@@ -57,7 +57,11 @@ cc $host_flags tests/wired_control_info_test.c ${control_sources#tests/wired_con
     -o build/wired-sap-host/info_test
 build/wired-sap-host/info_test
 
-session_sources="src/carplay_manager/usb/airplay/audio.c src/carplay_manager/session/audio.c src/carplay_manager/session/video.c src/carplay_manager/session/command.c src/carplay_manager/session/event.c src/carplay_manager/session/hmi.c src/carplay_manager/session/feedback.c src/carplay_manager/session/streams.c src/carplay_manager/session/session.c src/carplay_manager/session/engine.c src/carplay_manager/audio_helper.c src/common/wireless_audio/audio_ipc.c src/carplay_manager/usb/airplay/session.c src/carplay_manager/session/buffered_setup.c src/carplay_manager/session/buffered.c src/common/wireless_audio/buffered_audio.c src/carplay_manager/airplay/setup.c src/carplay_manager/profile/screen_commands.c src/common/carplay_video/receiver_ipc.c"
+session_sources="src/carplay_manager/usb/airplay/settings.c src/carplay_manager/airplay/settings_packages.c src/carplay_manager/usb/airplay/audio.c src/carplay_manager/session/audio.c src/carplay_manager/session/video.c src/carplay_manager/session/command.c src/carplay_manager/session/event.c src/carplay_manager/session/hmi.c src/carplay_manager/session/feedback.c src/carplay_manager/session/streams.c src/carplay_manager/session/session.c src/carplay_manager/session/engine.c src/carplay_manager/audio_helper.c src/common/wireless_audio/audio_ipc.c src/carplay_manager/usb/airplay/session.c src/carplay_manager/session/buffered_setup.c src/carplay_manager/session/buffered.c src/common/wireless_audio/buffered_audio.c src/carplay_manager/airplay/setup.c src/carplay_manager/profile/screen_commands.c src/common/carplay_video/receiver_ipc.c"
+cc $host_flags tests/wired_settings_test.c src/carplay_manager/airplay/settings_packages.c \
+    src/carplay_manager/airplay/setup.c src/carplay_manager/airplay/plist.c \
+    src/carplay_manager/session/io.c src/common/async_log.c third_party/monocypher/monocypher.c -o build/wired-sap-host/settings_test
+build/wired-sap-host/settings_test
 server_sources="tests/wired_server_test.c $(cat tests/wired_server_sources.list)"
 cc $host_flags $server_sources -o build/wired-sap-host/server_test
 python3 tests/wired_server_test.py build/wired-sap-host/server_test build/wired-sap-host/helper

@@ -72,7 +72,7 @@ int main(void) {
     assert(log_fd >= 0);
 
     /* The full profile is accepted without diagnostics; optional fields may be
-     * absent or carry their captured values, audioMode may be explicit default. */
+     * absent or carry their captured values; audioMode is optional string metadata. */
     struct ap_setup_descriptor d = profile();
     log_begin();
     assert(cp_buffered_setup_profile_matches(&d, true));
@@ -87,6 +87,23 @@ int main(void) {
     d.audio_mode_present = d.audio_mode_valid = 1;
     assert(cp_buffered_setup_profile_matches(&d, true));
     assert(!strstr(log_end(), "buffered_setup"));
+
+    /* Non-default modes must not reject an otherwise valid stream. These
+     * synthetic labels do not identify the redacted mode from the car log. */
+    const char *modes[] = {"low", "moviePlayback", "PRIVATE-BUFFERED-MODE\n", ""};
+    log_begin();
+    for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
+        d = profile();
+        d.audio_mode = (const unsigned char *)modes[i];
+        d.audio_mode_size = strlen(modes[i]);
+        d.audio_mode_present = d.audio_mode_valid = 1;
+        d.apap = boolean(0); /* RTP, as in the rejected P5092 SETUP. */
+        assert(cp_buffered_setup_profile_matches(&d, true));
+    }
+    assert(!strstr(log_end(), "buffered_setup"));
+    d = profile();
+    d.audio_mode_present = 1; /* A present value that was not a string. */
+    rejected(&d, true, (const char *const[]){"audioMode=invalid_type mode_ok=0\n", NULL});
 
     /* Both negotiated packet formats survive the shared USB/WLAN profile check. */
     d = profile();
@@ -181,7 +198,7 @@ int main(void) {
     rejected(&d, true,
              (const char *const[]){"buffered_setup rejected=profile mainBuffered=1 "
                                    "audioType=missing role_ok=0 shk=missing shk_bytes=0 "
-                                   "audioMode=other mode_ok=0\n",
+                                   "audioMode=other mode_ok=1\n",
                                    NULL});
     d = profile();
     d.role = AP_SETUP_ROLE_TELEPHONY;

@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "fixtures/airplay-command.inc"
+#include "fixtures/airplay-playback.inc"
 struct fixture {
     char trace[32];
     unsigned used, accepted;
@@ -55,8 +56,61 @@ static const unsigned char bluetooth_address[] = {
     0x46, 0x08, 0x0d, 0x12, 0x19, 0x2c, 0x2f, 0x38, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
     0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4c};
+struct player_fixture {
+    unsigned calls;
+    uint64_t stream_id;
+    enum ap_playback_message message;
+};
+static unsigned player_message(void *context, uint64_t stream_id,
+                               const struct cp_playback_command *c) {
+    struct player_fixture *f = context;
+    ++f->calls;
+    f->stream_id = stream_id;
+    f->message = c->message;
+    return 200;
+}
+/* Two layers: outer {params: {data}}, inner plist with a string type. */
+static void test_playback(void) {
+    struct cp_playback_command c;
+    assert(cp_playback_command_parse(playback_info, sizeof(playback_info), &c) &&
+           c.message == AP_PLAYBACK_MESSAGE_INFO && c.message_id_present && c.message_id == 5);
+    assert(cp_playback_command_parse(playback_insert, sizeof(playback_insert), &c) &&
+           c.message == AP_PLAYBACK_MESSAGE_INSERT_ITEM && !c.message_id_present);
+    unsigned item, object;
+    const unsigned char *uuid;
+    size_t size;
+    assert(bp_dict(&c.inner, c.inner.root, AP_PLAYBACK_FIELD_ITEM, &item) &&
+           bp_dict(&c.inner, item, AP_PLAYBACK_FIELD_ITEM_UUID, &object) &&
+           bp_bytes(&c.inner, object, BP_ASCII_STRING, &uuid, &size) && size == 36);
+    /* An unknown type parses; a non-integer messageID is not correlation. */
+    assert(cp_playback_command_parse(playback_future, sizeof(playback_future), &c) &&
+           c.message == AP_PLAYBACK_MESSAGE_UNKNOWN && c.type_size == 11 && !c.message_id_present);
+    const struct {
+        const unsigned char *bytes;
+        size_t size;
+    } malformed[] = {{playback_no_params, sizeof(playback_no_params)},
+                     {playback_text_data, sizeof(playback_text_data)},
+                     {playback_inner_array, sizeof(playback_inner_array)},
+                     {playback_inner_untyped, sizeof(playback_inner_untyped)},
+                     {command_unknown, sizeof(command_unknown)},
+                     {NULL, 0}};
+    for (unsigned i = 0; i < sizeof(malformed) / sizeof(malformed[0]); ++i) {
+        assert(!cp_playback_command_parse(malformed[i].bytes, malformed[i].size, &c));
+        assert(cp_playback_command_dispatch(malformed[i].bytes, malformed[i].size, 3, NULL,
+                                            "event") == 400);
+    }
+    /* No player on the unit: 503, never a false 200. */
+    assert(cp_playback_command_dispatch(playback_info, sizeof(playback_info), 3, NULL, "event") ==
+           503);
+    struct player_fixture f = {0};
+    const struct cp_playback_player player = {&f, player_message};
+    assert(cp_playback_command_dispatch(playback_insert, sizeof(playback_insert), 4, &player,
+                                        "control") == 200 &&
+           f.calls == 1 && f.stream_id == 4 && f.message == AP_PLAYBACK_MESSAGE_INSERT_ITEM);
+}
 int main(void) {
     assert(!cp_log_start(STDERR_FILENO, "session_command_test"));
+    test_playback();
     static const unsigned char malformed[] = "bplist00bad";
     const struct vector vectors[] = {
         VECTOR(unknown, 200, 1, "r", -1),

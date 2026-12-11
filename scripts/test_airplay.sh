@@ -108,3 +108,22 @@ ${CC:-cc} -std=c99 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
     tests/session_lifetime_test.c src/carplay_manager/session/lifetime.c src/carplay_manager/session/phase.c -o "$work/session-lifetime"
 "$work/session-lifetime"
 echo 'Shared SETUP/TEARDOWN/RECORD: literal selectors, batch/rollback and lifetime traces PASS'
+
+${CC:-cc} -std=c99 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+    -Isrc/carplay_manager -Isrc/common -Ithird_party/mbedtls/include \
+    -DMBEDTLS_CONFIG_FILE='"airplay/pairing/pair_mbedtls_config.h"' \
+    tests/video_settings_test.c src/carplay_manager/airplay/video_settings.c \
+    src/carplay_manager/airplay/settings_packages.c \
+    src/carplay_manager/airplay/control_records.c src/common/crypto/crypto_primitives.c \
+    third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c \
+    third_party/mbedtls/library/bignum.c third_party/mbedtls/library/bignum_core.c \
+    third_party/mbedtls/library/constant_time.c third_party/mbedtls/library/platform_util.c \
+    -o "$work/video-settings"
+"$work/video-settings"
+echo 'Video settings: independent encrypted vectors, fragmentation, sequence echo and rejection PASS'
+
+${CC:-cc} -std=c99 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+    tests/settings_packages_test.c src/carplay_manager/airplay/settings_packages.c \
+    -o "$work/settings-packages"
+"$work/settings-packages"
+echo 'Settings packages: literal sync/rply, fragmented body, 8 MiB bound and output refusal PASS'

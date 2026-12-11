@@ -44,7 +44,35 @@ struct ap_setup_descriptor {
     const unsigned char *role_text, *uuid, *client_uuid;
     size_t role_size, uuid_size, client_uuid_size;
     unsigned uuid_present, uuid_valid, client_uuid_present, client_uuid_valid;
+    /* Stream-130 remote-control fields: clientUUID (instance, not
+     * clientTypeUUID) and the type-preserving optional numbers. */
+    const unsigned char *instance_uuid;
+    size_t instance_uuid_size;
+    unsigned instance_uuid_present, instance_uuid_valid;
+    struct ap_setup_number session_type, control_type, channel_id;
+    struct ap_setup_number wants_dedicated_socket, send_message_as_is;
 };
+/* Stream-130 subtype by clientTypeUUID (internal selectors). Type 130 alone
+ * names neither the iAP2 tunnel nor a Playback V2 control session. */
+enum ap_setup_data_kind {
+    AP_SETUP_DATA_NONE,    /* not a valid type-130 entry */
+    AP_SETUP_DATA_MISSING, /* type 130 without a string clientTypeUUID */
+    AP_SETUP_DATA_IAP,
+    AP_SETUP_DATA_SETTINGS,
+    AP_SETUP_DATA_PLAYBACK,
+    AP_SETUP_DATA_OVERLAY,
+    AP_SETUP_DATA_UNKNOWN
+};
+enum ap_setup_data_kind ap_setup_data_kind(const struct ap_setup_descriptor *);
+/* 1 for a canonical 8-4-4-4-12 hexadecimal UUID of either case. */
+int ap_setup_uuid_valid(const unsigned char *, size_t);
+/* Case-insensitive comparison of a peer UUID with a canonical constant. */
+int ap_setup_uuid_equal(const unsigned char *, size_t, const char *);
+/* Playback V2 SETUP contract: integer type 130, the playback clientTypeUUID,
+ * a canonical clientUUID, integer sessionType/controlType/channelID when
+ * present and Boolean or integer flags when present. Values of those fields
+ * are not checked: their semantics are unconfirmed. */
+int ap_setup_playback_valid(const struct ap_setup_descriptor *);
 struct ap_setup_policy {
     const uint64_t *types;
     size_t type_count;

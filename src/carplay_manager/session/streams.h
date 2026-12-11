@@ -6,6 +6,9 @@
 struct cp_stream_selector {
     uint64_t type, id;
     unsigned id_present, id_valid, id_object;
+    /* streamID: selects one Playback V2 control session of type 130. */
+    uint64_t stream_id;
+    unsigned stream_id_present, stream_id_valid;
     unsigned role_present;
     enum ap_setup_role role;
     int lane;
@@ -14,7 +17,8 @@ struct cp_stream_selector {
  * before closing. Select by type and optional ID/audioType; type alone requires
  * an unambiguous instance. lane returns -1 for unsupported type (461), -2 for
  * ambiguity (400). Supplied IDs must match a known identity (400). Deduplicate
- * resolved instances, not numeric types; already-closed instances are harmless. */
+ * resolved instances, not numeric types; already-closed instances are harmless.
+ * lane -3 is a streamID that does not match the selector's type or session (400). */
 struct cp_teardown_lanes {
     int (*lane)(void *, const struct cp_stream_selector *);
     uint64_t (*identity)(void *, int lane, uint64_t type, unsigned *known);
@@ -57,6 +61,8 @@ enum {
 /* stream_id is written with CP_SETUP_REPLY_STREAM_ID. Returns the object or -1. */
 int cp_setup_reply_item(struct bp_writer *, const struct setup_stream *, unsigned fields,
                         uint64_t stream_id);
+/* A control-only stream (Playback V2): {type, streamID}, no dataPort. */
+int cp_setup_reply_control_item(struct bp_writer *, uint64_t type, uint64_t stream_id);
 
 /* Local bounds, not protocol limits: the largest accepted batch of any
  * transport and the largest encoded reply. */
@@ -69,6 +75,8 @@ struct cp_setup_pending {
     unsigned audio_lanes[CP_SETUP_PENDING_STREAMS];
     uint64_t generations[CP_SETUP_PENDING_STREAMS];
     uint64_t types[CP_SETUP_PENDING_STREAMS], ids[CP_SETUP_PENDING_STREAMS];
+    /* Playback V2 streamID, settings streamID 2, or 0 for other transport streams. */
+    uint64_t control_ids[CP_SETUP_PENDING_STREAMS];
     size_t reply_size;
     unsigned char reply[CP_SETUP_REPLY_BYTES];
 };
@@ -86,4 +94,35 @@ int cp_stream_ids_used(const struct cp_stream_ids *, uint64_t);
 /* 0 when the table is full; the caller checks reuse first. */
 int cp_stream_ids_reserve(struct cp_stream_ids *, uint64_t);
 void cp_stream_ids_clear(struct cp_stream_ids *);
+
+/* Playback V2 control sessions: session-owned, stream 130 without a data
+ * socket, bound to a clientUUID. Local capacity and issue bound, not
+ * protocol limits. */
+enum { CP_PLAYBACK_STREAMS = 4, CP_PLAYBACK_ISSUE_LIMIT = 64 };
+/* First streamID issued: a local namespace kept above the iAP2 tunnel's
+ * RX_DATA_STREAM_ID and settings streamID 2 (as in DiPlay). IDs are never reused
+ * within a session, so a stale ID is distinguishable from a foreign one. */
+#define CP_PLAYBACK_FIRST_STREAM_ID 3u
+struct cp_playback_stream {
+    unsigned active;
+    uint64_t stream_id;
+    /* NUL-terminated clientUUID. */
+    char instance[RX_UUID_TEXT_BYTES + 1];
+};
+struct cp_playback {
+    /* videoPlayback echoed in the session SETUP enabledFeatures. */
+    unsigned negotiated;
+    unsigned issued;
+    struct cp_playback_stream stream[CP_PLAYBACK_STREAMS];
+};
+void cp_playback_reset(struct cp_playback *);
+/* Opens a control session for a Playback V2 descriptor: 200 with *stream_id,
+ * 400 for an invalid descriptor, 455 for an active clientUUID, 461 for a
+ * dedicated socket request, 503 when the table or the issue bound is exhausted. */
+unsigned cp_playback_open(struct cp_playback *, const struct ap_setup_descriptor *,
+                          uint64_t *stream_id);
+/* The slot of an active streamID; -1 issued and closed; -2 never issued. */
+int cp_playback_find(const struct cp_playback *, uint64_t stream_id);
+/* 1 when it was active. */
+unsigned cp_playback_close(struct cp_playback *, uint64_t stream_id);
 #endif

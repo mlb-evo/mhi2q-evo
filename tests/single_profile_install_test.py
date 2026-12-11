@@ -76,13 +76,21 @@ class SingleProfileTest(unittest.TestCase):
         alias.mkdir(parents=True)
         (alias / 'apps').symlink_to(self.root / 'mnt/app/eso/bin/apps', target_is_directory=True)
         source = (ROOT / 'deploy/native_wireless/install_native_wireless.sh').read_text()
-        source = source.replace('/mnt/', str(self.root / 'mnt') + '/')
-        source = source.replace('/net/mmx/mnt/', str(self.root / 'net/mmx/mnt') + '/')
-        source = source.replace('/tmp/', str(self.root / 'tmp') + '/')
-        source = source.replace('/dev/eso/', str(self.root / 'dev/eso') + '/')
-        source = source.replace('/etc/eso/production/framework.json', str(self.framework))
-        source = source.replace(' /eso/bin/apps/', ' ' + str(alias / 'apps') + '/')
-        source = source.replace(' /etc/eso/production/smartphone_integrator.json', ' ' + str(self.root / 'mnt/system/etc/eso/production/smartphone_integrator.json'))
+        # Markers first: the temporary root itself may lie under /tmp/
+        # (Linux), and a substituted path must not be rewritten again.
+        substitutions = [
+            ('/mnt/', str(self.root / 'mnt') + '/'),
+            ('/net/mmx/mnt/', str(self.root / 'net/mmx/mnt') + '/'),
+            ('/tmp/', str(self.root / 'tmp') + '/'),
+            ('/dev/eso/', str(self.root / 'dev/eso') + '/'),
+            ('/etc/eso/production/framework.json', str(self.framework)),
+            (' /eso/bin/apps/', ' ' + str(alias / 'apps') + '/'),
+            (' /etc/eso/production/smartphone_integrator.json', ' ' + str(self.root / 'mnt/system/etc/eso/production/smartphone_integrator.json')),
+        ]
+        for index, (path, _) in enumerate(substitutions):
+            source = source.replace(path, '\0%d\0' % index)
+        for index, (_, path) in enumerate(substitutions):
+            source = source.replace('\0%d\0' % index, path)
         self.script = self.bundle / 'install_native_wireless.sh'
         self.script.write_text(source.replace('set -eu\n', 'set -eu\nmount() { :; }\n', 1))
 

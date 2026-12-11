@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <string.h>
 #include "fixtures/airplay-setup.inc"
+#include "fixtures/airplay-playback.inc"
 static const uint64_t allowed_types[] = {100, 110};
 static const enum ap_setup_role allowed_roles[] = {AP_SETUP_ROLE_ABSENT, AP_SETUP_ROLE_MEDIA};
 static const struct ap_setup_policy policy = {allowed_types, 2, allowed_roles, 2};
@@ -9,6 +10,48 @@ static unsigned array(const struct bp_view *v) {
     unsigned out;
     assert(bp_dict(v, v->root, "streams", &out));
     return out;
+}
+/* Stream-130 subtypes by clientTypeUUID, and the Playback V2 contract. */
+static void test_playback(void) {
+    struct bp_view v;
+    struct ap_setup_descriptor d[9];
+    unsigned count;
+    assert(bp_open(&v, playback_setup, sizeof(playback_setup)));
+    assert(ap_setup_parse_streams(&v, array(&v), &policy, d, 9, &count) && count == 5);
+    assert(ap_setup_data_kind(&d[0]) == AP_SETUP_DATA_PLAYBACK && ap_setup_playback_valid(&d[0]));
+    assert(d[0].instance_uuid_valid && d[0].instance_uuid_size == 36 &&
+           !memcmp(d[0].instance_uuid, "11111111-2222-3333-4444-555555555555", 36));
+    /* clientUUID is distinct from both clientTypeUUID and uuid. */
+    assert(d[0].client_uuid_valid && !d[0].uuid_present);
+    assert(d[0].session_type.integer && d[0].session_type.value == 1 && d[0].control_type.integer &&
+           d[0].control_type.value == 1 && d[0].channel_id.integer && d[0].channel_id.value == 7);
+    assert(d[0].wants_dedicated_socket.valid && !d[0].wants_dedicated_socket.integer &&
+           !d[0].wants_dedicated_socket.value && d[0].send_message_as_is.value == 1);
+    /* Lower-case class UUID; optional fields absent. */
+    assert(ap_setup_data_kind(&d[1]) == AP_SETUP_DATA_PLAYBACK && ap_setup_playback_valid(&d[1]));
+    assert(!d[1].session_type.present && !d[1].channel_id.present);
+    assert(ap_setup_playback_valid(&d[2]));
+    assert(ap_setup_data_kind(&d[3]) == AP_SETUP_DATA_IAP && !d[3].instance_uuid_present);
+    assert(ap_setup_data_kind(&d[4]) == AP_SETUP_DATA_OVERLAY && !ap_setup_playback_valid(&d[4]));
+    assert(bp_open(&v, playback_setup_invalid, sizeof(playback_setup_invalid)));
+    assert(ap_setup_parse_streams(&v, array(&v), &policy, d, 9, &count) && count == 6);
+    /* No clientUUID, a non-canonical clientUUID, a string sessionType and
+     * a Boolean channelID are Playback V2 entries that fail the contract. */
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(ap_setup_data_kind(&d[i]) == AP_SETUP_DATA_PLAYBACK);
+        assert(!ap_setup_playback_valid(&d[i]));
+    }
+    assert(d[2].session_type.present && !d[2].session_type.valid);
+    /* A Boolean type is not type 130; a non-string class is missing. */
+    assert(ap_setup_data_kind(&d[4]) == AP_SETUP_DATA_NONE);
+    assert(ap_setup_data_kind(&d[5]) == AP_SETUP_DATA_MISSING);
+    static const unsigned char upper[] = "ABCDEF01-2345-6789-ABCD-EF0123456789";
+    static const unsigned char bad_dash[] = "ABCDEF01-2345-6789-ABCD_EF0123456789";
+    assert(ap_setup_uuid_valid(upper, 36) && !ap_setup_uuid_valid(upper, 35) &&
+           !ap_setup_uuid_valid(bad_dash, 36) && !ap_setup_uuid_valid(NULL, 36));
+    assert(ap_setup_uuid_equal((const unsigned char *)"e9459fd0-bcad-4c45-820f-1e72447ef2f2", 36,
+                               RX_DATA_CLIENT_TYPE_UUID) &&
+           !ap_setup_uuid_equal(upper, 35, RX_DATA_CLIENT_TYPE_UUID));
 }
 int main(void) {
     struct bp_view v;
@@ -64,5 +107,10 @@ int main(void) {
     assert(!ap_setup_parse_streams(&v, v.root, &policy, d, 9, &count));
     assert(bp_open(&v, empty_vector, sizeof(empty_vector)));
     assert(!ap_setup_parse_streams(&v, array(&v), &policy, d, 9, &count));
+    /* The captured iAP2 data stream stays its own stream-130 subtype. */
+    assert(bp_open(&v, data_vector, sizeof(data_vector)));
+    assert(ap_setup_parse_streams(&v, array(&v), &policy, d, 9, &count) && count == 1);
+    assert(ap_setup_data_kind(&d[0]) == AP_SETUP_DATA_IAP && !ap_setup_playback_valid(&d[0]));
+    test_playback();
     return 0;
 }

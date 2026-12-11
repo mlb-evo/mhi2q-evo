@@ -333,6 +333,60 @@ static void sap_cancel(struct receiver *r, const char *reason) {
     }
     mfi_sap_job_cancel(&r->sap_job);
 }
+static void settings_close(void *owner) {
+    struct receiver *r = owner;
+    close_fd(&r->settings_listener);
+    close_fd(&r->settings_fd);
+    ap_video_settings_clear(&r->settings);
+    crypto_wipe(r->settings_tx, sizeof(r->settings_tx));
+    r->settings_tx_used = r->settings_tx_sent = r->settings_port = 0;
+    r->core.settings.opened = 0;
+}
+static int settings_output(void *owner, const unsigned char *p, size_t n) {
+    struct receiver *r = owner;
+    return cp_io_append(r->settings_tx, sizeof(r->settings_tx), &r->settings_tx_used,
+                        &r->settings_tx_sent, p, n);
+}
+static unsigned settings_open(void *owner, const struct ap_setup_descriptor *d,
+                              struct setup_stream *stream) {
+    struct receiver *r = owner;
+    unsigned char read[AP_RECORD_KEY_BYTES], write[AP_RECORD_KEY_BYTES];
+    if (!d->dictionary_valid || !d->type.integer || !d->seed.integer ||
+        (d->id.present && !d->id.integer) ||
+        (d->wants_dedicated_socket.present && !d->wants_dedicated_socket.valid)) {
+        return AP_HTTP_RESPONSE_BAD_REQUEST;
+    }
+    stream->type = RX_STREAM_DATA;
+    stream->seed = d->seed.value;
+    stream->id = d->id.value;
+    stream->connection_id_present = d->id.present;
+    unsigned status = receiver_reserve_setup_id(r, stream);
+    if (status != AP_HTTP_RESPONSE_OK) {
+        return status;
+    }
+    int ok = iap2_tunnel_derive_read_key(r->verify.shared, stream->seed, crypto_hmac_sha512, NULL,
+                                         read) &&
+             iap2_tunnel_derive_write_key(r->verify.shared, stream->seed, crypto_hmac_sha512, NULL,
+                                          write);
+    if (ok) {
+        ap_video_settings_init(&r->settings, read, write);
+    }
+    crypto_wipe(read, sizeof(read));
+    crypto_wipe(write, sizeof(write));
+    if (!ok) {
+        goto failed;
+    }
+    r->settings_listener =
+        receiver_listen_on(r, &r->settings_port, 0, WCP_BIND_PORT(WCP_SETTINGS_PORT));
+    if (r->settings_listener < 0) {
+        goto failed;
+    }
+    stream->data_port = r->settings_port;
+    return AP_HTTP_RESPONSE_OK;
+failed:
+    settings_close(r);
+    return AP_HTTP_RESPONSE_UNAVAILABLE;
+}
 static void session_release(struct receiver *r, unsigned keep) {
     receiver_vehicle_lease(r, r->app.phone_epoch, 0, 0);
     sap_cancel(r, "session_end");
@@ -364,6 +418,7 @@ static void session_release(struct receiver *r, unsigned keep) {
     channel_clear(&r->control);
     channel_clear(&r->event);
     close_fd(&r->event_listener);
+    settings_close(r);
     close_fd(&r->data_listener);
     close_fd(&r->data_fd);
     close_fd(&r->timing_fd);
@@ -472,7 +527,7 @@ int receiver_reserve_setup_id(struct receiver *r, const struct setup_stream *str
 static void session_feature_diagnostic(const char *stage, const char *field,
                                        const struct bp_view *v, unsigned array, unsigned count) {
     static const char *known[] = {"iAPChannel", "altScreen", "viewAreas",
-                                  WI_SESSION_FEATURE_MAIN_BUFFERED};
+                                  WI_SESSION_FEATURE_MAIN_BUFFERED, AP_PLAYBACK_FEATURE};
     unsigned present[sizeof(known) / sizeof(known[0])] = {0};
     unsigned i, j, obj, unknown = 0, invalid = 0;
     const unsigned char *text;
@@ -814,7 +869,7 @@ static void report_setup_stream(const struct setup_stream *stream) {
 
 static int setup_session(struct receiver *r, const struct ap_http_request *q,
                          const struct bp_view *v) {
-    unsigned obj, count, keys[3], values[3], items[4];
+    unsigned obj, count, keys[3], values[3], items[5];
     session_plist_diagnostic("setup", v);
     {
         uint64_t mask;
@@ -849,10 +904,16 @@ static int setup_session(struct receiver *r, const struct ap_http_request *q,
     if (r->main_buffered) {
         items[count++] = (unsigned)bp_text(&r->writer, WI_SESSION_FEATURE_MAIN_BUFFERED);
     }
-    cp_log_printf("setup_enabled_features=iAPChannel%s%s%s\n",
+    /* Echoed only when proposed (an unproposed echo fails activation). */
+    r->core.playback.negotiated = feature_offered(v, AP_PLAYBACK_FEATURE);
+    if (r->core.playback.negotiated) {
+        items[count++] = (unsigned)bp_text(&r->writer, AP_PLAYBACK_FEATURE);
+    }
+    cp_log_printf("setup_enabled_features=iAPChannel%s%s%s%s\n",
                   r->screens[RX_SCREEN_CLUSTER].video_enabled ? ",altScreen" : "",
                   r->core.view_areas ? ",viewAreas" : "",
-                  feature_offered(v, WI_SESSION_FEATURE_MAIN_BUFFERED) ? ",mainBuffered" : "");
+                  feature_offered(v, WI_SESSION_FEATURE_MAIN_BUFFERED) ? ",mainBuffered" : "",
+                  r->core.playback.negotiated ? ",videoPlayback" : "");
     values[2] = (unsigned)bp_array(&r->writer, items, count);
     keys[2] = (unsigned)bp_text(&r->writer, "enabledFeatures");
     if (!wlan_timing_init(r)) {
@@ -1272,6 +1333,8 @@ static struct cp_session_port session_port(struct wlan_request *request) {
                                     .setup_capacity = RX_SETUP_STREAM_LIMIT,
                                     .stream_open = stream_open,
                                     .data_stream_id = RX_DATA_STREAM_ID,
+                                    .settings_open = settings_open,
+                                    .settings_close = settings_close,
                                     .stream_accepted = stream_accepted,
                                     .setup_completed = setup_completed};
 }
@@ -1773,6 +1836,7 @@ static int receiver_run(const struct wlan_receiver_config *config,
     wr_instance_init(&r->instance);
     r->authorization_owner = host->authorization_owner;
     r->listener = r->event_listener = r->data_listener = r->data_fd = r->timing_fd = -1;
+    r->settings_listener = r->settings_fd = -1;
     cp_session_init(&r->core);
     r->screens[RX_SCREEN_MAIN].video_enabled = config->main_video;
     r->screens[RX_SCREEN_CLUSTER].video_enabled = config->cluster_video;
@@ -1959,7 +2023,7 @@ static int receiver_run(const struct wlan_receiver_config *config,
             receiver_latency_report(r, loop_ns);
         receiver_latency_mark(r, RX_LATENCY_NATIVE);
         fd_set rd, wr;
-        int max = -1, rc, fds[7], i;
+        int max = -1, rc, fds[9], i;
         struct timeval wait = {1, 0};
         /* A whole TEARDOWN drains its reply while closing; that is not an
          * authorization loss. */
@@ -2123,14 +2187,19 @@ static int receiver_run(const struct wlan_receiver_config *config,
         fds[4] = r->data_listener;
         fds[5] = r->data_fd;
         fds[6] = r->provider ? dsicarplay_wakeup(r->provider) : -1;
-        for (i = 0; i < 7; i++)
+        fds[7] = r->settings_listener;
+        fds[8] = r->settings_fd;
+        for (i = 0; i < 9; i++)
             if (fds[i] >= 0) {
                 if (fds[i] >= FD_SETSIZE) {
                     cp_log_printf("stop=select_fd_limit slot=%d fd=%d limit=%d\n", i, fds[i],
                                   FD_SETSIZE);
                     goto done;
                 }
-                FD_SET(fds[i], &rd);
+                /* Apply settings backpressure without stalling iAP or control. */
+                if (i != 8 || r->settings_tx_used == r->settings_tx_sent) {
+                    FD_SET(fds[i], &rd);
+                }
                 if (fds[i] > max)
                     max = fds[i];
             }
@@ -2151,6 +2220,9 @@ static int receiver_run(const struct wlan_receiver_config *config,
             FD_SET(r->control.fd, &wr);
         if (r->event.fd >= 0 && r->event.tx_n > r->event.tx_at)
             FD_SET(r->event.fd, &wr);
+        if (r->settings_fd >= 0 && r->settings_tx_used > r->settings_tx_sent) {
+            FD_SET(r->settings_fd, &wr);
+        }
         receiver_latency_mark(r, RX_LATENCY_SELECT);
         rc = select(max + 1, &rd, &wr, NULL, &wait);
         receiver_latency_mark(r, RX_LATENCY_WAKE);
@@ -2248,6 +2320,45 @@ static int receiver_run(const struct wlan_receiver_config *config,
             } else if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) {
                 cp_log_printf("type130_read_failed errno=%d\n", errno);
                 session_close(r);
+            }
+        }
+
+        if (r->settings_listener >= 0 && FD_ISSET(r->settings_listener, &rd)) {
+            int fd = accept_peer(r, r->settings_listener, 0);
+            if (fd >= 0) {
+                r->settings_fd = fd;
+                close_fd(&r->settings_listener);
+                cp_log_puts("settings_stream=connected");
+            }
+        }
+        if (r->settings_fd >= 0 && FD_ISSET(r->settings_fd, &rd)) {
+            ssize_t n = recv(r->settings_fd, r->scratch, RX_SETTINGS_READ_BYTES, 0);
+            if (n > 0) {
+                if (!ap_video_settings_feed(&r->settings, r->scratch, (size_t)n, settings_output,
+                                            r)) {
+                    cp_log_puts("settings_stream=closed reason=authentication_framing_or_queue");
+                    settings_close(r);
+                }
+            } else if (!n || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
+                cp_log_printf("settings_stream=closed reason=%s complete=%u\n",
+                              n ? "read_error" : "eof", ap_video_settings_complete(&r->settings));
+                settings_close(r);
+            }
+        }
+        if (r->settings_fd >= 0 && FD_ISSET(r->settings_fd, &wr)) {
+            size_t moved;
+            int error;
+            enum cp_io result =
+                cp_io_send(r->settings_fd, r->settings_tx + r->settings_tx_sent,
+                           r->settings_tx_used - r->settings_tx_sent, 0, &moved, &error);
+            if (result == CP_IO_DONE) {
+                r->settings_tx_sent += moved;
+                if (r->settings_tx_sent == r->settings_tx_used) {
+                    r->settings_tx_sent = r->settings_tx_used = 0;
+                }
+            } else if (result != CP_IO_AGAIN) {
+                cp_log_printf("settings_stream=closed reason=write_error errno=%d\n", error);
+                settings_close(r);
             }
         }
 

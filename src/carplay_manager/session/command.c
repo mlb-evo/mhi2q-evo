@@ -111,3 +111,73 @@ unsigned cp_command_dispatch(const unsigned char *body, size_t size,
     }
     return AP_HTTP_RESPONSE_OK;
 }
+
+static const struct {
+    const char *name;
+    enum ap_playback_message message;
+} playback_messages[] = {{AP_PLAYBACK_INSERT_ITEM, AP_PLAYBACK_MESSAGE_INSERT_ITEM},
+                         {AP_PLAYBACK_REMOVE_ITEM, AP_PLAYBACK_MESSAGE_REMOVE_ITEM},
+                         {AP_PLAYBACK_SET_RATE, AP_PLAYBACK_MESSAGE_SET_RATE},
+                         {AP_PLAYBACK_SEEK, AP_PLAYBACK_MESSAGE_SEEK},
+                         {AP_PLAYBACK_STOP, AP_PLAYBACK_MESSAGE_STOP},
+                         {AP_PLAYBACK_INFO_REQUEST, AP_PLAYBACK_MESSAGE_INFO},
+                         {AP_PLAYBACK_PROPERTY, AP_PLAYBACK_MESSAGE_PROPERTY},
+                         {AP_PLAYBACK_SET_PROPERTY, AP_PLAYBACK_MESSAGE_SET_PROPERTY},
+                         {AP_PLAYBACK_UNHANDLED_URL, AP_PLAYBACK_MESSAGE_UNHANDLED_URL},
+                         {AP_PLAYBACK_STREAMING_KEY, AP_PLAYBACK_MESSAGE_STREAMING_KEY},
+                         {AP_PLAYBACK_AUTHORIZE_ITEM, AP_PLAYBACK_MESSAGE_AUTHORIZE_ITEM},
+                         {AP_PLAYBACK_REQUEST_UI, AP_PLAYBACK_MESSAGE_REQUEST_UI},
+                         {AP_PLAYBACK_AUDIO_ONLY, AP_PLAYBACK_MESSAGE_AUDIO_ONLY}};
+int cp_playback_command_parse(const unsigned char *body, size_t size,
+                              struct cp_playback_command *c) {
+    struct bp_view outer;
+    unsigned params, data, object, kind;
+    const unsigned char *inner;
+    size_t inner_size, count;
+    memset(c, 0, sizeof(*c));
+    if (!body || !bp_open(&outer, body, size) || !bp_dict_valid(&outer, outer.root) ||
+        !bp_dict(&outer, outer.root, AP_PLAYBACK_FIELD_PARAMS, &params) ||
+        !bp_dict_valid(&outer, params) || !bp_dict(&outer, params, AP_PLAYBACK_FIELD_DATA, &data) ||
+        !bp_bytes(&outer, data, BP_DATA, &inner, &inner_size) ||
+        !bp_open(&c->inner, inner, inner_size) || !bp_dict_valid(&c->inner, c->inner.root) ||
+        !bp_dict(&c->inner, c->inner.root, AP_PLAYBACK_FIELD_TYPE, &object) ||
+        !bp_bytes(&c->inner, object, BP_ASCII_STRING, &c->type, &c->type_size)) {
+        memset(c, 0, sizeof(*c));
+        return 0;
+    }
+    /* The messageID type is unconfirmed: only an integer is kept for
+     * correlation, any other value is treated as absent. */
+    c->message_id_present =
+        bp_dict(&c->inner, c->inner.root, AP_PLAYBACK_FIELD_MESSAGE_ID, &object) &&
+        bp_object_info(&c->inner, object, &kind, &count) && kind == BP_INTEGER &&
+        bp_uint(&c->inner, object, &c->message_id);
+    c->message = AP_PLAYBACK_MESSAGE_UNKNOWN;
+    for (unsigned i = 0; i < sizeof(playback_messages) / sizeof(playback_messages[0]); ++i) {
+        if (equal(c->type, c->type_size, playback_messages[i].name)) {
+            c->message = playback_messages[i].message;
+        }
+    }
+    return 1;
+}
+unsigned cp_playback_command_dispatch(const unsigned char *body, size_t size, uint64_t stream_id,
+                                      const struct cp_playback_player *player,
+                                      const char *channel) {
+    struct cp_playback_command c;
+    char name[CP_PARAMETER_LOG_NAME_BYTES + 1];
+    if (!cp_playback_command_parse(body, size, &c)) {
+        cp_log_printf("playback_command channel=%s stream_id=%llu result=rejected "
+                      "reason=invalid_envelope status=%u\n",
+                      channel, (unsigned long long)stream_id, AP_HTTP_RESPONSE_BAD_REQUEST);
+        return AP_HTTP_RESPONSE_BAD_REQUEST;
+    }
+    /* Only the message type and correlation are logged: items carry URLs. */
+    cp_parameter_log_name(name, c.type, c.type_size);
+    unsigned status = player && player->message ? player->message(player->context, stream_id, &c)
+                                                : AP_HTTP_RESPONSE_UNAVAILABLE;
+    cp_log_printf("playback_command channel=%s stream_id=%llu type=%s known=%u "
+                  "message_id_present=%u player=%s status=%u\n",
+                  channel, (unsigned long long)stream_id, name,
+                  c.message != AP_PLAYBACK_MESSAGE_UNKNOWN, c.message_id_present,
+                  player && player->message ? "present" : "absent", status);
+    return status;
+}

@@ -1,0 +1,58 @@
+#ifndef AIRPLAY_PLAYBACK_H
+#define AIRPLAY_PLAYBACK_H
+/* AirPlay Playback V2 (CarPlay "video in car") wire names. Sources: iOS 27
+ * 24A5418b static RE (mhi2-carplay-cluster CARPLAY_VIDEO_PLAYBACK.md) and
+ * the independent DiPlay notes. None of it is confirmed by a P5092 capture;
+ * only names are defined here, no value semantics beyond those sources. */
+
+/* Session SETUP feature name (features / enabledFeatures). Echo it only
+ * when the phone proposed it: an unproposed echo fails activation (-6735). */
+#define AP_PLAYBACK_FEATURE "videoPlayback"
+/* /info dictionary whose presence CarKit tests, and its permission key. */
+#define AP_PLAYBACK_INFO "videoPlaybackInfo"
+#define AP_PLAYBACK_INFO_ALLOWED "videoPlaybackAllowed"
+
+/* POST /command binds to a stream-130 instance with X-Apple-StreamID
+ * (AP_HTTP_HEADER_STREAM_ID). Outer /command plist {params: {data: <serialized inner plist>}}. */
+#define AP_PLAYBACK_FIELD_PARAMS "params"
+#define AP_PLAYBACK_FIELD_DATA "data"
+/* Inner player plist. */
+#define AP_PLAYBACK_FIELD_TYPE "type"
+#define AP_PLAYBACK_FIELD_MESSAGE_ID "messageID"
+#define AP_PLAYBACK_FIELD_ITEM "item"
+#define AP_PLAYBACK_FIELD_ITEM_UUID "uuid"
+
+/* Inner player message types seen in the receiver dispatcher
+ * (_processMessageWithDictionaryInternal) and by DiPlay. */
+#define AP_PLAYBACK_INSERT_ITEM "insertPlayQueueItem"
+#define AP_PLAYBACK_REMOVE_ITEM "removePlayQueueItem"
+#define AP_PLAYBACK_SET_RATE "setRate"
+#define AP_PLAYBACK_SEEK "seek"
+#define AP_PLAYBACK_STOP "stop"
+#define AP_PLAYBACK_INFO_REQUEST "playbackInfo"
+#define AP_PLAYBACK_PROPERTY "property"
+#define AP_PLAYBACK_SET_PROPERTY "setProperty"
+#define AP_PLAYBACK_UNHANDLED_URL "unhandledURL"
+#define AP_PLAYBACK_STREAMING_KEY "streamingKey"
+#define AP_PLAYBACK_AUTHORIZE_ITEM "authorizeItem"
+#define AP_PLAYBACK_REQUEST_UI "requestUI"
+#define AP_PLAYBACK_AUDIO_ONLY "changeVideoPlaybackToAudioOnly"
+
+/* Internal selectors, not wire values. */
+enum ap_playback_message {
+    AP_PLAYBACK_MESSAGE_UNKNOWN,
+    AP_PLAYBACK_MESSAGE_INSERT_ITEM,
+    AP_PLAYBACK_MESSAGE_REMOVE_ITEM,
+    AP_PLAYBACK_MESSAGE_SET_RATE,
+    AP_PLAYBACK_MESSAGE_SEEK,
+    AP_PLAYBACK_MESSAGE_STOP,
+    AP_PLAYBACK_MESSAGE_INFO,
+    AP_PLAYBACK_MESSAGE_PROPERTY,
+    AP_PLAYBACK_MESSAGE_SET_PROPERTY,
+    AP_PLAYBACK_MESSAGE_UNHANDLED_URL,
+    AP_PLAYBACK_MESSAGE_STREAMING_KEY,
+    AP_PLAYBACK_MESSAGE_AUTHORIZE_ITEM,
+    AP_PLAYBACK_MESSAGE_REQUEST_UI,
+    AP_PLAYBACK_MESSAGE_AUDIO_ONLY
+};
+#endif

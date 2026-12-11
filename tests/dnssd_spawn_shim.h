@@ -29,13 +29,21 @@ static inline pid_t cp_dnssd_test_spawn(const char *path, int count, const int *
     assert(!posix_spawnattr_init(&attr) && !posix_spawn_file_actions_init(&actions));
     assert(!posix_spawnattr_setsigdefault(&attr, &inherit->sigdefault));
     assert(!posix_spawnattr_setsigmask(&attr, &inherit->sigmask));
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
     assert(!posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK |
                                                 POSIX_SPAWN_CLOEXEC_DEFAULT));
+#else
+    assert(!posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK));
+#endif
     for (int fd = 0; fd < count; fd++) {
         if (map[fd] != SPAWN_FDCLOSED) {
             assert(!posix_spawn_file_actions_adddup2(&actions, map[fd], fd));
         }
     }
+#ifndef POSIX_SPAWN_CLOEXEC_DEFAULT
+    /* glibc: close every descriptor past the QNX fd map, as CLOEXEC_DEFAULT. */
+    assert(!posix_spawn_file_actions_addclosefrom_np(&actions, count));
+#endif
     pid_t pid = 0;
     int error = posix_spawn(&pid, path, &actions, &attr, args, env);
     posix_spawnattr_destroy(&attr);

@@ -92,6 +92,16 @@ int ap_http_parse(const unsigned char *p, size_t n, struct ap_http_request *r) {
                 }
             }
             memcpy(r->cseq, p + value, value_end - value);
+        } else if (token_eq(p + at, colon - at, AP_HTTP_HEADER_STREAM_ID)) {
+            uint64_t id = 0;
+            int valid = r->stream_id_state == AP_HTTP_STREAM_ID_ABSENT && value != value_end;
+            for (i = value; valid && i < value_end; i++) {
+                valid = p[i] >= '0' && p[i] <= '9' &&
+                        id <= (UINT64_MAX - (uint64_t)(p[i] - '0')) / 10u;
+                id = valid ? id * 10u + (uint64_t)(p[i] - '0') : 0;
+            }
+            r->stream_id_state = valid ? AP_HTTP_STREAM_ID_VALID : AP_HTTP_STREAM_ID_INVALID;
+            r->stream_id = valid ? id : 0;
         }
         at = stop + 2;
     }

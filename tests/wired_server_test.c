@@ -246,6 +246,8 @@ int main(int argc, char **argv) {
     assert(server.listener < 0 && server.connection < 0 && server.event_listener < 0 &&
            server.timing < 0);
     assert(!server.control.security.client.pid);
+    assert(server.session.settings.listener < 0 && server.session.settings.fd < 0 &&
+           !server.session.settings.configured && !server.session.settings.active);
     cp_log_stop();
     return 0;
 }

@@ -158,6 +158,8 @@ void cm_vehicle_provider_retire(struct cm_vehicle_provider *p, enum cm_vehicle_s
         p->raw.tank_validity = p->raw.reverse_validity = p->raw.standstill_validity = 0;
     } else if (source == CM_VEHICLE_SOURCE_DYNAMIC) {
         p->raw.speed_validity = 0;
+        p->raw.park_valid = p->raw.parked = 0;
+        p->raw.park_observed_ms = 0;
         memset(&p->raw.real_speed, 0, sizeof(p->raw.real_speed));
         memset(&p->raw.display_speed, 0, sizeof(p->raw.display_speed));
     } else {

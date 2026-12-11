@@ -18,7 +18,11 @@ enum cm_vehicle_general_attribute {
     CM_VEHICLE_GENERAL_REVERSE = 20,
     CM_VEHICLE_GENERAL_STANDSTILL = 22
 };
-enum cm_vehicle_dynamic_attribute { CM_VEHICLE_DYNAMIC_HIGH_FREQUENCY = 14 };
+enum cm_vehicle_dynamic_attribute {
+    CM_VEHICLE_DYNAMIC_HIGH_FREQUENCY = 14,
+    CM_VEHICLE_DYNAMIC_MID_FREQUENCY = 15
+};
+enum cm_vehicle_dsi_gear { CM_VEHICLE_DSI_GEAR_PARK = 1 };
 enum cm_vehicle_dsi_validity {
     CM_VEHICLE_DSI_VALID = 1,
     CM_VEHICLE_DSI_CONFIRM = 0x80,
@@ -55,6 +59,8 @@ struct cm_vehicle_raw_measurements {
     int tank_present, tank_validity, fuel_warning;
     int reverse_validity, reverse;
     int standstill_validity, standstill;
+    unsigned park_valid, parked;
+    uint64_t park_observed_ms;
 };
 /* Pure normalization. Does not refresh acquisition times, cache invalid
  * callbacks, infer forward gear, or derive speed from GNSS. */

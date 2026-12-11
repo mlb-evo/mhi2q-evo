@@ -73,6 +73,7 @@ int main(int argc, char **argv) {
     fclose(input);
     r->control.fd = r->event.fd = r->listener = r->data_fd = r->data_listener = r->timing_fd =
         r->event_listener = -1;
+    r->settings_listener = r->settings_fd = -1;
     r->audio_service.fd = -1;
     for (unsigned i = 0; i < RX_SCREEN_COUNT; ++i)
         r->core.screen[i].owner = -1;

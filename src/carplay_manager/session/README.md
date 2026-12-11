@@ -56,8 +56,11 @@ session cleanup. No platform-port signature changes are needed.
 
 `buffered_setup.*` (`cp_buffered_setup_profile_matches`) is the one type-103
 SETUP admission profile: AAC index/format, APAP, frame size, optional sample
-rate/ports/isMedia/ct, `audioType=media`, a 32-byte `shk` and absent or default
-`audioMode`, gated by the session's negotiated `mainBuffered`. A mismatch logs
+rate/ports/isMedia/ct, `audioType=media`, a 32-byte `shk` and an optional string
+`audioMode`, gated by the session's negotiated `mainBuffered`. As in DiPlay,
+`audioMode` values do not restrict codec admission; a non-string value is still
+malformed. The captured non-default value is unknown: diagnostics report it as
+`other` without logging peer-controlled text. A mismatch logs
 `buffered_setup rejected=profile` and one `buffered_setup_field` line per
 numeric field, never key bytes. Expected values come from wireless captures;
 both WLAN and USB admit on it. Adapters keep stream identity, listener and lane opening.
@@ -112,6 +115,222 @@ chooses the key (wire ID, or the type130 seed) and the refusal statuses.
 `cp_setup_reply_item` encodes one reply stream; each transport passes a fixed
 field set per stream type. Per-stream admission and crypto/ports stay with the
 transport.
+
+### Playback V2 control sessions (2026-12-09)
+
+CarPlay video in the car (iOS 27) is URL playback controlled over stream-130
+remote-control sessions without a data socket. The session owns it for both
+transports (`cp_playback` in `struct cp_session`):
+
+- Negotiation: the transport echoes `videoPlayback` in the session SETUP
+  `enabledFeatures` only when the phone proposed it and sets
+  `core.playback.negotiated`; an unproposed echo reportedly fails activation
+  (-6735). `/info` always carries `videoPlaybackInfo
+  {videoPlaybackAllowed: false}` (user decision 2026-12-09). The player and
+  the Park-based display permission are pending.
+- SETUP: with the feature negotiated, a Playback V2 entry
+  (`ap_setup_data_kind` = PLAYBACK) is opened by the engine before the
+  transport sees it. `cp_playback_open` binds it to its clientUUID (455 for an
+  active one), allocates a streamID from 3 upwards (above the iAP2 tunnel's 1,
+  never reused in a session, 4 active and 64 issued at most: local bounds)
+  and `cp_setup_reply_control_item` replies `{type: 130, streamID}` without
+  `dataPort`. A request for a dedicated socket is refused with 461. The
+  per-type duplicate rule does not apply to it, so the iAP2
+  tunnel and Playback V2 coexist. Rollback closes it through
+  `cp_setup_pending.control_ids`, never through the transport's type-130
+  close (the iAP2 tunnel). Without negotiation every type-130 entry keeps the
+  previous transport path byte for byte.
+- TEARDOWN: a type-130 selector with an issued `streamID` closes only that
+  session. Repeating the selector is idempotent. A Playback V2 `streamID`
+  with the wrong type or one that was never issued rejects the batch with
+  400. Type 130 without `streamID` keeps the legacy 461.
+- /command: with the feature negotiated, `X-Apple-StreamID` in the Playback V2
+  namespace routes to `cp_playback_command_dispatch` (invalid header 400,
+  closed or unknown stream 404). It validates the outer
+  `{params: {data}}` and the inner player plist (string `type`, integer
+  `messageID` kept for correlation) and hands it to the port's
+  `cp_playback_player`. No unit has a player yet: NULL answers 503, never a
+  false 200. Only the message type and correlation are logged, never items or
+  URLs. Other `/command` requests keep the legacy dispatch.
+
+The P5092 vehicle provider records Park from the stock transmission-mode
+notification. The media path still needs an owned Cinemo session, verified
+audio and display routing, and live validation of Park notification timing.
+The stock `DSIMediaPlayer.setPlaybackURL` requires an active media source.
+`sh scripts/test_p5092_fileplayer.sh` exercises the shipped Media Java jobs
+with host audio and hardware doubles, and runs the adapter prototype under
+`tools/firmware/fileplayer/`. The prototype queues one URL, waits for an
+explicit play request and a stock session callback, and closes on permission
+loss. It is outside the shipped Java patch.
+
+The offline adapter now accepts an injected `EntrySource` and supports
+`seekToSeconds(int)` through the bound physical `DSIMediaPlayer`. Each URL
+submission gets its own listener object. A binding includes the exact URL,
+64-bit native entry ID and physical player proxy; it cannot change ID or proxy
+after being accepted. Old listeners cannot bind a replacement session, even
+when it plays the same URL. Stop, suspend, unexpected close, source loss and
+terminal playback states revoke the binding. Permission is checked again for
+every seek. Only Playing, Paused and Seeking admit it; seconds must fit signed
+DSI milliseconds and cannot exceed a known duration. Duration comes only from
+entry-tagged source updates. Public FilePlayer position callbacks cannot
+authorize a seek or change that bound. Admission means command submission,
+not confirmed decoder movement. Source cancellation failures still close the
+stock session, leave the listener revoked and permit cancellation retry.
+
+`EntrySource` is a required integration contract, not an implemented native
+interceptor. The test source submits stock play and supplies synthetic native
+tuples to exercise ownership and failure cases. There is no production source
+or `media` process loader in this package. A real source must preserve request
+ownership from URL submission through the native producer and report the pair
+on the adapter's serialized owner. Matching a URL at callback arrival, or
+attaching the latest Java session token to an old native event, does not meet
+this contract. The existing CPHB connection joins manager and HMI; it does not
+observe the separate native `media` process. Production hookup and the native
+request-to-session correlation remain outstanding, so a full package rebuild
+still does not enable this offline adapter or absolute seek on the HU.
+
+The native lookup bridge kernel is implemented separately in
+`src/hook_media/p5092_entry_lookup.c`. It owns up to eight retained
+native strings, keyed by track wrapper and native entry ID. Its intended capture
+point is the submitted track descriptor, where ID and URL are already paired.
+A lookup replies only when the requested, current, selected and captured IDs
+all match for that wrapper. Capture failure retires an older tuple; exhausted
+capacity refuses a new wrapper without evicting another one's tuple. Forget
+and clear release retained strings. Its caller must serialize capture, query
+and cleanup, and preserve the native shared-string lifetime through the reply.
+It is a tested kernel with injected firmware operations. A separate preload
+candidate and the native object adapter now live in [`../hook_media`](../../hook_media/README.md).
+`sh scripts/check_p5092_entry_lookup_qnx.sh` checks QNX ARM compilation and the
+eight-byte native shared-string layout; it produces a research library only.
+
+A possible deployment route is the stock `medialauncher.json` controller
+`media_app`, whose executable is `/mnt/app/eso/bin/apps/media` and whose `envs`
+array is explicit. No replacement configuration or preload has been installed
+or packaged. The intended reply route uses the existing DSI
+`responseFullyQualifiedName`: stock MSP code at 0x36f340 calls helper 0x3329d8
+with the client selector, 64-bit entry ID and retained string. That helper
+selects the registered listener by client and invokes virtual slot 0x54.
+This gives a concrete existing transport for a future FilePlayer handler;
+the candidate replaces its data slot in process memory after fingerprint gates.
+The installed stock FilePlayer and deployment configuration are still unchanged.
+The Java bridge must also retain the originating listener/session while the lookup
+is pending. The candidate has compiled and passed bounded ARM emulation; it is
+not included in the installation package or loaded on the HU.
+
+The attach fast path can call `onActive` for an already selected, idle
+route. The stock URL job waits for both URL acknowledgment and a ready
+notification, then handles audible and idle audio differently. On close
+the jobs stop the player, wait for the stopped callback, release audio, and
+restore the previous source when there is no queued session.
+FilePlayer seek starts a directional scan. The stock OnlinePlayer instead
+clamps an absolute seek in seconds to the current entry's duration. Its
+Media DSI controller converts seconds to milliseconds for `setEntry`.
+The saved P5092 native Media image also implements absolute seek for the
+FilePlayer URL session in Paused, Playing and Seeking. DSI event 6 stores the
+64-bit entry ID and millisecond position. The FilePlayer compares both
+words against its active URL entry and selected entry, rejects a negative
+or out-of-range position, and submits the position through its track wrapper
+to the Cinemo TrackPlaybackService SeekToTime job. The ID must come from the
+current native media entry. The Playback V2 item UUID has a separate namespace.
+The ID originates in native `CFPAbstractPlayerState::playTrack` at 0x304188.
+For the pending URL request (23), the branch at 0x30435c increments the
+64-bit value at native player +0x588 with carry. The track descriptor
+constructed at 0x263f00 receives this ID and the requested URL together;
+0x30427c submits it to the track wrapper. The saved diagnostic string confirms
+the pair: `new entry: id=%lli, url=%s`. This is a confirmed association point
+for a future bridge; the Java session cannot access it through its public API.
+The public FilePlayer session API exposes position and duration callbacks
+without that native entry ID. In the pinned Java image,
+`MediaDSIPlayerListener.updatePlayPosition(long,int,int,int)` retains the ID
+and converts position and positive duration from milliseconds to seconds.
+Its deferred runnable `$21` resolves `controller.getPlayerListener()` when
+it executes, then forwards `(entryID, positionSeconds, durationSeconds)`.
+`FilePlayerContent$1.updatePlayPosition(long,int,int)` drops the ID and calls
+the running job's `onUpdatePlayPosition(int,int)`. The state exposed to the
+public FilePlayer session therefore cannot supply the native ID.
+
+`FilePlayerContent.activate` replaces the controller's single player listener;
+installing another listener would displace stock handling. Its
+`responseSetPlaybackURL(String)` also discards the URL argument and only
+acknowledges the running job. Neither this acknowledgement nor the first
+position callback after opening a session establishes which URL owns the ID.
+In particular, resolving the listener at deferred execution does not bind
+that event to the listener or session active when it was queued.
+The production hookup still needs an authoritative native entry-to-URL association,
+preserved through the stock listener and serialized with session activation,
+before using the offline seek implementation. A Java generation counter alone cannot prove
+that an already arriving native update belongs to the new URL.
+
+DSI `requestFullyQualifiedName(entryID)` is not a usable FilePlayer URL lookup
+on this image. Its native entry point at 0x32c3b0 submits event 5 with the
+requested ID. Handler 0x323e1c dispatches state slot 0x64. All ten exported
+FilePlayer state vtables, including the abstract state, resolve that slot to
+the empty `bx lr` function at 0x33061c. Merely seeing this method in the DSI
+interface does not establish a response for a URL session. An implementation
+must preserve the ID/URL pair at its producer rather than infer it from this
+request or predict the counter in the client.
+
+`sh scripts/test_p5092_fileplayer.sh` checks the pinned stock JAR's ID forwarding,
+URL acknowledgement and deferred listener lookup with the host-only
+`VerifyP5092FilePlayerEntry`, then runs the stock lifecycle and prototype tests.
+The verifier checks bytecode; it does not execute the DSI event dispatcher.
+
+`python3 -m tools.firmware.inspect_p5092_fileplayer_seek /path/to/eso/bin/apps/media`
+checks the pinned image and selected ARM instructions, virtual table entries
+and direct calls, including native ID creation and the FilePlayer name-lookup
+handlers. The path runs from DSI `setEntry` at 0x32c288 through
+FilePlayer state dispatch at 0x323e54, its Playing handler at 0x303b24,
+track wrapper at 0x268940 and queued job at 0x1d6e6c, to the Cinemo
+track seek boundary at 0x4a1c5c. URL seek execution on a real decoder,
+stream seekability and network behavior remain unverified.
+
+With the existing build's Unicorn dependency available,
+`PYTHONPATH=build/host-python-deps python3 -m tools.firmware.emulate_p5092_fileplayer_entry /path/to/eso/bin/apps/media`
+executes the saved native ID increment and descriptor constructor through
+submission argument setup. Three synthetic vectors include low-word carry and
+the 64-bit high bit. It checks that the incremented ID enters the submitted
+descriptor and the original URL object is passed to the descriptor's string
+copy helper. That helper is intercepted at the call boundary; Unicode copying,
+allocation, live hooks, request/session correlation and IPC are not exercised.
+The same emulator executes stock reply helper 0x3329d8 against synthetic
+listener registrations: each of two clients gets its own listener with the
+unchanged 64-bit ID and string pointer; an unknown client gets no callback.
+The final listener is doubled, so actual DSI serialization and Java delivery
+are still outside this check. Host lookup tests run with AddressSanitizer and
+UBSan as part of `sh scripts/test_p5092_fileplayer.sh`.
+
+WLAN implements the independent BB493F61 settings data stream alongside
+its iAP tunnel. It gets streamID 2 and a separately bound peer-checked TCP
+listener on port 42113, admitted only after `videoPlayback` negotiation.
+The settings channel derives its own read/write keys from its seed, using
+`DataStream-Salt<decimal seed>` and the existing input/output HKDF labels;
+exposed seeds stay reserved across failed setup and channel closure.
+
+The framing and acknowledgement contract follows DiPlay's
+`VideoSettingsChannel.kt`: authenticated ChaCha records carry packages with
+32-byte headers; a complete `sync` gets an empty `rply` echoing its eight
+sequence bytes. Package bodies are consumed without retention or side effects,
+with an 8 MiB bound. Authentication failures, queue overflow, EOF and selective
+TEARDOWN close only this channel, clear keys and leave iAP intact. Outbound
+replies use a bounded queue and nonblocking partial writes. No message bodies
+or keys are logged. The settings listener is covered by the reviewed PF
+profiles. The USB adapter owns a separate IPv6 settings listener and feeds
+the same package parser directly; its record protection is not yet confirmed
+from an iPhone capture (see `../usb/airplay/README.md`).
+
+`sh scripts/test_airplay.sh` includes independent Python-cryptography wire
+vectors, fragmented records/packages, sequence echo, invalid sizes and tags,
+output refusal and counter exhaustion. The shared engine test covers a mixed
+iAP/settings SETUP and audio-failure rollback. The synthetic iPhone in
+`tests/wireless_receiver_test.py` also tests the actual encrypted socket,
+repeated setup, seed reuse, selective TEARDOWN and continued iAP activity.
+These are host checks; phone/P5092 validation is still required.
+
+Not implemented: the Cinemo player, `setVideoPlaybackAllowed` events,
+overlay UI,
+`featuresEx`/`playbackCapabilities`, feature bit 35 and TLS-PSK, and reply
+bodies (`playbackInfo` shapes are unconfirmed). Nothing here was run on a
+phone or on P5092.
 
 TEARDOWN follows one contract for both transports (user-approved alignment to
 WLAN, 2026-11-08). Selective TEARDOWN validates every selector before closing

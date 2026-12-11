@@ -95,6 +95,14 @@ class Session(unittest.TestCase):
         self.assertEqual(text.count('fake_sap=delete'), 1)
         self.assertLess(text.index('fake_sap=exchange'), text.index('fake_sap=decrypt'))
 
+    def assert_peer_closed(self):
+        # A helper that rejects a request closes with the request unread:
+        # macOS reports EOF, Linux a connection reset.
+        try:
+            self.assertEqual(self.channel.recv(1), b'')
+        except ConnectionResetError:
+            pass
+
     def test_decrypt_before_exchange_rejected(self):
         header, data = self.request(frame(2, 1, 7, bytes(16)))
         self.assertEqual(header[3], 2)
@@ -112,21 +120,21 @@ class Session(unittest.TestCase):
     def test_changed_epoch_rejected(self):
         self.auth()
         self.channel.sendall(frame(2, 2, 8, bytes(16)))
-        self.assertEqual(self.channel.recv(1), b'')
+        self.assert_peer_closed()
         self.reap(1)
         self.assertEqual(self.log.read_text().count('fake_sap=delete'), 1)
 
     def test_duplicate_request_id_rejected(self):
         self.auth()
         self.channel.sendall(frame(2, 1, 7, bytes(16)))
-        self.assertEqual(self.channel.recv(1), b'')
+        self.assert_peer_closed()
         self.reap(1)
 
     def test_eof_with_partial_request_deletes_context(self):
         self.auth()
         self.channel.sendall(frame(2, 2, 7, bytes(16))[:-3])
         self.channel.shutdown(socket.SHUT_WR)
-        self.assertEqual(self.channel.recv(1), b'')
+        self.assert_peer_closed()
         self.reap(1)
         self.assertEqual(self.log.read_text().count('fake_sap=delete'), 1)
 
@@ -138,7 +146,7 @@ class Session(unittest.TestCase):
 
     def test_oversized_header_rejected(self):
         self.channel.sendall(HEADER.pack(b'MSS1', 1, 1, 0, 1, 7, 8193))
-        self.assertEqual(self.channel.recv(1), b'')
+        self.assert_peer_closed()
         self.reap(1)
 
 

@@ -1,0 +1,63 @@
+# P5092 native FilePlayer entry lookup
+
+This component contains a QNX preload candidate for the native `media` process.
+It is not included in the installation package and has not run on the HU.
+The saved image is pinned by SHA-256 during preparation and SHA-512 at candidate
+startup. The installed `framework.json`, boot scripts and Media ELF are unchanged.
+
+`media_preload.c` checks process symbols, the canonical Media file, selected
+in-memory method bodies and every original vtable slot before any pointer store.
+It replaces the Cinemo track implementation's play slot and the ten FilePlayer
+fully-qualified-name slots in writable data. No text patch, executable trampoline
+or rewritten Media image is required. Preparation rejects non-writable or RELRO
+slots. Installation is intended only during preload construction before Media
+initializes its source objects; dynamic loading/unloading is unsupported.
+
+The play hook captures the submitted descriptor's native ID and URL before
+forwarding the same arguments to the original function at 0x268b28. The lookup
+key is the Cinemo implementation object, reached from the outer wrapper at +4.
+`p5092_entry_adapter.c` reads the request, selected/current IDs and wrapper through
+the pinned FilePlayer state ABI. `p5092_entry_lookup.c` refuses mismatched IDs,
+keeps at most eight retained native strings and retires a tuple on failed capture.
+
+The fully-qualified-name hook takes a local shared-string reference under the
+cache mutex, then releases the mutex before calling stock reply helper 0x3329d8.
+It drops the local reference after the call. The bounded cache lasts for the
+process lifetime; there is no attempt to call firmware destructors during loader
+teardown. Startup diagnostics use the async logger and are drained before the
+constructor returns. IDs and URLs are not logged.
+
+Local checks, from the repository root:
+
+```sh
+sh scripts/test_p5092_fileplayer.sh
+sh scripts/check_p5092_entry_lookup_qnx.sh
+sh scripts/check_p5092_media_hook_qnx.sh /path/to/eso/bin/apps/media
+PYTHONPATH=build/host-python-deps python3 -m tools.firmware.emulate_p5092_entry_adapter /path/to/eso/bin/apps/media build/p5092-fileplayer-entry-lookup/adapter-oracle.so
+PYTHONPATH=build/host-python-deps python3 -m tools.firmware.emulate_p5092_media_preload /path/to/eso/bin/apps/media build/p5092-media-hook/libcarplay_media.so
+```
+
+Artifacts:
+
+- `build/p5092-media-hook/libcarplay_media.so`: preload candidate; not packaged.
+- `build/p5092-media-hook/p5092_media_gates.h`: generated build input only.
+- `build/p5092-fileplayer-entry-lookup/lookup.so`: research kernel build.
+- `build/p5092-fileplayer-entry-lookup/adapter-oracle.so`: emulator-only library
+  with synthetic callback addresses; never load it into the HU.
+
+Host tests execute the real SHA-512 file checker against an independent known
+digest and changed/truncated/missing inputs. Its setter shim performs the real
+`F_SETFD` and returns positive success, as QNX permits. Lookup tests cover retained
+strings, replacement, stale IDs, wrapper ownership and capacity with sanitizers.
+The adapter emulator joins the compiled QNX adapter/kernel to the saved stock
+FQN dispatcher and reply helper. The preload emulator executes the actual compiled
+constructor and callback bodies, checks all-or-nothing refusal on wrong process,
+file result, code or vtable, and checks original play forwarding and reply
+retention outside the mutex. It doubles the file-check result, libc/locks/logger,
+native string operations and final DSI listener. Real QNX file IO, loader behavior,
+thread scheduling, native string lifetime and Java delivery remain unverified.
+
+Remaining integration: review a complete MediaLauncher configuration replacement,
+preserve the originating Java session in entry/lookup callbacks, wire the player
+into Playback V2 and package the complete profile. The production capability still
+reports playback disallowed. This candidate alone does not enable playback or seek.

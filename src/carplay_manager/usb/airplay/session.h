@@ -1,6 +1,7 @@
 #ifndef USB_AIRPLAY_SESSION_H
 #define USB_AIRPLAY_SESSION_H
 #include "control.h"
+#include "settings.h"
 #include "../../session/event.h"
 #include "../../session/channel.h"
 #include "../../profile/commands.h"
@@ -32,6 +33,7 @@ struct usb_airplay_screen {
 struct usb_airplay_session {
     /* Transport-independent session state (session engine step 1). */
     struct cp_session core;
+    struct usb_airplay_settings settings;
     struct usb_airplay_screen screen[WIRED_SCREEN_COUNT];
     struct usb_airplay_audio audio;
     const struct airplay_clock *clock;

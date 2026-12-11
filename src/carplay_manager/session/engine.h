@@ -59,6 +59,11 @@ struct cp_session_port {
     struct cp_setup_result (*stream_open)(void *, const struct ap_setup_descriptor *,
                                           struct setup_stream *);
     uint64_t data_stream_id;
+    /* Independent settings data socket. Open must bind before returning 200. */
+    unsigned (*settings_open)(void *, const struct ap_setup_descriptor *, struct setup_stream *);
+    void (*settings_close)(void *);
+    /* Playback V2 receiver-side player; NULL answers its messages 503. */
+    const struct cp_playback_player *player;
     void (*stream_accepted)(void *, const struct setup_stream *);
     void (*setup_completed)(void *, unsigned status, unsigned streams);
 };
@@ -69,8 +74,11 @@ int cp_session_control_written(struct cp_session *, const struct cp_channel *, u
 int cp_session_handle(struct cp_session *, const struct cp_session_port *,
                       const struct ap_http_request *, const unsigned char *body, uint64_t now);
 /* Stream SETUP of an admitted body: entries in request order, every accepted
- * stream listed, else the last refusal. With audio still preparing the reply
- * waits in core.setup; an unencodable reply rolls back and returns 0. */
+ * stream listed, else the last refusal. With videoPlayback negotiated a
+ * Playback V2 type-130 entry opens a session-owned control stream (reply
+ * {type, streamID}, no dataPort) before the transport sees it. With audio
+ * still preparing the reply waits in core.setup; an unencodable reply rolls
+ * back and returns 0. */
 int cp_session_stream_setup(struct cp_session *, const struct cp_session_port *,
                             const struct bp_view *, unsigned streams);
 /* Sends the deferred reply once audio has started, or 503 after rollback. */
@@ -123,7 +131,10 @@ int cp_session_command_step(struct cp_session *, const struct cp_event_port *, u
 void cp_session_command_written(struct cp_session *, const struct cp_hmi_platform *, uint64_t now);
 void cp_session_video_written(struct cp_session *);
 /* /command on either channel: 403 by phase or authorization; a non-POST
- * method is acknowledged without dispatch. */
+ * method is acknowledged without dispatch. With videoPlayback negotiated an
+ * X-Apple-StreamID in the Playback V2 namespace routes to that control
+ * session (400 invalid header, 404 closed stream); any other request keeps
+ * the legacy dispatch. */
 int cp_session_command(struct cp_session *, const struct cp_session_port *,
                        const struct ap_http_request *, const unsigned char *body);
 /* The event channel, one rule for USB and WLAN (user-approved 2026-11-10,

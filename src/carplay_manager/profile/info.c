@@ -1,6 +1,7 @@
 #include "info.h"
 #include "../input/knob_protocol.h"
 #include "../input/playback_protocol.h"
+#include "../airplay/playback.h"
 #include "../../common/airplay/stream.h"
 #include "../../common/carplay_geometry.h"
 #include "../../common/wireless_audio/wireless_audio_codec.h"
@@ -454,9 +455,17 @@ static int info_extendedfeatures(struct wi_builder *b) {
     };
     return bp_array(b->writer, refs, sizeof(refs) / sizeof(refs[0]));
 }
+/* Playback V2 is advertised on both transports (user decision 2026-12-09)
+ * so that a proposing phone can negotiate it, but never allowed: there is no
+ * player and no Park-based display permission. featuresEx and playbackCapabilities
+ * are omitted: their required content is unconfirmed. */
+static int info_videoplayback(struct wi_builder *b) {
+    const struct wi_pair pairs[] = {{AP_PLAYBACK_INFO_ALLOWED, bp_bool(b->writer, 0)}};
+    return wi_object(b->writer, pairs, sizeof(pairs) / sizeof(pairs[0]));
+}
 static int info(struct wi_builder *b) {
     struct bp_writer *w = b->writer;
-    enum { ROOT_FIELD_CAPACITY = 24 };
+    enum { ROOT_FIELD_CAPACITY = 25 };
     struct wi_pair pairs[ROOT_FIELD_CAPACITY];
     size_t count = 0;
     int wireless = b->transport == CARPLAY_INFO_WIRELESS;
@@ -489,6 +498,7 @@ static int info(struct wi_builder *b) {
     ADD_FIELD(WI_FIELD_RIGHT_HAND_DRIVE, wi_text(w, b->config->right_hand_drive ? "1" : "0"));
     ADD_FIELD(WI_FIELD_SOURCE_VERSION, wi_text(w, WI_SOURCE_VERSION));
     ADD_FIELD(WI_FIELD_STATUS_FLAGS, wi_int(w, WI_STATUS_FLAGS));
+    ADD_FIELD(AP_PLAYBACK_INFO, info_videoplayback(b));
 #undef ADD_FIELD
     return wi_object(w, pairs, count);
 }

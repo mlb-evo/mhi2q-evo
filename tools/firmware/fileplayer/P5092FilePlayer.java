@@ -1,0 +1,255 @@
+import de.audi.atip.interapp.media.IMediaFilePlayerService;
+import de.audi.atip.interapp.media.IMediaFilePlayerSession;
+import de.audi.atip.interapp.media.IMediaFileSessionPlayer;
+import de.audi.atip.interapp.media.IMediaSessionPlayer;
+import de.audi.atip.interapp.media.IMediaPlayerSession;
+import org.dsi.ifc.media.DSIMediaPlayer;
+
+/** Offline prototype for one URL. Calls and stock callbacks share a serialized owner. */
+final class P5092FilePlayer {
+    interface Permission {
+        boolean allowed();
+    }
+
+    /**
+     * Missing native producer seam. Implementations must capture request ownership
+     * at URL submission, not assign queued DSI callbacks to the latest listener.
+     * play submits the stock play exactly once and reports only its native tuple.
+     * All methods and callbacks run on the adapter's serialized owner.
+     */
+    interface EntrySource {
+        void play(IMediaFileSessionPlayer player, String url, EntryListener listener);
+        void cancel(EntryListener listener);
+    }
+
+    interface EntryListener {
+        void bound(String url, long entryID, DSIMediaPlayer target);
+        void position(long entryID, int positionMs, int durationMs);
+        void unavailable();
+    }
+
+    private static final int MILLIS_PER_SECOND = 1000;
+    private static final int MAX_SEEK_SECONDS = Integer.MAX_VALUE / MILLIS_PER_SECOND;
+
+    private final IMediaFilePlayerService service;
+    private final Permission permission;
+    private final EntrySource entries;
+    private final int audioConnection;
+    private final int sessionType;
+    private String url;
+    private Session session;
+    private boolean wantsPlay;
+
+    P5092FilePlayer(IMediaFilePlayerService service, Permission permission, EntrySource entries,
+                    int audioConnection, int sessionType) {
+        this.service = service;
+        this.permission = permission;
+        this.entries = entries;
+        this.audioConnection = audioConnection;
+        this.sessionType = sessionType;
+        if (service == null || permission == null || entries == null)
+            throw new IllegalArgumentException("FilePlayer dependencies must be supplied");
+    }
+
+    boolean prepare(String url) {
+        if (session != null || url == null || url.length() == 0) return false;
+        this.url = url;
+        return true;
+    }
+
+    /** True means the command was admitted. The stock jobs finish asynchronously. */
+    boolean setPlaying(boolean play) {
+        if (!permission.allowed()) {
+            stop();
+            return false;
+        }
+        if (url == null || (session != null && session.closing)) return false;
+        if (wantsPlay == play) return true;
+        wantsPlay = play;
+        try {
+            if (session == null) {
+                session = new Session();
+                service.open(session);
+            } else if (session.player != null) {
+                if (!session.started) session.startIfReady();
+                else if (play) session.player.resume();
+                else session.player.pause();
+            }
+        } catch (RuntimeException failure) {
+            stop();
+            throw failure;
+        }
+        return true;
+    }
+
+    void permissionChanged() {
+        if (!permission.allowed()) stop();
+    }
+
+    /** Submission only. Native completion and stream seekability are asynchronous. */
+    boolean seekToSeconds(int seconds) {
+        if (!permission.allowed()) {
+            stop();
+            return false;
+        }
+        Session current = session;
+        if (seconds < 0 || seconds > MAX_SEEK_SECONDS || current == null
+                || current.closing || !current.started || current.entry == null) return false;
+        Entry entry = current.entry;
+        if (!entry.valid || entry.target == null || !current.seekableState()) return false;
+        int positionMs = seconds * MILLIS_PER_SECOND;
+        if (entry.durationMs > 0 && positionMs > entry.durationMs) return false;
+        try {
+            entry.target.setEntry(entry.id, positionMs);
+        } catch (RuntimeException failure) {
+            stop();
+            throw failure;
+        }
+        return true;
+    }
+
+    void stop() {
+        url = null;
+        wantsPlay = false;
+        Session ending = session;
+        if (ending == null) return;
+        ending.closing = true;
+        ending.player = null;
+        Entry entry = ending.entry;
+        if (entry != null) entry.unavailable();
+        // Stock close stops the active player and releases audio after detach.
+        RuntimeException cancelFailure = null;
+        try {
+            if (entry != null) {
+                entries.cancel(entry);
+                ending.entry = null;
+            }
+        } catch (RuntimeException failure) {
+            cancelFailure = failure;
+        }
+        if (!ending.closeSent) {
+            ending.closeSent = true;
+            try {
+                service.close(ending);
+            } catch (RuntimeException failure) {
+                ending.closeSent = false;
+                throw failure;
+            }
+        }
+        if (cancelFailure != null) throw cancelFailure;
+    }
+
+    private final class Entry implements EntryListener {
+        private final Session owner;
+        private final String requestedUrl;
+        private boolean valid = true;
+        private DSIMediaPlayer target;
+        private long id;
+        private int durationMs;
+
+        Entry(Session owner, String requestedUrl) {
+            this.owner = owner;
+            this.requestedUrl = requestedUrl;
+        }
+
+        private boolean current() {
+            return valid && session == owner && !owner.closing && owner.entry == this;
+        }
+
+        public void bound(String url, long entryID, DSIMediaPlayer target) {
+            if (!current()) return;
+            if (!requestedUrl.equals(url) || target == null
+                    || (this.target != null && (this.target != target || id != entryID))) {
+                unavailable();
+                return;
+            }
+            this.target = target;
+            this.id = entryID;
+        }
+
+        public void position(long entryID, int positionMs, int durationMs) {
+            if (!current() || target == null || id != entryID) return;
+            // Unknown/invalid duration clears the old bound; never retain stale metadata.
+            this.durationMs = durationMs > 0 && positionMs >= 0 ? durationMs : 0;
+        }
+
+        public void unavailable() {
+            valid = false;
+            target = null;
+            durationMs = 0;
+        }
+    }
+
+    private final class Session implements IMediaFilePlayerSession {
+        private IMediaFileSessionPlayer player;
+        private boolean closing, closeSent, started;
+        private Entry entry;
+        private int state = IMediaPlayerSession.STATE_NOT_READY;
+
+        boolean seekableState() {
+            return state == IMediaPlayerSession.STATE_PLAYING
+                || state == IMediaPlayerSession.STATE_PAUSED
+                || state == IMediaPlayerSession.STATE_SEEKING;
+        }
+
+        void startIfReady() {
+            if (player != null && wantsPlay && !started) {
+                started = true;
+                entry = new Entry(this, url);
+                entries.play(player, url, entry);
+            }
+        }
+
+        public int getAudioConnection() { return audioConnection; }
+        public int getType() { return sessionType; }
+        public String getName() { return "CarPlay Playback V2"; }
+
+        public void onActive(IMediaSessionPlayer player) {
+            if (session != this || closing) return;
+            if (!permission.allowed() || !(player instanceof IMediaFileSessionPlayer)) {
+                stop();
+                return;
+            }
+            if (this.player != null && this.player != player) {
+                stop();
+                return;
+            }
+            this.player = (IMediaFileSessionPlayer) player;
+            try {
+                startIfReady();
+            } catch (RuntimeException failure) {
+                stop();
+                throw failure;
+            }
+        }
+
+        public void onSuspend() {
+            if (session == this) stop();
+        }
+
+        public void onClose() {
+            if (session != this) return;
+            Entry ending = entry;
+            entry = null;
+            if (ending != null) ending.unavailable();
+            // An unsolicited close must retire observation without submitting another close.
+            try {
+                if (ending != null) entries.cancel(ending);
+            } finally {
+                session = null;
+                url = null;
+                wantsPlay = false;
+            }
+        }
+
+        public void updateState(int state) {
+            if (session != this || closing) return;
+            this.state = state;
+            if (started && !seekableState() && state != IMediaPlayerSession.STATE_READY
+                    && entry != null) entry.unavailable();
+        }
+        // Public position callbacks have no entry ID and cannot authorize a seek.
+        public void updatePlayPosition(int position, int duration) {}
+        public void updateVideoContext(int context) {}
+    }
+}

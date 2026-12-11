@@ -26,7 +26,7 @@ arm-unknown-nto-qnx6.5.0eabi-gcc -std=c99 -Wall -Wextra -Werror -O2 -DMSS_SESSIO
     src/common/carplay_session_descriptor.c \
     src/carplay_manager/usb/airplay/mdns.c \
     src/carplay_manager/usb/airplay/server.c \
-    src/carplay_manager/usb/airplay/audio.c src/carplay_manager/usb/airplay/session.c src/carplay_manager/usb/airplay/control.c \
+    src/carplay_manager/usb/airplay/settings.c src/carplay_manager/usb/airplay/audio.c src/carplay_manager/usb/airplay/session.c src/carplay_manager/usb/airplay/control.c \
     src/carplay_manager/usb/airplay/sap.c \
     src/carplay_manager/usb/airplay/screen_keys.c \
     src/carplay_manager/usb/airplay/mfi_sap_session_client.c \
