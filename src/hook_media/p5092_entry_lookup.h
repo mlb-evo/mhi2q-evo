@@ -22,6 +22,8 @@ struct fp_lookup_ops {
     void (*drop_string)(struct fp_native_string *value);
     /* P5092 ARM: bus r0, client r1, ID r2/r3, string pointer on stack. */
     void (*reply)(void *bus, int client, uint64_t id, const struct fp_native_string *url);
+    /* Optional private counter fence; no URL is returned or retained. */
+    void (*fence_reply)(void *bus, int client, uint64_t request, uint64_t counter);
 };
 
 struct fp_lookup_slot {

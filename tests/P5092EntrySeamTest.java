@@ -1,0 +1,133 @@
+import com.luka.carplay.playback.NativeEntrySource;
+import com.luka.carplay.playback.P5092FilePlayer;
+import de.audi.app.media.dsi.media.*;
+import de.audi.app.media.osgi.IServiceManager;
+import de.audi.app.media.source.ISourceResolver;
+import de.audi.app.media.IMediaTerminal;
+import de.audi.app.media.content.IContentContext;
+import de.audi.app.media.content.media.fileplayer.FilePlayerSession;
+import de.audi.app.media.content.media.fileplayer.content.*;
+import de.audi.app.media.logger.IMediaLogger;
+import de.audi.atip.base.IFrameworkAccess;
+import de.audi.atip.interapp.media.IMediaFileSessionPlayer;
+import de.audi.atip.interapp.media.IMediaFilePlayerSession;
+import de.audi.atip.log.LogChannel;
+import org.dsi.ifc.media.DSIMediaPlayer;
+import java.lang.reflect.*;
+
+/** Execute the patched stock controller/listener, not a model of their bytecode. */
+public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePlayer.EntryListener {
+    final NativeEntrySourceTest.Queue queue = new NativeEntrySourceTest.Queue();
+    final NativeEntrySource source = new NativeEntrySource();
+    MediaDSIPlayerControllerImpl controller;
+    final DSIMediaPlayer target = (DSIMediaPlayer) proxy(new Class[] {DSIMediaPlayer.class});
+    long query;
+    int play, bound, stockPosition, stockName;
+    final LogChannel log = new LogChannel() {
+        public void log(int level, String message, Object a, Object b, Object c, Object d,
+                        long x, long y, long z, int flags, Throwable error) {
+            if (NativeEntrySourceTest.URL.equals(a) || NativeEntrySourceTest.URL.equals(b)
+                    || NativeEntrySourceTest.URL.equals(c) || NativeEntrySourceTest.URL.equals(d))
+                throw new AssertionError("Bridge URL reached stock diagnostics");
+        }
+        public void log(int level, int message, Object a, Object b, Object c, Object d,
+                        long x, long y, long z, int flags, Throwable error) {}
+    };
+    Object proxy(Class[] types) { return Proxy.newProxyInstance(getClass().getClassLoader(), types, this); }
+    public Object invoke(Object proxy, Method method, Object[] args) {
+        String name = method.getName();
+        if ("getLogChannel".equals(name)) return log;
+        if ("getFramework".equals(name) || "getHMIService".equals(name))
+            return proxy(new Class[] {method.getReturnType()});
+        if ("getLogger".equals(name)) return proxy(new Class[] {IMediaLogger.class});
+        if ("main".equals(name)) return log;
+        if ("getDispatcher".equals(name)) return queue;
+        if ("carplayController".equals(name)) return controller;
+        if ("carplayTarget".equals(name)) return ((NativeEntrySource.Target) controller).carplayTarget();
+        if ("carplayDispatcher".equals(name)) return queue;
+        if ("carplayActive".equals(name)) return Boolean.TRUE;
+        if ("requestFullyQualifiedName".equals(name)) query = ((Long) args[0]).longValue();
+        if ("play".equals(name)) play++;
+        if ("updatePlayPosition".equals(name)) {
+            check(((Long) args[0]).longValue() == 8 && ((Integer) args[1]).intValue() == 12
+                && ((Integer) args[2]).intValue() == 150, "stock ID/seconds forwarding changed");
+            stockPosition++;
+        }
+        if ("responseFullyQualifiedName".equals(name)) stockName++;
+        if ("toString".equals(name)) return "seam-fixture";
+        if (method.getReturnType() == Boolean.TYPE) return Boolean.FALSE;
+        if (method.getReturnType() == Integer.TYPE) return new Integer(0);
+        if (method.getReturnType() == Long.TYPE) return new Long(0);
+        if (method.getReturnType() == Byte.TYPE) return new Byte((byte) 0);
+        if (method.getReturnType().isInterface()) return proxy(new Class[] {method.getReturnType()});
+        return null;
+    }
+    static void check(boolean ok, String why) { NativeEntrySourceTest.check(ok, why); }
+    public void bound(String url, long id, DSIMediaPlayer physical) {
+        check(NativeEntrySourceTest.URL.equals(url) && id == 8 && physical == target, "wrong native tuple");
+        bound++;
+    }
+    public void position(long id, int pos, int duration) {
+        check(id == 8 && pos == 12003 && duration == 150001, "bridge lost raw milliseconds");
+    }
+    public void unavailable() { throw new AssertionError("unexpected unavailable"); }
+    public boolean mayPlay() { return true; }
+    public void failed() { throw new AssertionError("unexpected bridge failure"); }
+
+    void run() throws Exception {
+        controller = new MediaDSIPlayerControllerImpl(0,
+            (IServiceManager) proxy(new Class[] {IServiceManager.class}),
+            (IFrameworkAccess) proxy(new Class[] {IFrameworkAccess.class}), queue,
+            (ISourceResolver) proxy(new Class[] {ISourceResolver.class}), log);
+        Field physical = controller.getClass().getDeclaredField("dsiMediaPlayer");
+        physical.setAccessible(true);
+        physical.set(controller, target);
+        check(((NativeEntrySource.Target) controller).carplayTarget() == target, "physical getter failed");
+        FilePlayerContent content = new FilePlayerContent(
+            (IContentContext) proxy(new Class[] {IContentContext.class}),
+            (IMediaTerminal) proxy(new Class[] {IMediaTerminal.class}), controller);
+        FilePlayerSession session = new FilePlayerSession(log,
+            (IMediaFilePlayerSession) proxy(new Class[] {IMediaFilePlayerSession.class}));
+        Class sessionClass = Class.forName(FilePlayerContent.class.getName() + "$SessionPlayer");
+        Constructor constructor = sessionClass.getDeclaredConstructor(new Class[] {
+            FilePlayerContent.class, FilePlayerSession.class, IFilePlayer.class});
+        constructor.setAccessible(true);
+        NativeEntrySource.Handle physicalHandle = (NativeEntrySource.Handle) constructor.newInstance(
+            new Object[] {content, session, content});
+        FilePlayerStateImpl state = (FilePlayerStateImpl) content.getState();
+        check(!physicalHandle.carplayActive(), "inactive stock session reported active");
+        state.setActiveSession(session);
+        check(physicalHandle.carplayController() == controller
+            && physicalHandle.carplayTarget() == target && physicalHandle.carplayDispatcher() == queue
+            && physicalHandle.carplayActive(), "stock SessionPlayer handle getters failed");
+        state.setActiveSession(null);
+        check(!physicalHandle.carplayActive(), "stock active session replacement hidden");
+        IMediaPlayerListener stock = (IMediaPlayerListener) proxy(new Class[] {IMediaPlayerListener.class});
+        controller.setPlayerListener(stock);
+        Field ingress = controller.getClass().getDeclaredField("dsiListener");
+        ingress.setAccessible(true);
+        MediaDSIPlayerListener listener = (MediaDSIPlayerListener) ingress.get(controller);
+        IMediaFileSessionPlayer handle = (IMediaFileSessionPlayer) proxy(
+            new Class[] {IMediaFileSessionPlayer.class, NativeEntrySource.Handle.class});
+        source.play(handle, NativeEntrySourceTest.URL, this);
+        listener.responseFullyQualifiedName(query, "0000000000000007");
+        queue.drain();
+        check(play == 1 && stockName == 0, "private fence leaked to stock listener");
+        listener.updatePlayPosition(8, 12003, 150001, 1);
+        queue.drain();
+        check(query == 8 && stockPosition == 1, "raw position seam or stock callback failed");
+        listener.responseFullyQualifiedName(8, NativeEntrySourceTest.URL);
+        queue.drain();
+        check(bound == 1 && stockName == 0 && source.isCurrent(this), "native FQN seam failed");
+        listener.responseFullyQualifiedName(123, "stock-fixture");
+        queue.drain();
+        check(stockName == 1, "unrelated stock response forwarding changed");
+        source.cancel(this);
+        physical.set(controller, null);
+        check(((NativeEntrySource.Target) controller).carplayTarget() == null, "proxy loss hidden");
+    }
+    public static void main(String[] args) throws Exception {
+        new P5092EntrySeamTest().run();
+        System.out.println("P5092 patched stock DSI ingress: native binding, raw milliseconds, private reply isolation and stock forwarding PASS");
+    }
+}

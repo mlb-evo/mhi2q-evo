@@ -141,6 +141,18 @@ def emulate(media_path, preload_path):
                 token = pool + 0x9000 + len(allocations) * 16
                 allocations[token] = [1, b]
                 put(a, token, b)
+            elif address == 0x15f400:
+                if held[0] or c != 3:
+                    raise ValueError('Fence string must be created outside mutex with stock encoding')
+                text = cstring(b)
+                if text != '0000000100000007':
+                    raise ValueError('Wrong counter fence text: ' + text)
+                token = pool + 0x9000 + len(allocations) * 16
+                # The native constructor is doubled; retain its input in stable fixture memory.
+                text_address = pool + 0xa000
+                uc.mem_write(text_address, text.encode() + b'\0')
+                allocations[token] = [1, text_address]
+                put(a, token, text_address)
             elif address == 0x15f8b0:
                 token, url = word(b), word(b + 4)
                 if not held[0] or allocations[token][0] <= 0:
@@ -162,7 +174,9 @@ def emulate(media_path, preload_path):
             elif address == callback:
                 string = word(uc.reg_read(UC_ARM_REG_SP))
                 token, url = word(string), word(string + 4)
-                if held[0] or allocations[token][0] != 2:
+                identity = c | uc.reg_read(UC_ARM_REG_R3) << 32
+                expected_refs = 1 if identity == 0x4350465000000009 else 2
+                if held[0] or allocations[token][0] != expected_refs:
                     raise ValueError('Reply must own a string reference outside mutex')
                 observed.append((a, c | uc.reg_read(UC_ARM_REG_R3) << 32, url))
             elif (module_first <= address < module_last
@@ -231,6 +245,17 @@ def emulate(media_path, preload_path):
         if [value[0] for value in allocations.values()] != [1]:
             raise ValueError('Temporary reply reference leaked')
         reports.append('installed-vtables-play-forwarding-retained-reply')
+        # Fence works before the first wrapper exists, and must not expose the URL.
+        u.mem_write(source + 0x588, struct.pack('<Q', 0x100000007))
+        u.mem_write(event + 16, struct.pack('<Q', 0x4350465000000009))
+        put(source + 0x590, 0)
+        observed.clear()
+        call(0x323e1c, source, event)
+        if observed != [(listener, 0x4350465000000009, pool + 0xa000)]:
+            raise ValueError('Private counter-fence reply failed')
+        if [value[0] for value in allocations.values()] != [1, 0]:
+            raise ValueError('Counter-fence reply leaked its temporary native string')
+        reports.append('counter-fence-before-wrapper-request-echo-string-release')
     return {'status': 'PASS', 'preload_sha256': preload.sha256, 'cases': reports,
             'executed': 'compiled preload constructor/hot paths plus stock wrapper, DSI dispatch/reply',
             'doubles': 'file identity result, libc/locks/logger, native string operations and DSI listener',

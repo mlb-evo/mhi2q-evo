@@ -1,3 +1,5 @@
+package com.luka.carplay.playback;
+
 import de.audi.atip.interapp.media.IMediaFilePlayerService;
 import de.audi.atip.interapp.media.IMediaFilePlayerSession;
 import de.audi.atip.interapp.media.IMediaFileSessionPlayer;
@@ -5,27 +7,30 @@ import de.audi.atip.interapp.media.IMediaSessionPlayer;
 import de.audi.atip.interapp.media.IMediaPlayerSession;
 import org.dsi.ifc.media.DSIMediaPlayer;
 
-/** Offline prototype for one URL. Calls and stock callbacks share a serialized owner. */
-final class P5092FilePlayer {
-    interface Permission {
+/** FilePlayer adapter for one URL. Calls and stock callbacks share a serialized owner. */
+public final class P5092FilePlayer {
+    public interface Permission {
         boolean allowed();
     }
 
     /**
-     * Missing native producer seam. Implementations must capture request ownership
+     * Native producer seam. Implementations must capture request ownership
      * at URL submission, not assign queued DSI callbacks to the latest listener.
      * play submits the stock play exactly once and reports only its native tuple.
      * All methods and callbacks run on the adapter's serialized owner.
      */
-    interface EntrySource {
+    public interface EntrySource {
         void play(IMediaFileSessionPlayer player, String url, EntryListener listener);
         void cancel(EntryListener listener);
+        boolean isCurrent(EntryListener listener);
     }
 
-    interface EntryListener {
+    public interface EntryListener {
         void bound(String url, long entryID, DSIMediaPlayer target);
         void position(long entryID, int positionMs, int durationMs);
         void unavailable();
+        boolean mayPlay();
+        void failed();
     }
 
     private static final int MILLIS_PER_SECOND = 1000;
@@ -40,7 +45,7 @@ final class P5092FilePlayer {
     private Session session;
     private boolean wantsPlay;
 
-    P5092FilePlayer(IMediaFilePlayerService service, Permission permission, EntrySource entries,
+    public P5092FilePlayer(IMediaFilePlayerService service, Permission permission, EntrySource entries,
                     int audioConnection, int sessionType) {
         this.service = service;
         this.permission = permission;
@@ -51,14 +56,14 @@ final class P5092FilePlayer {
             throw new IllegalArgumentException("FilePlayer dependencies must be supplied");
     }
 
-    boolean prepare(String url) {
+    public boolean prepare(String url) {
         if (session != null || url == null || url.length() == 0) return false;
         this.url = url;
         return true;
     }
 
     /** True means the command was admitted. The stock jobs finish asynchronously. */
-    boolean setPlaying(boolean play) {
+    public boolean setPlaying(boolean play) {
         if (!permission.allowed()) {
             stop();
             return false;
@@ -82,12 +87,12 @@ final class P5092FilePlayer {
         return true;
     }
 
-    void permissionChanged() {
+    public void permissionChanged() {
         if (!permission.allowed()) stop();
     }
 
     /** Submission only. Native completion and stream seekability are asynchronous. */
-    boolean seekToSeconds(int seconds) {
+    public boolean seekToSeconds(int seconds) {
         if (!permission.allowed()) {
             stop();
             return false;
@@ -96,7 +101,8 @@ final class P5092FilePlayer {
         if (seconds < 0 || seconds > MAX_SEEK_SECONDS || current == null
                 || current.closing || !current.started || current.entry == null) return false;
         Entry entry = current.entry;
-        if (!entry.valid || entry.target == null || !current.seekableState()) return false;
+        if (!entry.valid || entry.target == null || !current.seekableState()
+                || !entries.isCurrent(entry)) return false;
         int positionMs = seconds * MILLIS_PER_SECOND;
         if (entry.durationMs > 0 && positionMs > entry.durationMs) return false;
         try {
@@ -108,7 +114,7 @@ final class P5092FilePlayer {
         return true;
     }
 
-    void stop() {
+    public void stop() {
         url = null;
         wantsPlay = false;
         Session ending = session;
@@ -177,6 +183,14 @@ final class P5092FilePlayer {
             valid = false;
             target = null;
             durationMs = 0;
+        }
+
+        public boolean mayPlay() {
+            return current() && wantsPlay && permission.allowed();
+        }
+
+        public void failed() {
+            if (current()) stop();
         }
     }
 

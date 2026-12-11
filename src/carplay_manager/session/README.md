@@ -158,36 +158,31 @@ notification. The media path still needs an owned Cinemo session, verified
 audio and display routing, and live validation of Park notification timing.
 The stock `DSIMediaPlayer.setPlaybackURL` requires an active media source.
 `sh scripts/test_p5092_fileplayer.sh` exercises the shipped Media Java jobs
-with host audio and hardware doubles, and runs the adapter prototype under
-`tools/firmware/fileplayer/`. The prototype queues one URL, waits for an
+with host audio and hardware doubles, and runs the adapter under
+`java_patch/com/luka/carplay/playback/`. The adapter queues one URL, waits for an
 explicit play request and a stock session callback, and closes on permission
-loss. It is outside the shipped Java patch.
+loss. The adapter and native entry source are compiled into the Java patch, but are
+not yet instantiated by Playback V2.
 
-The offline adapter now accepts an injected `EntrySource` and supports
-`seekToSeconds(int)` through the bound physical `DSIMediaPlayer`. Each URL
-submission gets its own listener object. A binding includes the exact URL,
-64-bit native entry ID and physical player proxy; it cannot change ID or proxy
-after being accepted. Old listeners cannot bind a replacement session, even
-when it plays the same URL. Stop, suspend, unexpected close, source loss and
-terminal playback states revoke the binding. Permission is checked again for
-every seek. Only Playing, Paused and Seeking admit it; seconds must fit signed
-DSI milliseconds and cannot exceed a known duration. Duration comes only from
-entry-tagged source updates. Public FilePlayer position callbacks cannot
-authorize a seek or change that bound. Admission means command submission,
-not confirmed decoder movement. Source cancellation failures still close the
-stock session, leave the listener revoked and permit cancellation retry.
+The adapter accepts the implemented `NativeEntrySource` and supports
+`seekToSeconds(int)` through the bound physical `DSIMediaPlayer`. Before stock
+play, the source obtains an actual native counter fence through a private
+preload extension. Only a newer entry with the confirmed ID/URL pair can bind.
+Raw DSI ingress snapshots the originating request before dispatch, including
+pending FQN replies that arrive after cancellation. Stock listeners are retained.
+The pinned build-time seams expose the exact active stock session, physical
+proxy and dispatcher; ownership is checked again immediately before seek.
+Source failure closes the stock session. Permission is checked for each seek;
+only Playing, Paused and Seeking admit it, with checked seconds-to-milliseconds
+conversion and known-duration bounds. Admission is not decoder completion.
 
-`EntrySource` is a required integration contract, not an implemented native
-interceptor. The test source submits stock play and supplies synthetic native
-tuples to exercise ownership and failure cases. There is no production source
-or `media` process loader in this package. A real source must preserve request
-ownership from URL submission through the native producer and report the pair
-on the adapter's serialized owner. Matching a URL at callback arrival, or
-attaching the latest Java session token to an old native event, does not meet
-this contract. The existing CPHB connection joins manager and HMI; it does not
-observe the separate native `media` process. Production hookup and the native
-request-to-session correlation remain outstanding, so a full package rebuild
-still does not enable this offline adapter or absolute seek on the HU.
+See the [Java component README](../../../java_patch/com/luka/carplay/playback/README.md)
+for the private fence protocol, bounded lookup ownership, timeout and offline
+checks. The Java bridge is implemented; the native preload is still not packaged
+or loaded, and the manager/HMI Playback V2 command bridge remains outstanding.
+A complete package rebuild therefore still does not activate this adapter or
+absolute seek on the HU. Live DSI/native dispatcher ordering and URL seekability
+remain unverified.
 
 The native lookup bridge kernel is implemented separately in
 `src/hook_media/p5092_entry_lookup.c`. It owns up to eight retained
@@ -213,8 +208,8 @@ selects the registered listener by client and invokes virtual slot 0x54.
 This gives a concrete existing transport for a future FilePlayer handler;
 the candidate replaces its data slot in process memory after fingerprint gates.
 The installed stock FilePlayer and deployment configuration are still unchanged.
-The Java bridge must also retain the originating listener/session while the lookup
-is pending. The candidate has compiled and passed bounded ARM emulation; it is
+The Java bridge retains the originating request while the lookup is pending.
+The candidate has compiled and passed bounded ARM emulation; it is
 not included in the installation package or loaded on the HU.
 
 The attach fast path can call `onActive` for an already selected, idle
@@ -256,10 +251,10 @@ acknowledges the running job. Neither this acknowledgement nor the first
 position callback after opening a session establishes which URL owns the ID.
 In particular, resolving the listener at deferred execution does not bind
 that event to the listener or session active when it was queued.
-The production hookup still needs an authoritative native entry-to-URL association,
-preserved through the stock listener and serialized with session activation,
-before using the offline seek implementation. A Java generation counter alone cannot prove
-that an already arriving native update belongs to the new URL.
+The entry source combines the native association with a pre-play counter fence
+and the active stock session, rather than assigning a Java generation to an
+already arriving position update. Production hookup still requires loading the
+native hook and wiring the adapter into the manager/HMI command path.
 
 DSI `requestFullyQualifiedName(entryID)` is not a usable FilePlayer URL lookup
 on this image. Its native entry point at 0x32c3b0 submits event 5 with the

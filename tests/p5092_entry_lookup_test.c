@@ -25,7 +25,7 @@ static void reply(void *bus, int client, uint64_t id, const struct fp_native_str
 
 int main(void) {
     struct fp_entry_lookup lookup = {0};
-    const struct fp_lookup_ops ops = {copy, drop, reply};
+    const struct fp_lookup_ops ops = {copy, drop, reply, NULL};
     int wrappers[FP_LOOKUP_CAPACITY + 1], urls[2], bus;
     uint64_t id = UINT64_C(0x8000000100000007);
     size_t i;

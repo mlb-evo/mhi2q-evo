@@ -1,4 +1,5 @@
 #include "p5092_entry_adapter.h"
+#include "entry_protocol.h"
 
 enum {
     FP_STATE_CONTEXT = 0x0c,
@@ -52,6 +53,7 @@ int fp_p5092_capture(struct fp_entry_lookup *lookup, const struct fp_lookup_ops 
 int fp_p5092_query(const struct fp_entry_lookup *lookup, const struct fp_lookup_ops *ops,
                    const void *state, int client) {
     const void *context, *pending, *player, *wrapper;
+    uint64_t request, counter;
     void *bus;
     if (!state || !fileplayer_state(state)) {
         return 0;
@@ -66,12 +68,18 @@ int fp_p5092_query(const struct fp_entry_lookup *lookup, const struct fp_lookup_
     if (!pending || !player || !bus) {
         return 0;
     }
+    request = entry_id(pending, FP_PENDING_FQN_ID);
+    counter = entry_id(player, FP_PLAYER_CURRENT_ID);
+    if ((request & FP_ENTRY_FENCE_MASK) == FP_ENTRY_FENCE_TAG && counter < FP_ENTRY_FENCE_TAG &&
+        ops->fence_reply) {
+        ops->fence_reply(bus, client, request, counter);
+        return 1;
+    }
     wrapper = pointer(player, FP_PLAYER_WRAPPER);
     if (!wrapper) {
         return 0;
     }
     wrapper = pointer(wrapper, FP_WRAPPER_IMPLEMENTATION);
-    return fp_lookup_reply(lookup, ops, wrapper, entry_id(player, FP_PLAYER_CURRENT_ID),
-                           entry_id(player, FP_PLAYER_SELECTED_ID),
-                           entry_id(pending, FP_PENDING_FQN_ID), bus, client);
+    return fp_lookup_reply(lookup, ops, wrapper, counter, entry_id(player, FP_PLAYER_SELECTED_ID),
+                           request, bus, client);
 }

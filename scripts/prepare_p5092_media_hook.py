@@ -17,6 +17,7 @@ def prepare(path):
     elf = SavedELF(path, MEDIA_SHA256)
     dynamic = DynamicELF(elf)
     imports = {
+        0x15f400: '_ZN14CITypesFactory12createStringEPKcN4util20UnicodeString_common8EncodingE',
         0x15f7f0: '_ZN14CITypesFactory12createStringERKN4util14UnicodeString8E',
         0x15f8b0: '_ZN4util20SharedPtrDefaultBaseC2ERKS0_',
         0x15f700: '_ZN4util20SharedPtrDefaultBaseD2Ev',
@@ -42,7 +43,7 @@ def prepare(path):
             raise ValueError('Hook slot is not writable non-executable data')
     ranges = [(0x2765c4, 0x1c), (0x268b28, 0xdc), (0x323e1c, 0x38),
               (0x3329d8, 0x84), (0x3304b8, 0x40), (0x303b24, 0x180),
-              (0x304188, 0x248)]
+              (0x304188, 0x248), (0x2305bc, 0xc)]
     lines = ['/* Generated from the hash-pinned P5092 image; never installed separately. */',
              '#define FP_MEDIA_IMAGE_BYTES %du' % len(elf.raw),
              'static const unsigned char fp_image_sha512[64] = {' +

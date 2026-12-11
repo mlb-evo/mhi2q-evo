@@ -82,7 +82,7 @@ def emulate(media_path, oracle_path):
     # Patch only emulated memory. No firmware file or on-unit vtable is changed.
     for vtable in (0x6d3bf8, 0x6d3a88, unknown_vtable):
         put(vtable + 0x64, symbol('fp_test_query'))
-    observed, copies, drops = [], [], []
+    observed, copies, drops, fences = [], [], [], []
 
     def guard(uc, address, size, unused):
         if address == create_callback:
@@ -93,6 +93,11 @@ def emulate(media_path, oracle_path):
             value = uc.reg_read(UC_ARM_REG_R0)
             drops.append(struct.unpack('<II', uc.mem_read(value, 8)))
             put(value, 0, 0)
+        elif address == pool + 0xf108:
+            counter = struct.unpack('<Q', uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 8))[0]
+            fences.append((uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1),
+                           uc.reg_read(UC_ARM_REG_R2) | uc.reg_read(UC_ARM_REG_R3) << 32,
+                           counter))
         elif address == reply_callback:
             value = struct.unpack('<I', uc.mem_read(uc.reg_read(UC_ARM_REG_SP), 4))[0]
             observed.append((uc.reg_read(UC_ARM_REG_R0),
@@ -126,6 +131,22 @@ def emulate(media_path, oracle_path):
     if call(symbol('fp_test_capture'), wrapper, descriptor) != 1:
         raise ValueError('Native descriptor capture failed')
     cases = []
+
+    # Independent private-extension vector: query before any track wrapper exists.
+    put_id(source + 0x588, 0x100000007)
+    put(source + 0x590, 0)
+    put(event + 12, 123)
+    put_id(event + 16, 0x4350465000000009)
+    call(0x323e1c, source, event)
+    if fences != [(bus, 123, 0x4350465000000009, 0x100000007)]:
+        raise ValueError('Native counter fence did not echo the original request/client')
+    cases.append('counter-fence-before-first-wrapper')
+    put_id(source + 0x588, identity)
+    call(0x323e1c, source, event)
+    if len(fences) != 1:
+        raise ValueError('Private namespace collision was admitted')
+    cases.append('counter-fence-namespace-exhaustion')
+    put(source + 0x590, wrapper_handle)
 
     def query(label, client=123, requested=identity, target=listeners, url=descriptor + 16):
         observed.clear()

@@ -6,7 +6,8 @@ static struct fp_entry_lookup lookup;
 static const struct fp_lookup_ops ops = {
     (void (*)(struct fp_native_string *, const void *))0x500f100,
     (void (*)(struct fp_native_string *))0x500f104,
-    (void (*)(void *, int, uint64_t, const struct fp_native_string *))0x3329d8};
+    (void (*)(void *, int, uint64_t, const struct fp_native_string *))0x3329d8,
+    (void (*)(void *, int, uint64_t, uint64_t))0x500f108};
 
 int fp_test_capture(const void *wrapper, const void *descriptor) {
     return fp_p5092_capture(&lookup, &ops, wrapper, descriptor);

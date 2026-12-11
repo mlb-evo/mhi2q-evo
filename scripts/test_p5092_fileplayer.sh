@@ -19,12 +19,19 @@ docker run --rm --network none -v "$PWD":/src:ro eclipse-temurin:8-jdk-jammy sh 
     jar=/src/local_logs/p5092-analysis/P5092-lsd.jar
     classes=$(mktemp -d)
     javac -XDignore.symbol.file -d "$classes" \
-        /src/tools/firmware/fileplayer/VerifyP5092FilePlayerEntry.java
+        /src/tools/firmware/fileplayer/VerifyP5092FilePlayerEntry.java \
+        /src/tools/java_patch/PatchFilePlayerEntry.java
     java -cp "$classes" VerifyP5092FilePlayerEntry "$jar"
     javac -source 1.4 -target 1.4 -Xlint:-options -cp "$jar" -d "$classes" \
-        /src/tools/firmware/fileplayer/P5092FilePlayer.java \
+        /src/java_patch/com/luka/carplay/playback/P5092FilePlayer.java \
+        /src/java_patch/com/luka/carplay/playback/NativeEntrySource.java \
         /src/tests/P5092FilePlayerLifecycleTest.java \
-        /src/tests/P5092FilePlayerTest.java
-    java -cp "$classes:$jar" P5092FilePlayerLifecycleTest
+        /src/tests/P5092FilePlayerTest.java \
+        /src/tests/NativeEntrySourceTest.java \
+        /src/tests/P5092EntrySeamTest.java
+    java -cp "$classes" PatchFilePlayerEntry "$jar" "$classes"
+    java -Xverify:all -cp "$classes:$jar" NativeEntrySourceTest
+    java -Xverify:all -cp "$classes:$jar" P5092EntrySeamTest
+    java -Xverify:all -cp "$classes:$jar" P5092FilePlayerLifecycleTest
     java -cp "$classes:$jar" P5092FilePlayerTest
 '

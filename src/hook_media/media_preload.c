@@ -1,5 +1,6 @@
 #include "p5092_entry_adapter.h"
 #include "media_image.h"
+#include "entry_protocol.h"
 #include "../common/async_log.h"
 #include <dlfcn.h>
 #include <pthread.h>
@@ -13,6 +14,8 @@ enum {
     FP_IMPL_PLAY = 0x268b28,
     FP_FQN_EMPTY = 0x33061c,
     FP_STRING_CREATE = 0x15f7f0,
+    FP_STRING_CREATE_ASCII = 0x15f400,
+    FP_STRING_ENCODING = 3,
     FP_STRING_COPY = 0x15f8b0,
     FP_STRING_DROP = 0x15f700,
     FP_FQN_REPLY = 0x3329d8
@@ -21,8 +24,8 @@ static struct fp_entry_lookup lookup;
 static pthread_mutex_t lookup_mutex = PTHREAD_MUTEX_INITIALIZER;
 struct reply_snapshot {
     void *bus;
-    int client, ready;
-    uint64_t id;
+    int client, ready, fence;
+    uint64_t id, counter;
     struct fp_native_string url;
 };
 /* Only accessed under lookup_mutex, never retained across the query call. */
@@ -37,9 +40,16 @@ static void snapshot_reply(void *bus, int client, uint64_t id, const struct fp_n
     copy(&pending_reply->url, url);
     pending_reply->ready = pending_reply->url.storage && pending_reply->url.value;
 }
+static void snapshot_fence(void *bus, int client, uint64_t request, uint64_t counter) {
+    pending_reply->bus = bus;
+    pending_reply->client = client;
+    pending_reply->id = request;
+    pending_reply->counter = counter;
+    pending_reply->fence = 1;
+}
 static const struct fp_lookup_ops ops = {
     (void (*)(struct fp_native_string *, const void *))FP_STRING_CREATE,
-    (void (*)(struct fp_native_string *))FP_STRING_DROP, snapshot_reply};
+    (void (*)(struct fp_native_string *))FP_STRING_DROP, snapshot_reply, snapshot_fence};
 
 static uint32_t play(void *implementation, const void *descriptor, int start) {
     uint32_t (*original)(void *, const void *, int) =
@@ -61,6 +71,21 @@ static void fully_qualified_name(const void *state, int client) {
     fp_p5092_query(&lookup, &ops, state, client);
     pending_reply = NULL;
     pthread_mutex_unlock(&lookup_mutex);
+    if (reply.fence) {
+        static const char digits[] = "0123456789abcdef";
+        char text[FP_ENTRY_FENCE_TEXT_BYTES];
+        size_t i;
+        void (*create)(struct fp_native_string *, const char *, int) =
+            (void (*)(struct fp_native_string *, const char *, int))FP_STRING_CREATE_ASCII;
+        for (i = 0; i < FP_ENTRY_FENCE_HEX_BYTES; i++) {
+            text[i] = digits[(reply.counter >>
+                              ((FP_ENTRY_FENCE_HEX_BYTES - 1 - i) * FP_ENTRY_FENCE_HEX_BITS)) &
+                             FP_ENTRY_FENCE_HEX_MASK];
+        }
+        text[FP_ENTRY_FENCE_HEX_BYTES] = 0;
+        create(&reply.url, text, FP_STRING_ENCODING);
+        reply.ready = reply.url.storage && reply.url.value;
+    }
     /* Never invoke the DSI listener under the cache mutex. The local shared
      * string copy survives another track replacing the cached tuple. */
     if (reply.ready) {

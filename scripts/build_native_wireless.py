@@ -190,7 +190,15 @@ def verify_package(stage_count=9):
                      'com/luka/carplay/telephony/GatedPhoneListener.class',
                      'com/luka/carplay/telephony/GatedAddressBook.class',
                      'de/audi/app/combi/bap/app/phone/ServiceManagerPhone.class',
-                     'com/luka/carplay/rgd/GuidanceScene.class'):
+                     'com/luka/carplay/rgd/GuidanceScene.class',
+                     'com/luka/carplay/playback/P5092FilePlayer.class',
+                     'com/luka/carplay/playback/NativeEntrySource.class',
+                     'com/luka/carplay/playback/NativeEntrySource$Handle.class',
+                     'com/luka/carplay/playback/NativeEntrySource$Target.class',
+                     'de/audi/app/media/content/media/fileplayer/content/FilePlayerContent.class',
+                     'de/audi/app/media/content/media/fileplayer/content/FilePlayerContent$SessionPlayer.class',
+                     'de/audi/app/media/dsi/media/MediaDSIPlayerControllerImpl.class',
+                     'de/audi/app/media/dsi/media/MediaDSIPlayerListener.class'):
             if name not in jar.namelist():
                 raise ValueError('Packaged Java lacks a required bridge: ' + name)
         if 'com/luka/carplay/rgd/vc-text.bin' not in jar.namelist():

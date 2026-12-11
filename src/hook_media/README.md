@@ -27,6 +27,16 @@ process lifetime; there is no attempt to call firmware destructors during loader
 teardown. Startup diagnostics use the async logger and are drained before the
 constructor returns. IDs and URLs are not logged.
 
+`entry_protocol.h` defines a private HMI/preload counter-fence request in the
+FQN request namespace. Before submitting a URL, the Java entry source obtains
+the actual native entry counter as sixteen hex digits, with the original
+request ID and client echoed through the stock reply multiplexer. The fence
+works before any track wrapper exists. The extension refuses a native counter
+that has reached its reserved namespace; ordinary FQN lookups retain their
+existing ID/URL checks. The reply string uses the pinned stock ASCII-string
+constructor and is released after sending, outside the cache mutex. This is
+our extension, not a stock FilePlayer or AirPlay capability.
+
 Local checks, from the repository root:
 
 ```sh
@@ -57,7 +67,10 @@ retention outside the mutex. It doubles the file-check result, libc/locks/logger
 native string operations and final DSI listener. Real QNX file IO, loader behavior,
 thread scheduling, native string lifetime and Java delivery remain unverified.
 
+The Java entry source and pinned stock callback seams now live in
+`java_patch/com/luka/carplay/playback/`; raw ingress retains the original request
+owner before dispatch, and a pre-play counter fence rejects old same-URL entries.
 Remaining integration: review a complete MediaLauncher configuration replacement,
-preserve the originating Java session in entry/lookup callbacks, wire the player
+wire the player
 into Playback V2 and package the complete profile. The production capability still
 reports playback disallowed. This candidate alone does not enable playback or seek.

@@ -1,3 +1,4 @@
+import com.luka.carplay.playback.P5092FilePlayer;
 import de.audi.atip.audio.AudioConnection;
 import de.audi.atip.interapp.media.IMediaFilePlayerService;
 import de.audi.atip.interapp.media.IMediaFilePlayerSession;
@@ -39,6 +40,10 @@ public final class P5092FilePlayerTest
         check(listener == entry, "cancelled another entry observation");
         cancellations++;
         if (cancelFails) throw new IllegalStateException("fixture rejected cancellation");
+    }
+
+    public boolean isCurrent(P5092FilePlayer.EntryListener listener) {
+        return listener == entry;
     }
 
     public void open(IMediaFilePlayerSession session) {
