@@ -26,3 +26,7 @@ stock `dio_manager`, stores the monotonic receive time, and clears on
 invalidation or proxy retirement. The `vehicle_provider=gear_park` transition
 log reports the preceding Park interval's sample count and maximum gap
 between callbacks, including the callback ending that interval.
+It also records the original transmission-mode integer, DSI validity, presence
+and monotonic time on initial receipt or changes. Source retirement emits a
+`gear_summary` with total callbacks and maximum gap, including runs where no
+Park transition was observed. These diagnostics do not change permission logic.

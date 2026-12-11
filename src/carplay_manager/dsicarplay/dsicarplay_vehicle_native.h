@@ -49,6 +49,9 @@ struct wv_source {
     uint64_t epoch, deadline, park_max_gap_ms;
     unsigned active, notified, gear_notify_reported;
     unsigned park_samples;
+    uint64_t gear_samples, gear_at_ms, gear_max_gap_ms;
+    int gear_mode, gear_validity;
+    unsigned gear_reported, gear_present;
     struct cp_nav_diagnostic navigation_diagnostic;
 };
 /* The generated stub holds a native SvcTracked reference during dispatch.
@@ -198,8 +201,8 @@ static void wv_gear(void *self, const struct wd_shared *data, int validity) {
     /* Stock dio_manager requires validity 1 for the mid-frequency report. */
     uint64_t now = airplay_clock_now_ms();
     uint64_t observed_ms = value && validity == CM_VEHICLE_DSI_VALID ? now : 0;
-    unsigned parked =
-        observed_ms && wv_int(value, WV_DYNAMIC_GEAR_OFFSET) == CM_VEHICLE_DSI_GEAR_PARK;
+    int mode = value ? wv_int(value, WV_DYNAMIC_GEAR_OFFSET) : 0;
+    unsigned parked = observed_ms && mode == CM_VEHICLE_DSI_GEAR_PARK;
     struct cm_vehicle_raw_measurements *raw = &s->owner->d->vehicle.raw;
     unsigned valid = observed_ms != 0;
     if (raw->parked && now >= raw->park_observed_ms) {
@@ -208,13 +211,27 @@ static void wv_gear(void *self, const struct wd_shared *data, int validity) {
             s->park_max_gap_ms = gap_ms;
         }
     }
-    if (raw->park_valid != valid || raw->parked != parked) {
+    if (s->gear_samples && now >= s->gear_at_ms && now - s->gear_at_ms > s->gear_max_gap_ms) {
+        s->gear_max_gap_ms = now - s->gear_at_ms;
+    }
+    s->gear_samples++;
+    s->gear_at_ms = now;
+    if (raw->park_valid != valid || raw->parked != parked || !s->gear_reported ||
+        s->gear_mode != mode || s->gear_validity != validity ||
+        s->gear_present != (value != NULL)) {
         cp_log_printf("vehicle_provider=gear_park valid=%u parked=%u previous_park_samples=%u "
-                      "previous_park_max_gap_ms=%llu\n",
-                      valid, parked, s->park_samples, (unsigned long long)s->park_max_gap_ms);
+                      "previous_park_max_gap_ms=%llu present=%u dsi_validity=%d trans_mode=%d "
+                      "samples=%llu now_ms=%llu\n",
+                      valid, parked, s->park_samples, (unsigned long long)s->park_max_gap_ms,
+                      value != NULL, validity, mode, (unsigned long long)s->gear_samples,
+                      (unsigned long long)now);
         s->park_samples = 0;
         s->park_max_gap_ms = 0;
     }
+    s->gear_mode = mode;
+    s->gear_validity = validity;
+    s->gear_present = value != NULL;
+    s->gear_reported = 1;
     s->park_samples += parked;
     raw->park_valid = valid;
     raw->parked = parked;
@@ -326,6 +343,14 @@ static void wv_retire(struct wv_source *s) {
     struct wd_native *n = d->native;
     pthread_mutex_lock(&d->mutex);
     s->active = 0;
+    if (s->kind == CM_VEHICLE_SOURCE_DYNAMIC) {
+        cp_log_printf("vehicle_provider=gear_summary samples=%llu max_gap_ms=%llu "
+                      "last_trans_mode=%d last_dsi_validity=%d present=%u parked_samples=%u "
+                      "park_max_gap_ms=%llu\n",
+                      (unsigned long long)s->gear_samples, (unsigned long long)s->gear_max_gap_ms,
+                      s->gear_mode, s->gear_validity, s->gear_present, s->park_samples,
+                      (unsigned long long)s->park_max_gap_ms);
+    }
     cm_vehicle_provider_retire(&d->vehicle, s->kind, s->epoch);
     pthread_mutex_unlock(&d->mutex);
     void *interface = wv_interface(s);

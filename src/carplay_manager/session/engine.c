@@ -7,6 +7,39 @@
 static int reply(const struct cp_session_port *p, unsigned status) {
     return p->reply(p->context, status, NULL, NULL, 0);
 }
+static const char *data_kind_name(enum ap_setup_data_kind kind) {
+    switch (kind) {
+    case AP_SETUP_DATA_IAP:
+        return "iap";
+    case AP_SETUP_DATA_PLAYBACK:
+        return "playback";
+    case AP_SETUP_DATA_OVERLAY:
+        return "overlay";
+    case AP_SETUP_DATA_UNKNOWN:
+        return "unknown";
+    case AP_SETUP_DATA_MISSING:
+        return "missing";
+    default:
+        return "none";
+    }
+}
+static void data_setup_log(const struct cp_session *s, const struct ap_setup_descriptor *d) {
+    if (!d->type.integer || d->type.value != RX_STREAM_DATA) {
+        return;
+    }
+    /* This is the protocol class UUID, never the peer's instance/client UUID. */
+    int canonical =
+        d->client_uuid_valid && ap_setup_uuid_valid(d->client_uuid, d->client_uuid_size);
+    cp_log_printf("setup_data kind=%s playback_negotiated=%u client_type=%.*s "
+                  "channel_id_present=%u channel_id_integer=%u dedicated_present=%u "
+                  "dedicated_valid=%u dedicated_value=%llu\n",
+                  data_kind_name(ap_setup_data_kind(d)), s->playback.negotiated,
+                  canonical ? (int)d->client_uuid_size : (int)(sizeof("invalid") - 1),
+                  canonical ? (const char *)d->client_uuid : "invalid", d->channel_id.present,
+                  d->channel_id.integer, d->wants_dedicated_socket.present,
+                  d->wants_dedicated_socket.valid,
+                  (unsigned long long)d->wants_dedicated_socket.value);
+}
 static int record(struct cp_session *s, const struct cp_session_port *p,
                   const struct ap_http_request *q, uint64_t now) {
     /* Saved MMI USB exchange: session SETUP -> RECORD -> stream SETUP.
@@ -347,6 +380,7 @@ int cp_session_stream_setup(struct cp_session *s, const struct cp_session_port *
     s->setup.count = 0;
     for (unsigned i = 0; i < count; ++i) {
         const struct ap_setup_descriptor *d = &descriptors[i];
+        data_setup_log(s, d);
         struct setup_stream stream = {0};
         stream.type = d->type.value;
         /* Playback V2 is a stream-130 subtype of its own: duplicates are
