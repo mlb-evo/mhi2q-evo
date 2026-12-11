@@ -59,6 +59,9 @@ struct cp_session_port {
     struct cp_setup_result (*stream_open)(void *, const struct ap_setup_descriptor *,
                                           struct setup_stream *);
     uint64_t data_stream_id;
+    /* Independent settings data socket. Open must bind before returning 200. */
+    unsigned (*settings_open)(void *, const struct ap_setup_descriptor *, struct setup_stream *);
+    void (*settings_close)(void *);
     /* Playback V2 receiver-side player; NULL answers its messages 503. */
     const struct cp_playback_player *player;
     void (*stream_accepted)(void *, const struct setup_stream *);

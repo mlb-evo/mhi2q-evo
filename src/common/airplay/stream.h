@@ -41,6 +41,8 @@ enum receiver_stream_type {
 #define RX_DATA_CLIENT_TYPE_UUID "E9459FD0-BCAD-4C45-820F-1E72447EF2F2"
 /* PlayPort/xcertplay type130 SETUP response stream identifier. */
 #define RX_DATA_STREAM_ID 1u
+#define RX_SETTINGS_CLIENT_TYPE_UUID "BB493F61-A6B8-4769-8D74-80C23A9F71C4"
+#define RX_SETTINGS_STREAM_ID 2u
 /* Type130 remote-control client classes (iOS 27 static RE; DiPlay reports
  * the same values against the Xcode 27 CarPlay Simulator). Playback V2 has
  * no data socket; overlay UI is classified but not implemented. */

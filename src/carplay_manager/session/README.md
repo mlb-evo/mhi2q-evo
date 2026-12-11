@@ -296,8 +296,34 @@ The final listener is doubled, so actual DSI serialization and Java delivery
 are still outside this check. Host lookup tests run with AddressSanitizer and
 UBSan as part of `sh scripts/test_p5092_fileplayer.sh`.
 
+WLAN implements the independent BB493F61 settings data stream alongside
+its iAP tunnel. It gets streamID 2 and a separately bound peer-checked TCP
+listener on port 42113, admitted only after `videoPlayback` negotiation.
+The settings channel derives its own read/write keys from its seed, using
+`DataStream-Salt<decimal seed>` and the existing input/output HKDF labels;
+exposed seeds stay reserved across failed setup and channel closure.
+
+The framing and acknowledgement contract follows DiPlay's
+`VideoSettingsChannel.kt`: authenticated ChaCha records carry packages with
+32-byte headers; a complete `sync` gets an empty `rply` echoing its eight
+sequence bytes. Package bodies are consumed without retention or side effects,
+with an 8 MiB bound. Authentication failures, queue overflow, EOF and selective
+TEARDOWN close only this channel, clear keys and leave iAP intact. Outbound
+replies use a bounded queue and nonblocking partial writes. No message bodies
+or keys are logged. The settings listener is covered by the reviewed PF
+profiles. USB currently has no corresponding pair-verify key source and is
+not claimed to support this socket.
+
+`sh scripts/test_airplay.sh` includes independent Python-cryptography wire
+vectors, fragmented records/packages, sequence echo, invalid sizes and tags,
+output refusal and counter exhaustion. The shared engine test covers a mixed
+iAP/settings SETUP and audio-failure rollback. The synthetic iPhone in
+`tests/wireless_receiver_test.py` also tests the actual encrypted socket,
+repeated setup, seed reuse, selective TEARDOWN and continued iAP activity.
+These are host checks; phone/P5092 validation is still required.
+
 Not implemented: the Cinemo player, `setVideoPlaybackAllowed` events,
-overlay UI and the BB493F61 settings data stream,
+overlay UI, the USB settings transport,
 `featuresEx`/`playbackCapabilities`, feature bit 35 and TLS-PSK, and reply
 bodies (`playbackInfo` shapes are unconfirmed). Nothing here was run on a
 phone or on P5092.

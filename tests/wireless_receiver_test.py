@@ -286,6 +286,59 @@ def network_mfi(c):
     decrypt=Cipher(algorithms.AES(key),modes.CTR(iv)).decryptor();signature=decrypt.update(sealed)+decrypt.finalize()
     serialization.load_der_public_key(cert).verify(signature,accessory+pub,padding.PKCS1v15(),hashes.SHA1())
 
+def network_video_settings(c, shared, setup, fixed):
+    # Independent peer implementation of the DiPlay settings exchange.
+    stream = {'type': 130, 'clientTypeUUID': 'BB493F61-A6B8-4769-8D74-80C23A9F71C4',
+              'clientUUID': '01234567-89AB-CDEF-0123-456789ABCDEF',
+              'channelID': 'CarPlayVideo Settings App', 'wantsDedicatedSocket': True,
+              'seed': 1000, 'streamConnectionID': 1001}
+    setup([dict(stream, seed=True)], 400)
+    setup([dict(stream, seed=2**64-1)], 400)  # Cannot restart the iAP key epoch.
+    reply = setup([stream])['streams'][0]
+    assert reply == {'type': 130, 'streamID': 2, 'dataPort': reply['dataPort'],
+                     'streamConnectionID': 1001}, reply
+    if fixed: assert reply['dataPort'] == 42113
+    setup([dict(stream, seed=1002)], 455)
+    with socket.create_connection(('127.0.0.1', reply['dataPort']), timeout=5) as channel:
+        write = derive(shared, 'DataStream-Salt1000', 'DataStream-Output-Encryption-Key')
+        read = derive(shared, 'DataStream-Salt1000', 'DataStream-Input-Encryption-Key')
+        counter = 0
+        def sync(seq, response_counter):
+            nonlocal counter
+            body = b'PRIVATE-VIDEO-SETTINGS-BODY'
+            packet = ((32+len(body)).to_bytes(4, 'big') + b'sync' + bytes(8) +
+                      bytes.fromhex('11223344') + seq + bytes(4) + body)
+            wire = b''
+            for part in (packet[:17], packet[17:]):
+                aad = len(part).to_bytes(2, 'little')
+                wire += aad + ChaCha20Poly1305(write).encrypt(nonce(counter), part, aad)
+                counter += 1
+            for at in range(0, len(wire), 7): channel.sendall(wire[at:at+7])
+            answer = b''
+            while len(answer) < 50:
+                part = channel.recv(50-len(answer))
+                assert part, answer
+                answer += part
+            assert answer[:2] == b'\x20\x00'
+            plain = ChaCha20Poly1305(read).decrypt(nonce(response_counter), answer[2:], answer[:2])
+            assert plain == b'\x00\x00\x00\x20rply' + bytes(12) + seq + bytes(4), plain
+        sync(bytes.fromhex('fedcba9876543210'), 0)
+        # Batch validation must not close settings on a later invalid selector.
+        selectors = [{'type':130, 'streamID':2}, {'type':130, 'streamID':9999}]
+        c.request('TEARDOWN', 'rtsp://receiver', plistlib.dumps({'streams':selectors}, fmt=plistlib.FMT_BINARY), 400)
+        sync(bytes.fromhex('0123456789abcdef'), 1)
+        c.request('TEARDOWN', 'rtsp://receiver', plistlib.dumps({'streams':[{'type':130, 'streamID':2}]}, fmt=plistlib.FMT_BINARY))
+        assert channel.recv(1) == b''
+    # Closed stream ID is idempotent and its exposed key cannot restart.
+    c.request('TEARDOWN', 'rtsp://receiver', plistlib.dumps({'streams':[{'type':130, 'streamID':2}]}, fmt=plistlib.FMT_BINARY))
+    setup([stream], 400)
+    reply = setup([dict(stream, seed=1002)])['streams'][0]
+    with socket.create_connection(('127.0.0.1', reply['dataPort']), timeout=5) as channel:
+        channel.sendall(b'\x20\x00' + bytes(48))  # Authentication failure is isolated.
+        assert channel.recv(1) == b''
+    c.request('OPTIONS', '*')
+    print('Video settings: dedicated socket, encrypted sync/rply, selective teardown and iAP isolation PASS')
+
 def network_application(c,event,data,shared,seed_number,identity,private,attempt):
     key=derive(shared,'DataStream-Salt'+str(seed_number),'DataStream-Output-Encryption-Key')
     counter=0;phone_seq=254;accessory_seq=99
@@ -544,7 +597,7 @@ Path(__file__).with_suffix('.apv').write_bytes(out)
                                 {'streams': [{'type': 103, 'audioType': 'media',
                                               'audioFormat': 0x800000, 'dataPort': 12345,
                                               'controlPort': 12346}]}, fmt=plistlib.FMT_BINARY), 400)
-                        setup=plistlib.loads(c.request('SETUP','rtsp://receiver',plistlib.dumps({'name':'PRIVATE-SESSION-NAME', 'features':(['iAPChannel', 'altScreen', 'viewAreas', 'mainBuffered'] if attempt == 1 else 7), 'requestedFeatures':['iAPChannel','PRIVATE-UNKNOWN-FEATURE','mainBuffered',{'private':'PRIVATE-FEATURE-OBJECT'}], 'ekey':b'PRIVATE-SETUP-KEY'},fmt=plistlib.FMT_BINARY)))
+                        setup=plistlib.loads(c.request('SETUP','rtsp://receiver',plistlib.dumps({'name':'PRIVATE-SESSION-NAME', 'features':(['iAPChannel', 'altScreen', 'viewAreas', 'mainBuffered', 'videoPlayback'] if attempt == 1 else (['videoPlayback'] if fixed else 7)), 'requestedFeatures':['iAPChannel','PRIVATE-UNKNOWN-FEATURE','mainBuffered',{'private':'PRIVATE-FEATURE-OBJECT'}], 'ekey':b'PRIVATE-SETUP-KEY'},fmt=plistlib.FMT_BINARY)))
                         assert ('altScreen' in setup['enabledFeatures'])==cluster
                         assert ('viewAreas' in setup['enabledFeatures']) == (cluster and attempt == 1)
                         assert setup['enabledFeatures'].count('mainBuffered') == (1 if attempt == 1 else 0)
@@ -796,6 +849,8 @@ Path(__file__).with_suffix('.apv').write_bytes(out)
                             stream_setup([{'type':110,'streamConnectionID':23}],400)
                         if fixed:assert data_answer['dataPort']==42102,setup
                         data=socket.create_connection(('127.0.0.1',data_answer['dataPort']),timeout=5)
+                        if attempt == 1 or fixed:
+                            network_video_settings(c, shared, stream_setup, fixed)
                         audio_integration(c, shared, root/f'run{attempt}.log', fixed, mdns_break=mdns_break)
                         finish_application = network_application(c,event,data,shared,seed_number,identity,private,attempt)
                         if video:
@@ -985,13 +1040,13 @@ Path(__file__).with_suffix('.apv').write_bytes(out)
                 assert 'session_array stage=setup field=requestedFeatures present=1 valid=1 count=4' in text,text
                 assert 'session_feature stage=setup field=requestedFeatures name=iAPChannel count=1' in text,text
                 assert 'session_feature_other stage=setup field=requestedFeatures unknown=1 invalid=1' in text,text
-                assert ('session_number stage=setup field=features present=1 uint=0 value=0' if attempt == 1 else 'session_number stage=setup field=features present=1 uint=1 value=7') in text,text
+                assert ('session_number stage=setup field=features present=1 uint=0 value=0' if attempt == 1 or fixed else 'session_number stage=setup field=features present=1 uint=1 value=7') in text,text
                 assert 'session_transport stage=record' in text and 'session_transport stage=teardown' in text,text
                 transport=re.search(r'session_transport stage=teardown .*event_rx_bytes=(\d+) event_tx_bytes=(\d+)',text)
                 assert transport and all(int(n)>0 for n in transport.groups()),text
                 assert 'session_plist stage=teardown dictionary=1 fields='+('2' if attempt else '0') in text,text
                 if attempt:assert 'session_number stage=teardown field=reason present=1 uint=1 value=5' in text,text
-                for secret in ('PRIVATE-SESSION-NAME', 'PRIVATE-SETUP-KEY', 'PRIVATE-TEARDOWN', 'PRIVATE-UNKNOWN-FEATURE', 'PRIVATE-FEATURE-OBJECT'):
+                for secret in ('PRIVATE-SESSION-NAME', 'PRIVATE-SETUP-KEY', 'PRIVATE-TEARDOWN', 'PRIVATE-UNKNOWN-FEATURE', 'PRIVATE-FEATURE-OBJECT', 'PRIVATE-VIDEO-SETTINGS-BODY'):
                     assert secret not in text,text
                 assert 'audio_format_candidate=LPCM rate=48000 channels=2 bits=16' in text,text
                 assert 'PRIVATE-AUDIO-KEY' not in text,text

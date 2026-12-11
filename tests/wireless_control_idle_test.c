@@ -66,6 +66,7 @@ int main(void) {
     r->token = token;
     r->control.fd = r->event.fd = r->listener = -1;
     r->event_listener = r->data_listener = r->data_fd = r->timing_fd = -1;
+    r->settings_listener = r->settings_fd = -1;
     r->core.screen[0].owner = r->core.screen[1].owner = -1;
     r->audio_service.fd = -1;
     bt_handoff_child_init(&r->handoff_child);

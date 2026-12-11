@@ -11,6 +11,8 @@ static const char *data_kind_name(enum ap_setup_data_kind kind) {
     switch (kind) {
     case AP_SETUP_DATA_IAP:
         return "iap";
+    case AP_SETUP_DATA_SETTINGS:
+        return "settings";
     case AP_SETUP_DATA_PLAYBACK:
         return "playback";
     case AP_SETUP_DATA_OVERLAY:
@@ -76,7 +78,11 @@ struct stream_call {
 };
 /* Playback V2 control sessions take lanes after every transport lane; the
  * last one stands for any issued and already closed streamID. Local. */
-enum { PLAYBACK_LANE = 1024, PLAYBACK_CLOSED_LANE = PLAYBACK_LANE + CP_PLAYBACK_STREAMS };
+enum {
+    SETTINGS_LANE = 1023,
+    PLAYBACK_LANE = 1024,
+    PLAYBACK_CLOSED_LANE = PLAYBACK_LANE + CP_PLAYBACK_STREAMS
+};
 static int playback_lane(const struct cp_session *s, const struct cp_stream_selector *selector) {
     if (!s->playback.negotiated || !selector->stream_id_present ||
         selector->stream_id < CP_PLAYBACK_FIRST_STREAM_ID) {
@@ -91,6 +97,10 @@ static int playback_lane(const struct cp_session *s, const struct cp_stream_sele
 static int lane_of(void *context, const struct cp_stream_selector *selector) {
     const struct stream_call *call = context;
     const struct cp_session_port *p = call->port;
+    if (selector->stream_id_present && selector->stream_id == RX_SETTINGS_STREAM_ID) {
+        return selector->type == RX_STREAM_DATA && call->session->settings.known ? SETTINGS_LANE
+                                                                                 : -3;
+    }
     int playback = playback_lane(call->session, selector);
     if (playback != -1) {
         return playback;
@@ -117,6 +127,10 @@ static int lane_of(void *context, const struct cp_stream_selector *selector) {
 }
 static uint64_t lane_identity(void *context, int lane, uint64_t type, unsigned *known) {
     const struct stream_call *c = context;
+    if (lane == SETTINGS_LANE) {
+        *known = c->session->settings.id_present;
+        return c->session->settings.id;
+    }
     if (lane >= PLAYBACK_LANE) {
         /* A control session has no streamConnectionID to match. */
         *known = 0;
@@ -138,6 +152,14 @@ static uint64_t lane_identity(void *context, int lane, uint64_t type, unsigned *
 static unsigned lane_close(void *context, int lane, uint64_t type) {
     const struct stream_call *c = context;
     const struct cp_session_port *p = c->port;
+    if (lane == SETTINGS_LANE) {
+        unsigned active = c->session->settings.opened;
+        if (p->settings_close) {
+            p->settings_close(p->owner);
+        }
+        c->session->settings.opened = 0;
+        return active;
+    }
     if (lane >= PLAYBACK_LANE) {
         /* Only this control session ends: never the iAP2 tunnel, audio,
          * screens or the session. */
@@ -343,7 +365,12 @@ static enum cp_setup_readiness audio_readiness(const struct cp_session_port *p, 
 static void setup_rollback(struct cp_session *s, const struct cp_session_port *p) {
     for (unsigned i = 0; i < s->setup.count; ++i) {
         const struct cp_stream_entry *e = stream_entry(p, s->setup.types[i]);
-        if (s->setup.control_ids[i]) {
+        if (s->setup.control_ids[i] == RX_SETTINGS_STREAM_ID) {
+            if (p->settings_close) {
+                p->settings_close(p->owner);
+            }
+            s->settings.opened = 0;
+        } else if (s->setup.control_ids[i]) {
             (void)cp_playback_close(&s->playback, s->setup.control_ids[i]);
             cp_log_printf("playback_stream=closed stream_id=%llu reason=setup_rollback\n",
                           (unsigned long long)s->setup.control_ids[i]);
@@ -386,8 +413,9 @@ int cp_session_stream_setup(struct cp_session *s, const struct cp_session_port *
         /* Playback V2 is a stream-130 subtype of its own: duplicates are
          * per clientUUID (the registry), never per numeric type. */
         int playback = s->playback.negotiated && ap_setup_data_kind(d) == AP_SETUP_DATA_PLAYBACK;
+        int settings = ap_setup_data_kind(d) == AP_SETUP_DATA_SETTINGS;
         unsigned duplicate = 0;
-        for (unsigned j = 0; j < accepted && !playback; ++j) {
+        for (unsigned j = 0; j < accepted && !playback && !settings; ++j) {
             if (!s->setup.control_ids[j] && d->type.value == s->setup.types[j] &&
                 ap_setup_normalized_role(d->role) == accepted_roles[j]) {
                 duplicate = 1;
@@ -395,6 +423,35 @@ int cp_session_stream_setup(struct cp_session *s, const struct cp_session_port *
         }
         if (duplicate) {
             error = AP_HTTP_RESPONSE_INVALID_STATE;
+            continue;
+        }
+        if (settings) {
+            unsigned status = !s->playback.negotiated || !p->settings_open
+                                  ? AP_HTTP_RESPONSE_UNSUPPORTED_TRANSPORT
+                              : s->settings.opened ? AP_HTTP_RESPONSE_INVALID_STATE
+                                                   : p->settings_open(p->owner, d, &stream);
+            if (status != AP_HTTP_RESPONSE_OK) {
+                error = status;
+                cp_log_printf("settings_stream=rejected status=%u\n", status);
+                continue;
+            }
+            s->settings.opened = s->settings.known = 1;
+            s->settings.id_present = stream.connection_id_present;
+            s->settings.id = stream.id;
+            accepted_roles[accepted] = ap_setup_normalized_role(d->role);
+            s->setup.types[accepted] = RX_STREAM_DATA;
+            s->setup.ids[accepted] = stream.id;
+            s->setup.generations[accepted] = 0;
+            s->setup.audio_lanes[accepted] = 0;
+            s->setup.control_ids[accepted] = RX_SETTINGS_STREAM_ID;
+            s->setup.count = accepted + 1;
+            int item = cp_setup_reply_item(
+                p->writer, &stream, CP_SETUP_REPLY_STREAM_ID | CP_SETUP_REPLY_CONNECTION_ID_PRESENT,
+                RX_SETTINGS_STREAM_ID);
+            invalid |= item < 0;
+            items[accepted++] = item < 0 ? 0 : (unsigned)item;
+            cp_log_printf("settings_stream=opened stream_id=%u data_port=%u\n",
+                          RX_SETTINGS_STREAM_ID, stream.data_port);
             continue;
         }
         if (playback) {

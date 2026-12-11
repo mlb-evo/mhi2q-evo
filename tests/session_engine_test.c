@@ -5,6 +5,7 @@
 #include <string.h>
 #include "fixtures/airplay-session.inc"
 #include "fixtures/airplay-playback.inc"
+#include "fixtures/airplay-settings.inc"
 struct fake {
     char trace[64];
     unsigned used, status[8], replies, closes, lanes_closed, closed;
@@ -231,7 +232,7 @@ static void test_stream_setup(void) {
  * the tunnel answers streamID 1 with a dataPort). */
 struct playback_fake {
     struct setup_fake setup;
-    unsigned tunnel_opened, tunnel_closed;
+    unsigned tunnel_opened, tunnel_closed, settings_opened, settings_closed;
 };
 static struct cp_setup_result tunnel_open(void *context, const struct ap_setup_descriptor *d,
                                           struct setup_stream *stream) {
@@ -264,6 +265,20 @@ static unsigned player_message(void *context, uint64_t stream_id,
     ++player_calls;
     return 200;
 }
+static unsigned fake_settings_open(void *owner, const struct ap_setup_descriptor *d,
+                                   struct setup_stream *stream) {
+    struct playback_fake *f = owner;
+    assert(ap_setup_data_kind(d) == AP_SETUP_DATA_SETTINGS);
+    ++f->settings_opened;
+    stream->type = 130;
+    stream->data_port = 7132;
+    stream->connection_id_present = d->id.present;
+    stream->id = d->id.value;
+    return 200;
+}
+static void fake_settings_close(void *owner) {
+    ++((struct playback_fake *)owner)->settings_closed;
+}
 static struct cp_session_port tunnel_port(struct playback_fake *f) {
     struct cp_session_port p = port(&f->setup.base);
     p.context = p.owner = f;
@@ -274,6 +289,8 @@ static struct cp_session_port tunnel_port(struct playback_fake *f) {
     p.setup_capacity = 8;
     p.stream_open = tunnel_open;
     p.data_stream_id = 1;
+    p.settings_open = fake_settings_open;
+    p.settings_close = fake_settings_close;
     return p;
 }
 static unsigned playback_setup_vector(struct cp_session *s, struct playback_fake *f,
@@ -408,6 +425,38 @@ static void test_playback(void) {
     s.playback.negotiated = 1;
     cp_session_release(&s, CP_PHASE_DISCONNECT);
     assert(!s.playback.negotiated && !s.playback.issued && cp_playback_find(&s.playback, 3) == -2);
+}
+static void test_settings(void) {
+    struct cp_session s;
+    struct playback_fake f = {0};
+    cp_session_init(&s);
+    s.lifetime.phase = CP_PHASE_SESSION;
+    s.playback.negotiated = 1;
+    f.setup.base.authorised = 1;
+    assert(playback_setup_vector(&s, &f, settings_with_tunnel, sizeof(settings_with_tunnel)));
+    assert(f.settings_opened == 1 && f.tunnel_opened == 1 && s.settings.opened);
+    reply_item(0, 4, 2, 7132);
+    reply_item(1, 3, 1, 7130);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            settings_teardown_bad_id, sizeof(settings_teardown_bad_id),
+                            NULL) == 400);
+    assert(s.settings.opened && !f.settings_closed);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            settings_teardown, sizeof(settings_teardown), NULL) == 200);
+    assert(!s.settings.opened && s.settings.known && !f.tunnel_closed);
+    cp_session_release(&s, CP_PHASE_DISCONNECT);
+    assert(!s.settings.known);
+    memset(&f, 0, sizeof(f));
+    memset(audio_lanes, 0, sizeof(audio_lanes));
+    cp_session_init(&s);
+    s.lifetime.phase = CP_PHASE_SESSION;
+    s.playback.negotiated = 1;
+    assert(playback_setup_vector(&s, &f, settings_with_audio, sizeof(settings_with_audio)));
+    assert(s.setup.active && s.setup.control_ids[0] == 2 && s.settings.opened);
+    lanes_become(CP_SETUP_FAILED);
+    struct cp_session_port p = tunnel_port(&f);
+    assert(cp_session_stream_setup_complete(&s, &p));
+    assert(!s.settings.opened && f.settings_closed == 1 && !f.tunnel_closed);
 }
 struct event_fake {
     unsigned char out[8192];
@@ -705,6 +754,7 @@ int main(void) {
     assert(!cp_session_command(&s, &p, &q, NULL));
     test_stream_setup();
     test_playback();
+    test_settings();
     test_input_batch();
     test_event_scheduler();
     return 0;

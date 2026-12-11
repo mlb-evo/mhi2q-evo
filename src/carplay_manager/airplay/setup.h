@@ -58,6 +58,7 @@ enum ap_setup_data_kind {
     AP_SETUP_DATA_NONE,    /* not a valid type-130 entry */
     AP_SETUP_DATA_MISSING, /* type 130 without a string clientTypeUUID */
     AP_SETUP_DATA_IAP,
+    AP_SETUP_DATA_SETTINGS,
     AP_SETUP_DATA_PLAYBACK,
     AP_SETUP_DATA_OVERLAY,
     AP_SETUP_DATA_UNKNOWN

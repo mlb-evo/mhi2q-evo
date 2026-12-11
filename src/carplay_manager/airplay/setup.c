@@ -193,6 +193,9 @@ enum ap_setup_data_kind ap_setup_data_kind(const struct ap_setup_descriptor *d) 
     if (ap_setup_uuid_equal(d->client_uuid, d->client_uuid_size, RX_OVERLAY_CLIENT_TYPE_UUID)) {
         return AP_SETUP_DATA_OVERLAY;
     }
+    if (ap_setup_uuid_equal(d->client_uuid, d->client_uuid_size, RX_SETTINGS_CLIENT_TYPE_UUID)) {
+        return AP_SETUP_DATA_SETTINGS;
+    }
     return AP_SETUP_DATA_UNKNOWN;
 }
 static int optional_integer(const struct ap_setup_number *n) {

@@ -8,3 +8,4 @@ src/carplay_manager/airplay/pairing/pair_store.c
 src/carplay_manager/airplay/plist.c
 src/carplay_manager/airplay/clock.c
 src/carplay_manager/airplay/setup.c
+src/carplay_manager/airplay/video_settings.c

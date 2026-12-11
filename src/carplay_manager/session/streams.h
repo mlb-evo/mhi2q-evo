@@ -75,7 +75,7 @@ struct cp_setup_pending {
     unsigned audio_lanes[CP_SETUP_PENDING_STREAMS];
     uint64_t generations[CP_SETUP_PENDING_STREAMS];
     uint64_t types[CP_SETUP_PENDING_STREAMS], ids[CP_SETUP_PENDING_STREAMS];
-    /* Playback V2 streamID of an entry, 0 for transport-owned streams. */
+    /* Playback V2 streamID, settings streamID 2, or 0 for other transport streams. */
     uint64_t control_ids[CP_SETUP_PENDING_STREAMS];
     size_t reply_size;
     unsigned char reply[CP_SETUP_REPLY_BYTES];
@@ -100,7 +100,7 @@ void cp_stream_ids_clear(struct cp_stream_ids *);
  * protocol limits. */
 enum { CP_PLAYBACK_STREAMS = 4, CP_PLAYBACK_ISSUE_LIMIT = 64 };
 /* First streamID issued: a local namespace kept above the iAP2 tunnel's
- * RX_DATA_STREAM_ID (DiPlay reports the same choice). IDs are never reused
+ * RX_DATA_STREAM_ID and settings streamID 2 (as in DiPlay). IDs are never reused
  * within a session, so a stale ID is distinguishable from a foreign one. */
 #define CP_PLAYBACK_FIRST_STREAM_ID 3u
 struct cp_playback_stream {

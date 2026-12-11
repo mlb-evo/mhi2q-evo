@@ -14,11 +14,11 @@ END = b'# END WCP diagnostic listeners\n'
 
 
 def ports():
-    values = dict(re.findall(r'^#define WCP_(CONTROL|EVENT|DATA|TIMING|VIDEO|CLUSTER|AUDIO100_DATA|AUDIO100_CONTROL|AUDIO101_DATA|AUDIO101_CONTROL|AUDIO102_DATA|AUDIO102_CONTROL|AUDIO103_DATA)_PORT ([0-9]+)$', PORTS.read_text(), re.M))
-    if set(values) != {'CONTROL', 'EVENT', 'DATA', 'TIMING', 'VIDEO', 'CLUSTER', 'AUDIO100_DATA', 'AUDIO100_CONTROL', 'AUDIO101_DATA', 'AUDIO101_CONTROL', 'AUDIO102_DATA', 'AUDIO102_CONTROL', 'AUDIO103_DATA'}:
+    values = dict(re.findall(r'^#define WCP_(CONTROL|EVENT|DATA|TIMING|VIDEO|CLUSTER|AUDIO100_DATA|AUDIO100_CONTROL|AUDIO101_DATA|AUDIO101_CONTROL|AUDIO102_DATA|AUDIO102_CONTROL|AUDIO103_DATA|SETTINGS)_PORT ([0-9]+)$', PORTS.read_text(), re.M))
+    if set(values) != {'CONTROL', 'EVENT', 'DATA', 'TIMING', 'VIDEO', 'CLUSTER', 'AUDIO100_DATA', 'AUDIO100_CONTROL', 'AUDIO101_DATA', 'AUDIO101_CONTROL', 'AUDIO102_DATA', 'AUDIO102_CONTROL', 'AUDIO103_DATA', 'SETTINGS'}:
         raise ValueError('Invalid diagnostic port definitions')
     values = {key: int(value) for key, value in values.items()}
-    if len(set(values.values())) != 13 or any(not 1024 <= v < 49152 for v in values.values()):
+    if len(set(values.values())) != 14 or any(not 1024 <= v < 49152 for v in values.values()):
         raise ValueError('Diagnostic ports must be distinct, unprivileged and non-ephemeral')
     return values
 
@@ -47,7 +47,7 @@ def rules():
     p = ports()
     usb = wired_ports()
     extra = ', ' + ', '.join(map(str, extra_audio_ports()))
-    tcp = ', '.join(str(p[k]) for k in ('CONTROL', 'EVENT', 'DATA', 'VIDEO', 'CLUSTER', 'AUDIO103_DATA'))
+    tcp = ', '.join(str(p[k]) for k in ('CONTROL', 'EVENT', 'DATA', 'VIDEO', 'CLUSTER', 'AUDIO103_DATA', 'SETTINGS'))
     udp = ', '.join(str(p[k]) for k in ('TIMING', 'AUDIO100_DATA', 'AUDIO100_CONTROL', 'AUDIO101_DATA',
                                          'AUDIO101_CONTROL', 'AUDIO102_DATA', 'AUDIO102_CONTROL'))
     wired_udp = ', '.join(str(usb[key]) for key in ('AUDIO_MAIN_DATA', 'AUDIO_MAIN_CONTROL',

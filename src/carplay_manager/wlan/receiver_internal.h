@@ -20,6 +20,7 @@
 #include "../airplay/pairing/pair_setup.h"
 #include "../airplay/pairing/pair_verify.h"
 #include "iap2_tunnel_rx.h"
+#include "../airplay/video_settings.h"
 #include "../../common/mfi/mfi_auth_job.h"
 #include "mfi_sap_child.h"
 #include "bluetooth_handoff_child.h"
@@ -36,6 +37,8 @@
 #include <netinet/in.h>
 #include "../input/knob_protocol.h"
 #define RX_SETUP_STREAM_LIMIT 8u
+/* Bound work per tick and leave room for replies to a completed 64 KiB record. */
+#define RX_SETTINGS_READ_BYTES 4096u
 /* Internal storage slots, independent of wire stream type values. */
 enum audio_slot {
     RX_AUDIO_MAIN = WAI_MAIN,
@@ -82,6 +85,12 @@ struct receiver {
     struct pair_verify_session verify;
     struct cp_channel control, event;
     struct iap2_tunnel_rx tunnel;
+    struct ap_video_settings settings;
+    /* Local bounded reply queue; independent of control, event and iAP. */
+    unsigned char settings_tx[2 * AP_RECORD_MAX_BYTES];
+    size_t settings_tx_used, settings_tx_sent;
+    int settings_listener, settings_fd;
+    unsigned settings_port;
     struct bp_writer writer;
     struct airplay_clock feedback_clock;
     uint64_t timing_request_at;
