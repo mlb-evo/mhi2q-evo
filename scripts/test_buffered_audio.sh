@@ -42,7 +42,8 @@ objects = [
     {'rate': 2.0},
     {'streams': [{'type': 102}]},
     {'streams': [{'type': 103}]},
-    {'streams': [dict(setup, packetFormatAPAP=False)]},
+    # Non-default metadata on a reopened RTP lane (synthetic mode value).
+    {'streams': [dict(setup, packetFormatAPAP=False, audioMode='PRIVATE-BUFFERED-MODE\n')]},
     {'streams': [{'type': 103}]},
     # Media handover on the shared WLAN lane (car log 2026-12-03): the phone
     # sets up the next media stream before it tears down the current one.
@@ -68,3 +69,4 @@ grep -q 'buffered_setup accepted=aac_lc_48000_stereo packet_format=apap ' "$work
 grep -q 'buffered_setup accepted=aac_lc_48000_stereo packet_format=rtp ' "$work/receiver.log"
 grep -q 'audio_state lane=2 type=103 .*reason=media_handover' "$work/receiver.log"
 grep -q 'audio_state lane=2 type=102 .*reason=media_handover' "$work/receiver.log"
+! grep -q 'PRIVATE-BUFFERED-MODE' "$work/receiver.log"

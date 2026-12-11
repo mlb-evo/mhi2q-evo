@@ -699,7 +699,7 @@ Path(__file__).with_suffix('.apv').write_bytes(out)
                             assert 'buffered_setup_field audioFormatIndex result=missing type=absent' in audio_log
                             if attempt == 1:
                                 for diagnostic in (
-                                    'shk=ok shk_bytes=32 audioMode=other mode_ok=0',
+                                    'shk=ok shk_bytes=32 audioMode=other mode_ok=1',
                                     'audioFormatIndex result=invalid_type type=boolean value=1 expected=23',
                                     'packetFormatAPAP result=ok type=boolean value=0 expected=1',
                                     'spf result=ok type=integer value=1024 expected=1024',

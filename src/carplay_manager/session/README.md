@@ -56,8 +56,11 @@ session cleanup. No platform-port signature changes are needed.
 
 `buffered_setup.*` (`cp_buffered_setup_profile_matches`) is the one type-103
 SETUP admission profile: AAC index/format, APAP, frame size, optional sample
-rate/ports/isMedia/ct, `audioType=media`, a 32-byte `shk` and absent or default
-`audioMode`, gated by the session's negotiated `mainBuffered`. A mismatch logs
+rate/ports/isMedia/ct, `audioType=media`, a 32-byte `shk` and an optional string
+`audioMode`, gated by the session's negotiated `mainBuffered`. As in DiPlay,
+`audioMode` values do not restrict codec admission; a non-string value is still
+malformed. The captured non-default value is unknown: diagnostics report it as
+`other` without logging peer-controlled text. A mismatch logs
 `buffered_setup rejected=profile` and one `buffered_setup_field` line per
 numeric field, never key bytes. Expected values come from wireless captures;
 both WLAN and USB admit on it. Adapters keep stream identity, listener and lane opening.
