@@ -23,6 +23,8 @@ public final class P5092FilePlayer {
     public interface EntrySource {
         void play(IMediaFileSessionPlayer player, String url, EntryListener listener);
         void cancel(EntryListener listener);
+        /** Refresh deferred submission; true only after a URL was submitted. */
+        boolean refresh(EntryListener listener);
         boolean isCurrent(EntryListener listener);
     }
 
@@ -116,6 +118,7 @@ public final class P5092FilePlayer {
         if (!permission.allowed() || (current != null && (current.closing || !audio.current(current)))) { stop(); return; }
         if (current == null) { releaseOutput(); return; }
         current.startIfReady();
+        if (current.entry != null) entries.refresh(current.entry);
         if (current.started && current.entry != null && (!current.entry.valid
                 || (current.entry.target != null && !entries.isCurrent(current.entry)))) {
             if (current.seekableState()) failed = true;
@@ -172,8 +175,10 @@ public final class P5092FilePlayer {
                 service.open(session);
             } else if (session.player != null) {
                 if (!session.started) session.startIfReady();
-                else if (play) session.player.resume();
-                else session.player.pause();
+                else if (entries.refresh(session.entry)) {
+                    if (play) session.player.resume();
+                    else session.player.pause();
+                }
             }
         } catch (RuntimeException failure) {
             stop();

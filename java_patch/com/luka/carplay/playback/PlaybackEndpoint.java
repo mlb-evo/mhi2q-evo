@@ -247,7 +247,7 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
             } else if (request.opcode == PlaybackWire.PLAY || request.opcode == PlaybackWire.PAUSE) {
                 boolean play = request.opcode == PlaybackWire.PLAY;
                 if (!player.setPlaying(play)) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
-                else if (play) playDeadline = now + CLOSE_TIMEOUT_MS;
+                else playDeadline = play ? now + CLOSE_TIMEOUT_MS : 0;
             } else if (request.opcode == PlaybackWire.REQUEST_UI) {
                 if (!player.requestUI()) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
                 else if (!player.isVideoContextConfirmed()) playDeadline = now + CLOSE_TIMEOUT_MS;

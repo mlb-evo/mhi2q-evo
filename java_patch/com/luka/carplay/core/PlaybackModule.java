@@ -36,7 +36,9 @@ final class PlaybackModule implements Module {
         if (display == null) { handle.release(); return false; }
         final CarplayBus bus = CarplayBus.getInstance();
         final PlaybackEndpoint actor = new PlaybackEndpoint((IMediaFilePlayerService) service,
-            dispatcher, new NativeEntrySource(), new P5092VideoDisplay(display), P5092PlaybackAudio.INSTANCE, new PlaybackEndpoint.Peer() {
+            dispatcher, new NativeEntrySource(), new P5092VideoDisplay(display, new P5092VideoDisplay.Clock() {
+                public long now() { return dispatcher.getTimeSource().getCurrentTime(); }
+            }), P5092PlaybackAudio.INSTANCE, new PlaybackEndpoint.Peer() {
                 public int generation() { return bus.currentGeneration(); }
                 public boolean event(int generation, byte[] data) {
                     return bus.sendScoped(CarplayBus.CMD_PLAYBACK_EVENT, CarplayBus.FLAG_BINARY,

@@ -14,15 +14,24 @@ public final class P5092VideoDisplay implements P5092FilePlayer.VideoOutput {
     public static final int PLAYER_ONE_CONTEXT = 25, PLAYER_TWO_CONTEXT = 26;
     public static final int HMI_DISPLAYABLE = 16, CARPLAY_DISPLAYABLE = 59;
     public static final int PLAYER_ONE_DISPLAYABLE = 43, PLAYER_TWO_DISPLAYABLE = 44;
+    /** Local cleanup policy; no native ACK is inferred from elapsed time. */
+    private static final long RESTORE_RETRY_MS = 500, RESTORE_ACK_TIMEOUT_MS = 2000;
+    public interface Clock { long now(); }
     private final IDisplayManager display;
+    private final Clock clock;
+    private long restoreStarted, restoreRetry;
     private Object owner;
     private int previous = -1, requested = -1;
     private boolean restoreWarned, confirmed, restoring, restoreConfirmed;
     private Object restoreAttempt;
 
     public P5092VideoDisplay(IDisplayManager display) {
-        if (display == null) throw new IllegalArgumentException("DisplayManager required");
+        this(display, new Clock() { public long now() { return System.currentTimeMillis(); } });
+    }
+    public P5092VideoDisplay(IDisplayManager display, Clock clock) {
+        if (display == null || clock == null) throw new IllegalArgumentException("DisplayManager and clock required");
         this.display = display;
+        this.clock = clock;
     }
     public static boolean validContext(int context) {
         return context == PLAYER_ONE_CONTEXT || context == PLAYER_TWO_CONTEXT;
@@ -87,11 +96,20 @@ public final class P5092VideoDisplay implements P5092FilePlayer.VideoOutput {
             if (owner != token) return true;
             try {
                 int current = display.getCurrentContextID(MAIN_TERMINAL);
-                if (requested >= 0 && current == requested) {
-                    restoring = true; restoreConfirmed = false;
-                    final Object attempt = new Object();
+                long now = clock.now();
+                boolean expired = restoring && (now < restoreStarted
+                    || now - restoreStarted >= RESTORE_ACK_TIMEOUT_MS);
+                if (requested >= 0 && (current == requested
+                        || (restoring && current == previous && !restoreConfirmed
+                            && !expired && now >= restoreRetry))) {
+                    if (!restoring) {
+                        restoring = true; restoreConfirmed = false;
+                        restoreStarted = now;
+                        restoreAttempt = new Object();
+                    }
+                    restoreRetry = now + RESTORE_RETRY_MS;
+                    final Object attempt = restoreAttempt;
                     final int restoreContext = previous;
-                    restoreAttempt = attempt;
                     display.switchContext(restoreContext, MAIN_TERMINAL, new IDisplayListener() {
                         public void activeContext(int active, int terminal) {
                             synchronized (display) {
@@ -104,10 +122,18 @@ public final class P5092VideoDisplay implements P5092FilePlayer.VideoOutput {
                     if (current == requested)
                         throw new IllegalStateException("Video context restore not admitted");
                 }
-                if (restoring && current == previous && !restoreConfirmed) return false;
+                if (restoring && current == previous && !restoreConfirmed) {
+                    if (!expired) return false;
+                    // Stock may replace the terminal's single listener, or skip a
+                    // callback when this context was already confirmed. Its newer
+                    // CarPlay request is preserved. Native close is independent;
+                    // retire only our bookkeeping, never claim display confirmation.
+                    Log.w("PlaybackVideo", "restore ACK unavailable; retained context=" + previous);
+                }
                 // A camera/stock context that preempted us keeps its newer request.
                 if (restoring && restoreConfirmed) Log.w("PlaybackVideo", "context restored=" + previous);
                 owner = null; previous = requested = -1; restoreAttempt = null;
+                restoreStarted = restoreRetry = 0;
                 restoreWarned = confirmed = restoring = restoreConfirmed = false;
                 return true;
             } catch (RuntimeException failure) {

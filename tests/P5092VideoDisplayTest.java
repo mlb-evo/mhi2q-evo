@@ -8,15 +8,17 @@ import java.lang.reflect.*;
 
 /** Real adapter/output; doubles only stock service, native entry and DisplayManager IO. */
 public final class P5092VideoDisplayTest implements InvocationHandler,
-        IMediaFilePlayerService, P5092FilePlayer.Permission, P5092FilePlayer.EntrySource {
+        IMediaFilePlayerService, P5092FilePlayer.Permission, P5092FilePlayer.EntrySource, P5092VideoDisplay.Clock {
     static final String URL = "https://example.invalid/video.mp4";
     final IMediaFileSessionPlayer player = (IMediaFileSessionPlayer) proxy(IMediaFileSessionPlayer.class);
     final DSIMediaPlayer nativePlayer = (DSIMediaPlayer) proxy(DSIMediaPlayer.class);
-    final P5092VideoDisplay output = new P5092VideoDisplay((IDisplayManager) proxy(IDisplayManager.class));
+    final P5092VideoDisplay output = new P5092VideoDisplay((IDisplayManager) proxy(IDisplayManager.class), this);
     final TestVideoOutput audio = new TestVideoOutput();
     final P5092FilePlayer adapter = new P5092FilePlayer(this, this, this, output, audio, 201, 0);
     IMediaFilePlayerSession client;
     P5092FilePlayer.EntryListener entry;
+    long now;
+    public long now() { return now; }
     int current = 78, switches, plays, scales, closes;
     int[] extents = new int[] {1024, 480};
     IDisplayListener pendingDisplay;
@@ -29,6 +31,8 @@ public final class P5092VideoDisplayTest implements InvocationHandler,
     static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
     public boolean allowed() { return permitted; }
     public boolean isCurrent(P5092FilePlayer.EntryListener listener) { return entry == listener && nativeCurrent; }
+    public boolean refresh(P5092FilePlayer.EntryListener listener) { return true; }
+
     public void cancel(P5092FilePlayer.EntryListener listener) { check(entry == listener, "wrong entry canceled"); }
     public void open(IMediaFilePlayerSession session) { client = session; }
     public void close(IMediaFilePlayerSession session) { check(client == session, "wrong native close"); closes++; }
@@ -125,6 +129,28 @@ public final class P5092VideoDisplayTest implements InvocationHandler,
         oldTake.activeContext(25, 0);
         f.pendingDisplay.activeContext(78, 0); f.adapter.refresh();
         check(f.adapter.isClosed(), "confirmed restore did not finish cleanup");
+
+        f = new P5092VideoDisplayTest(); f.shown(25); f.autoConfirm = false;
+        f.adapter.stop(); f.closeNative();
+        IDisplayListener lostRestore = f.pendingDisplay;
+        // Another stock switchContext(78, 0, listener) replaces our listener.
+        f.pendingDisplay = null;
+        f.now = 499; f.adapter.refresh();
+        check(f.switches == 2 && !f.adapter.isClosed(), "retried before pacing or inferred restore ACK");
+        f.now = 500; f.adapter.refresh();
+        check(f.switches == 3 && !f.adapter.isClosed(), "did not reacquire missing restore listener");
+        f.now = 2000; f.adapter.refresh();
+        check(f.adapter.isClosed() && !f.adapter.isVideoContextConfirmed() && f.current == 78,
+            "lost restore ACK blocked cleanup or fabricated confirmation");
+        f.autoConfirm = true; f.shown(26);
+        lostRestore.activeContext(78, 0);
+        check(f.adapter.isVideoContextConfirmed() && f.current == 26, "old restore callback affected new owner");
+        f.adapter.stop(); f.closeNative();
+
+        f = new P5092VideoDisplayTest(); f.shown(25); f.autoConfirm = false;
+        f.adapter.stop(); f.closeNative();
+        f.now = 500; f.current = 5; f.adapter.refresh();
+        check(f.adapter.isClosed() && f.current == 5 && f.switches == 2, "restore retry stole newer camera context");
 
         f = new P5092VideoDisplayTest(); f.shown(26);
         f.client.updateState(IMediaPlayerSession.STATE_STOPPED_END_OF_FILE_REACHED);

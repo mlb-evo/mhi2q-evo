@@ -29,10 +29,11 @@ Only CarPlay context 78 ({16,59}) may be replaced. Pause retains the video;
 stop/EOF, source loss, Park/lease loss or module shutdown release it. A newer
 camera or stock context wins: the bridge closes its player without reclaiming
 that screen. IDisplayListener.activeContext must confirm the request before the startup
-deadline. Restore also waits for its own token-scoped native ACK. Failed or
-unconfirmed restoration remains owned and is retried after native close;
-a new URL cannot cross that cleanup boundary. Extents and context binding share
-the actor's bounded startup deadline.
+deadline. Restore waits for its own token-scoped native ACK, with the bounded
+cleanup policy described below if the stock listener is replaced. Failed
+restoration remains owned and is retried after native close; a new URL cannot
+cross that cleanup boundary. Extents and context binding share the actor's
+bounded startup deadline while playback is requested.
 
 DisplayManager reports its requested context while DSI confirmation is pending.
 These checks establish DSI context confirmation and cleanup ordering, not physical scanout or
@@ -73,10 +74,14 @@ new clients rather than evict another pending request. Java owns at most two
 active sources. Raw ingress captures the originating request before scheduling
 delivery, and consumes canceled private replies before stock logging. Position
 callbacks are coalesced to one queued task per request. A queued invalidity or
-ID change cannot be overwritten by a later valid update. The five-second binding
-timeout, source/proxy loss and permission/pause during the fence revoke the
-request. Ingress queue refusal is contained before stock handling; the next
-owner operation or timeout revokes the source and closes its stock session.
+post-fence ID change cannot be overwritten by a later valid update. Updates
+at or below the published fence are discarded before coalescing. The five-second
+binding timeout runs while playback is requested; source/proxy or permission
+loss still closes the session. Pause retains the request, defers URL submission
+if the fence is pending, and suspends the binding/presentation deadlines. Resume
+submits a deferred URL once and starts fresh deadlines. Ingress queue refusal
+is contained before stock handling; the next owner operation or timeout revokes
+the source and closes its stock session.
 The source checks the exact active stock session, physical proxy and controller
 on callbacks and immediately before seek. Stock close/attach must serialize
 native source ownership; live dispatcher ordering and cross-JVM restart behavior
@@ -115,3 +120,11 @@ routing, volume locks, job cleanup and wire changeModes processing are unchanged
 Tests execute the stock open job and focus callback to its Property sink, plus
 the C/Java endpoint lifecycle. Real routing and iPhone continuation still require
 a fresh manual car run.
+
+Display restoration retries the same CarPlay context every 500 ms while it is
+still requested. A newer stock/camera context wins immediately. After two
+seconds without a restore ACK, the coordinator retires its bookkeeping only
+if CarPlay is already the requested context; native close proceeds independently.
+This handles the stock per-terminal listener being replaced or an already
+confirmed context generating no callback. Cleanup never counts as a video ACK:
+every later presentation still requires its own context confirmation.

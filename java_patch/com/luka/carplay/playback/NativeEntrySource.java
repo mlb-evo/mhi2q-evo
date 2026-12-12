@@ -50,7 +50,8 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         final P5092FilePlayer.EntryListener listener;
         final String url;
         final long challenge;
-        boolean active = true, submitted, lookupPending, idConfirmed, bound;
+        boolean active = true, fenceReady, submitted, paused, lookupPending, idConfirmed, bound;
+        Object timeout;
         volatile boolean ingressFailed;
         long fence, entry;
         int positionMs, durationMs;
@@ -71,8 +72,8 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         }
 
         String phase() {
-            return bound ? "bound" : !submitted ? "fence" : !lookupPending ? "position"
-                : !idConfirmed ? "id" : "url";
+            return bound ? "bound" : !fenceReady ? "fence" : !submitted ? "paused"
+                : !lookupPending ? "position" : !idConfirmed ? "id" : "url";
         }
         void trace(String event) {
             Log.w("PlaybackEntry", "event=" + event + " nonce=" + (challenge & NONCE_MASK)
@@ -121,18 +122,14 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         void response(long id, String value) {
             if (!current()) return;
             try {
-                if (!submitted) {
+                if (!fenceReady) {
                     if (id != challenge) return;
                     long counter = counter(value);
                     // Fail closed at namespace exhaustion, never wrap a fence.
                     if (counter < 0 || counter >= FENCE_TAG) { fail("fence_invalid"); return; }
-                    fence = counter;
+                    synchronized (owners) { fence = counter; fenceReady = true; }
                     trace("fence_received");
-                    if (!listener.mayPlay()) { fail("play_revoked"); return; }
-                    submitted = true;
-                    trace("url_submit");
-                    player.play(url, false);
-                    trace("url_submitted");
+                    refresh();
                 } else if (lookupPending && !idConfirmed && id == idQuery()) {
                     if (counter(value) != entry) { fail("id_mismatch"); return; }
                     idConfirmed = true;
@@ -152,13 +149,43 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
             }
         }
 
+        void armTimeout() {
+            final Object token = new Object();
+            timeout = token;
+            dispatcher.execute(new Runnable() {
+                public void run() {
+                    if (timeout == token && current() && !bound && listener.mayPlay()) fail("lookup_timeout");
+                }
+            }, LOOKUP_TIMEOUT_MS);
+        }
+
+        void refresh() {
+            if (!current()) return;
+            boolean play = listener.mayPlay();
+            if (!play) {
+                paused = true;
+                timeout = null;
+                return;
+            }
+            boolean resumed = paused;
+            paused = false;
+            if (!bound && (resumed || (fenceReady && !submitted))) armTimeout();
+            if (fenceReady && !submitted) {
+                // Publish submission and the fence together to raw DSI ingress.
+                synchronized (owners) { submitted = true; }
+                trace("url_submit");
+                player.play(url, false);
+                trace("url_submitted");
+            }
+        }
+
         void position(long id, int position, int duration, int validity) {
             if (!current() || !submitted) return;
+            if (id <= fence || id >= FENCE_TAG) return;
             if (validity != VALIDITY_VALID && validity != VALIDITY_INITIAL) {
                 fail("position_invalid");
                 return;
             }
-            if (id <= fence || id >= FENCE_TAG) return;
             if ((bound || lookupPending) && id != entry) {
                 fail("entry_changed");
                 return;
@@ -201,17 +228,28 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
             owners[free] = request;
         }
         try {
-            request.dispatcher.execute(new Runnable() {
-                public void run() {
-                    if (request.current() && !request.bound) request.fail("lookup_timeout");
-                }
-            }, LOOKUP_TIMEOUT_MS);
+            request.armTimeout();
             request.trace("fence_request");
             request.target.requestFullyQualifiedName(request.challenge);
         } catch (RuntimeException failure) {
             request.fail("fence_query_exception");
             throw failure;
         }
+    }
+
+    public boolean refresh(P5092FilePlayer.EntryListener listener) {
+        Request request = null;
+        synchronized (owners) {
+            for (int i = 0; i < owners.length; i++)
+                if (owners[i] != null && owners[i].listener == listener) request = owners[i];
+        }
+        if (request != null) {
+            if (!request.dispatcher.isDispatchThread())
+                throw new IllegalStateException("FilePlayer refresh requires the Media dispatcher");
+            request.refresh();
+            return request.active && request.submitted;
+        }
+        return false;
     }
 
     public void cancel(P5092FilePlayer.EntryListener listener) {
@@ -280,6 +318,9 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         final Request request = snapshot(controller);
         if (request == null) return;
         synchronized (owners) {
+            // Old-entry updates cannot poison this URL's coalesced mailbox.
+            // fence/submitted are published under the same lock before play.
+            if (!request.active || !request.submitted || id <= request.fence || id >= FENCE_TAG) return;
             boolean invalidQueued = request.positionQueued
                 && (request.incomingID != id
                     || (request.incomingValidity != VALIDITY_VALID

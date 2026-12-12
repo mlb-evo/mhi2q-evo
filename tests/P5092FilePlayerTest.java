@@ -36,6 +36,8 @@ public final class P5092FilePlayerTest
         player.play(url, false);
     }
 
+    public boolean refresh(P5092FilePlayer.EntryListener listener) { return true; }
+
     public void cancel(P5092FilePlayer.EntryListener listener) {
         check(listener == entry, "cancelled another entry observation");
         cancellations++;

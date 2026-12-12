@@ -94,8 +94,15 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         opened.onActive(player);
         adapter.setPlaying(false);
         fence("0000000100000008");
-        check(closes == 2 && plays == before, "pause during pending fence started playback");
-        opened.onClose();
+        queue.expire();
+        adapter.refresh();
+        check(closes == 1 && plays == before && !adapter.hasFailed(), "pause during fence closed or started URL");
+        check(adapter.setPlaying(true) && plays == before + 1, "resume did not submit deferred URL exactly once");
+        adapter.refresh();
+        check(plays == before + 1, "refresh duplicated resumed URL");
+        mayPlay = false; adapter.refresh();
+        check(closes == 2, "permission loss retained paused/resumed session");
+        opened.onClose(); mayPlay = true;
 
         check(adapter.prepare(URL) && adapter.setPlaying(true), "adapter timeout open failed");
         opened.onActive(player);
@@ -194,8 +201,13 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         check(failures == 4, "reserved namespace counter accepted");
         start(); fence("8000000000000001");
         check(failures == 5, "unsigned counter wrapped into fence namespace");
-        start(); mayPlay = false; fence("000000000000000b"); mayPlay = true;
-        check(failures == 6, "pause/permission loss during fence still played URL");
+        start(); mayPlay = false; fence("000000000000000b");
+        int pausedPlays = plays;
+        queue.expire();
+        check(failures == 5 && plays == pausedPlays, "paused fence failed or submitted URL");
+        source.cancel(this); mayPlay = true;
+        start(); fence("invalid");
+        check(failures == 6, "invalid fence after paused cancellation accepted");
         start(); queue.expire();
         check(failures == 7, "missing preload response did not time out");
         start(); active = false; fence("000000000000000c"); active = true;
@@ -240,10 +252,30 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         source.cancel(this);
     }
 
+    void runFencedBursts() {
+        for (int order = 0; order < 3; order++) {
+            start(); fence("0000000000000007");
+            if (order != 1) NativeEntrySource.position(controller, 7, 1000, 10000, order == 2 ? 2 : 1);
+            NativeEntrySource.position(controller, 8, 0, 10000, 1);
+            if (order == 1) NativeEntrySource.position(controller, 7, 1000, 10000, 1);
+            check(queue.ready.size() == 1, "old entry added work to current mailbox");
+            queue.drain(); tuple(8, URL);
+            check(failures == 0 && boundID == 8 && lastPosition == 0 && source.isCurrent(this),
+                "fenced old entry poisoned new valid entry");
+            source.cancel(this);
+        }
+        start(); fence("0000000000000007");
+        NativeEntrySource.position(controller, 8, 0, 10000, 1);
+        NativeEntrySource.position(controller, 9, 0, 10000, 1);
+        queue.drain();
+        check(failures == 1 && !source.isCurrent(this), "two post-fence IDs lost ownership conflict");
+    }
+
     public static void main(String[] args) {
         NativeEntrySourceTest fixture = new NativeEntrySourceTest();
         fixture.run();
         fixture.runAdapter();
+        new NativeEntrySourceTest().runFencedBursts();
         // Missing callbacks must revoke authority at each native handshake phase.
         for (int phase = 0; phase < 4; phase++) {
             NativeEntrySourceTest f = new NativeEntrySourceTest();
@@ -251,10 +283,12 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
             if (phase >= 1) f.fence("0000000000000000");
             if (phase >= 2) f.position(1, 0, 1000, 1);
             if (phase >= 3) f.reply(f.lastQuery, hex(1));
-            f.queue.expire();
-            check(f.failures == 1 && !f.source.isCurrent(f), "timeout retained native phase " + phase);
+            f.mayPlay = false; f.source.refresh(f); f.queue.expire();
+            check(f.failures == 0, "paused lookup expired in phase " + phase);
+            f.mayPlay = true; f.source.refresh(f); f.queue.expire();
+            check(f.failures == 1 && !f.source.isCurrent(f), "resume lost timeout in native phase " + phase);
         }
         System.out.println("P5092 native entry source: fence, same-URL reopen, queued/late ownership, milliseconds, proxy loss and timeout PASS");
-        System.out.println("P5092 source -> FilePlayer adapter -> DSI setEntry: native ID, milliseconds, Park/pause revocation and timeout close PASS");
+        System.out.println("P5092 source -> FilePlayer adapter -> DSI setEntry: native ID, milliseconds, Park revocation, paused fence/resume and timeout close PASS");
     }
 }
