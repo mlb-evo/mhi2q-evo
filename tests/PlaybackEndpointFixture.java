@@ -55,7 +55,8 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
             assertOwner();
             client = (IMediaFilePlayerSession) args[0]; active = true; entry = 0; opens++;
             client.updateVideoContext(25);
-            client.onActive(player); client.updateState(IMediaPlayerSession.STATE_PLAYING);
+            client.onActive(player); client.updateState(opens == 3
+                ? IMediaPlayerSession.STATE_STOPPED_WITH_ERROR : IMediaPlayerSession.STATE_PLAYING);
         } else if ("close".equals(name)) {
             assertOwner();
             final IMediaFilePlayerSession ending = (IMediaFilePlayerSession) args[0];
@@ -79,9 +80,9 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
         } else if ("switchContext".equals(name)) {
             assertOwner(); if (((Integer) args[1]).intValue() != 0) throw new AssertionError("context/terminal swapped");
             displayContext = ((Integer) args[0]).intValue(); switches++;
-            // Third session receives its VideoContext, but the display never ACKs the take.
+            // Fourth session receives its VideoContext, but the display never ACKs the take.
             // Its restore is still ACKed so shutdown can complete.
-            if (args[2] != null && (opens != 3 || displayContext == 78))
+            if (args[2] != null && (opens != 4 || displayContext == 78))
                 ((IDisplayListener) args[2]).activeContext(displayContext, 0);
         } else if ("setVideoScaling".equals(name)) {
             assertOwner(); if (((Integer) args[0]).intValue() != 0 || ((Integer) args[1]).intValue() != 0
@@ -106,7 +107,10 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
             assertOwner();
             if (!active || ((Long) args[0]).longValue() != entry) throw new AssertionError("wrong native seek owner");
             lastSeek = ((Integer) args[1]).intValue(); seeks++;
-        } else if ("pause".equals(name) || "resume".equals(name)) assertOwner();
+        } else if ("pause".equals(name) || "resume".equals(name)) {
+            assertOwner();
+            client.updateState("pause".equals(name) ? IMediaPlayerSession.STATE_PAUSED : IMediaPlayerSession.STATE_PLAYING);
+        }
         else throw new AssertionError("Unexpected operation " + name);
         return null;
     }
@@ -117,6 +121,10 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
             owner, new NativeEntrySource(), new P5092VideoDisplay((IDisplayManager) proxy(IDisplayManager.class)),
             new PlaybackEndpoint.Peer() {
                 public int generation() { return bus.currentGeneration(); }
+                public boolean event(int generation, byte[] data) {
+                    return bus.sendScoped(CarplayBus.CMD_PLAYBACK_EVENT, CarplayBus.FLAG_BINARY,
+                        data, data.length, generation);
+                }
                 public boolean reply(int generation, byte[] payload) {
                     return bus.sendScoped(CarplayBus.CMD_PLAYBACK_REPLY, CarplayBus.FLAG_BINARY,
                         payload, payload.length, generation);

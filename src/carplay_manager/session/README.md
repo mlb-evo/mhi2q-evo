@@ -4,6 +4,24 @@ This manager-private layer owns receiver state; pure wire parsing and encoding
 belong in `../airplay/`. Neither adapter's channel, crypto identity, discovery or
 platform provider belongs here.
 
+Playback V2 forwards unsolicited native state to the negotiated phone event
+channel on both USB and WLAN. `playing` requires the current native entry and a
+confirmed DisplayManager take; a submitted play command alone is insufficient.
+`paused` and `error` use the DiPlay message shapes. Unknown native, session and
+display failures use its generic incompatible-asset code (-12927), without
+claiming a network, decoder or DRM cause. Notifications carry the CPHB socket
+scope and the successful PREPARE serial; a replacement, stop or session teardown
+retires the preceding item's queued notifications. A terminal error can drain
+before a failed CPHB scope reconnects. The queue is bounded and fails closed on
+overflow. All messages share the event channel's increasing CSeq.
+
+Both a stream-bound inner `requestUI` and the outer `requestUI` URL
+`videoplayback:` target only the current native item. The request requires the
+negotiated feature, Park permission, current native binding and the existing
+display ownership checks. It does not open a URL or override a newer camera or
+stock screen. These paths are covered offline; physical Cinemo frames and audio
+still require the manual car test.
+
 `audio.*` is used by USB PCM and WLAN audio. Both keep their lanes as
 `struct cp_audio_lane` (stream fields plus state) and open, close and fail them
 through the engine (`cp_audio_open`, `cp_audio_close`, `cp_audio_fail`); the

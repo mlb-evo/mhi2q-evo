@@ -42,6 +42,14 @@
 #define AP_PLAYBACK_DURATION "duration"
 #define AP_PLAYBACK_SEEKABLE "seekableTimeRanges"
 #define AP_PLAYBACK_STATE "playbackState"
+#define AP_PLAYBACK_EVENT_NAME "name"
+#define AP_PLAYBACK_ERROR "error"
+#define AP_PLAYBACK_ERROR_DOMAIN "domain"
+#define AP_PLAYBACK_ERROR_CODE "code"
+#define AP_PLAYBACK_UI_URL_KEY "url"
+#define AP_PLAYBACK_UI_URL "videoplayback:"
+/* DiPlay generic cannot-play code; no inferred network/DRM diagnosis. */
+enum { AP_PLAYBACK_ERROR_INCOMPATIBLE_ASSET = -12927 };
 #define AP_PLAYBACK_LOADING "loading"
 #define AP_PLAYBACK_PLAYING "playing"
 #define AP_PLAYBACK_PAUSED "paused"

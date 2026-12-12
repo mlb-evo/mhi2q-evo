@@ -1,6 +1,7 @@
 package com.luka.carplay.playback;
 
 import com.luka.carplay.bus.CarplayBus;
+import com.luka.carplay.framework.Log;
 import de.audi.atip.audio.AudioConnection;
 import de.audi.atip.interapp.media.IMediaFilePlayerService;
 import de.audi.atip.interapp.media.IMediaFilePlayerSession;
@@ -11,6 +12,7 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
     public interface Peer {
         int generation();
         boolean reply(int generation, byte[] payload);
+        boolean event(int generation, byte[] payload);
     }
     public interface Clock { long now(); }
     private static final int QUEUE_LIMIT = 16;
@@ -26,7 +28,8 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
     private boolean permitted, queued, closing;
     private volatile boolean closed;
     private Request pending;
-    private long pendingDeadline;
+    private long pendingDeadline, itemSerial;
+    private int reportedState;
 
     private static final class Request {
         int generation, opcode, value;
@@ -69,7 +72,7 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
         request.opcode = PlaybackWire.get32(data, PlaybackWire.OPCODE);
         request.value = PlaybackWire.get32(data, PlaybackWire.VALUE);
         if (request.scope == 0) return;
-        boolean valid = request.opcode >= PlaybackWire.OPEN && request.opcode <= PlaybackWire.INFO
+        boolean valid = request.opcode >= PlaybackWire.OPEN && request.opcode <= PlaybackWire.REQUEST_UI
             && request.value >= 0;
         if (request.opcode == PlaybackWire.PREPARE) {
             try {
@@ -144,7 +147,31 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
             synchronized (lock) { queued = false; permitted = false; closing = true; }
         }
     }
-    private void failedScope() {
+    private void notifyItem(int kind) {
+        synchronized (lock) {
+            if (itemSerial != 0 && playerScope == scope && playerGeneration == generation
+                    && generation == peer.generation())
+                peer.event(generation, PlaybackWire.reply(scope, itemSerial, kind));
+        }
+    }
+    private void observeItem() {
+        if (itemSerial == 0) return;
+        if (allowed() && player.hasFailed()) {
+            Log.w("Playback", "native item failed serial=" + itemSerial);
+            notifyItem(PlaybackWire.EVENT_ERROR);
+            itemSerial = 0; playDeadline = 0;
+            return;
+        }
+        P5092FilePlayer.State state = player.state();
+        int next = state.playing && player.isVideoContextConfirmed() ? PlaybackWire.EVENT_PLAYING
+            : state.paused || (!state.ready && reportedState == PlaybackWire.EVENT_PLAYING)
+                ? PlaybackWire.EVENT_PAUSED : 0;
+        if (next != 0 && next != reportedState) { notifyItem(next); reportedState = next; }
+    }
+    private void failedScope(boolean report) {
+        if (report) Log.w("Playback", "native/session/display scope failed item=" + itemSerial);
+        if (report && allowed()) notifyItem(PlaybackWire.EVENT_ERROR);
+        itemSerial = 0; reportedState = 0;
         synchronized (lock) {
             permitted = false;
             if (scope != 0) peer.reply(generation, PlaybackWire.reply(scope, 0, PlaybackWire.UNAVAILABLE));
@@ -164,13 +191,14 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
                     || now < heartbeat || now - heartbeat >= PlaybackWire.LEASE_MS));
             }
             if (lost) {
-                failedScope();
+                failedScope(false);
                 synchronized (lock) { if (closing && player.isClosed()) closed = true; }
                 return;
             }
             player.refresh();
+            observeItem();
             if (playDeadline != 0 && (now >= playDeadline || now < playDeadline - CLOSE_TIMEOUT_MS)) {
-                if (!player.isBound() || !player.isVideoContextConfirmed()) { failedScope(); return; }
+                if (!player.isBound() || !player.isVideoContextConfirmed()) { failedScope(true); return; }
                 playDeadline = 0;
             }
             if (pending != null && !current(pending)) { player.stop(); pending = null; }
@@ -196,10 +224,11 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
             int status = PlaybackWire.OK;
             if (request.opcode == PlaybackWire.OPEN || request.opcode == PlaybackWire.PREPARE
                     || request.opcode == PlaybackWire.STOP || request.opcode == PlaybackWire.END) {
+                itemSerial = 0; reportedState = 0;
                 player.stop();
                 playDeadline = 0;
                 if (!player.isClosed()) {
-                    if (now >= pendingDeadline) { answer(request, PlaybackWire.UNAVAILABLE); failedScope(); }
+                    if (now >= pendingDeadline) { answer(request, PlaybackWire.UNAVAILABLE); failedScope(true); }
                     return;
                 }
                 synchronized (lock) { playerScope = request.scope; playerGeneration = request.generation; }
@@ -212,15 +241,21 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
                 boolean play = request.opcode == PlaybackWire.PLAY;
                 if (!player.setPlaying(play)) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
                 else if (play) playDeadline = now + CLOSE_TIMEOUT_MS;
+            } else if (request.opcode == PlaybackWire.REQUEST_UI) {
+                if (!player.requestUI()) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
+                else if (!player.isVideoContextConfirmed()) playDeadline = now + CLOSE_TIMEOUT_MS;
             } else if (request.opcode == PlaybackWire.SEEK) {
                 if (!player.seekToMillis(request.value)) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
             }
             lastSerial = request.serial;
             answer(request, status);
+            if (request.opcode == PlaybackWire.PREPARE && status == PlaybackWire.OK) {
+                itemSerial = request.serial; reportedState = 0;
+            }
             pending = null;
         } catch (RuntimeException failure) {
             if (pending != null) answer(pending, PlaybackWire.UNAVAILABLE);
-            failedScope();
+            failedScope(true);
         } finally {
             synchronized (lock) { queued = false; }
         }

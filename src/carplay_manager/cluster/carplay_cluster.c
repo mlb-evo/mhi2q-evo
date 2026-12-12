@@ -130,6 +130,10 @@ unsigned carplay_cluster_playback(struct carplay_cluster *c, uint64_t key, uint6
 unsigned carplay_cluster_playback_poll(struct carplay_cluster *c, uint64_t key, uint64_t now) {
     return c ? playback_bus_poll(&c->playback, key, now) : AP_HTTP_RESPONSE_UNAVAILABLE;
 }
+size_t carplay_cluster_playback_event(struct carplay_cluster *c, const unsigned char **body,
+                                      uint64_t *stream) {
+    return c ? playback_bus_take_event(&c->playback, body, stream) : 0;
+}
 size_t carplay_cluster_playback_reply(struct carplay_cluster *c, uint64_t key,
                                       const unsigned char **body, uint64_t *stream) {
     return c ? playback_bus_take_reply(&c->playback, key, body, stream) : 0;

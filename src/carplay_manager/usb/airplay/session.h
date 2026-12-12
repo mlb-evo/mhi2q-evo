@@ -29,6 +29,7 @@ struct usb_airplay_platform {
     unsigned (*playback)(void *, uint64_t key, uint64_t stream, const struct cp_playback_command *,
                          uint64_t now);
     unsigned (*playback_poll)(void *, uint64_t key, uint64_t now);
+    size_t (*playback_event)(void *, const unsigned char **, uint64_t *stream);
     size_t (*playback_reply)(void *, uint64_t key, const unsigned char **, uint64_t *stream);
     int (*playback_allowed)(void *);
     void (*playback_close)(void *, uint64_t stream);

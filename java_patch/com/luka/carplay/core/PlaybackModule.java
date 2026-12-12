@@ -37,6 +37,10 @@ final class PlaybackModule implements Module {
         final PlaybackEndpoint actor = new PlaybackEndpoint((IMediaFilePlayerService) service,
             dispatcher, new NativeEntrySource(), new P5092VideoDisplay(display), new PlaybackEndpoint.Peer() {
                 public int generation() { return bus.currentGeneration(); }
+                public boolean event(int generation, byte[] data) {
+                    return bus.sendScoped(CarplayBus.CMD_PLAYBACK_EVENT, CarplayBus.FLAG_BINARY,
+                        data, data.length, generation);
+                }
                 public boolean reply(int generation, byte[] data) {
                     return bus.sendScoped(CarplayBus.CMD_PLAYBACK_REPLY, CarplayBus.FLAG_BINARY,
                         data, data.length, generation);

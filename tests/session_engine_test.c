@@ -258,10 +258,16 @@ static const struct cp_stream_entry tunnel_streams[] = {
     {130, CP_STREAM_OTHER, 0, CP_SETUP_REPLY_STREAM_ID | CP_SETUP_REPLY_CONNECTION_ID_PRESENT}};
 static const uint64_t tunnel_types[] = {100, 130};
 static const struct ap_setup_policy tunnel_table = {tunnel_types, 2, NULL, 0};
-static unsigned player_calls;
+#include "fixtures/airplay-playback-ui.inc"
+static unsigned player_calls, ui_calls;
 static unsigned player_message(void *context, uint64_t stream_id,
                                const struct cp_playback_command *c) {
     (void)context;
+    if (c->message == AP_PLAYBACK_MESSAGE_REQUEST_UI) {
+        assert(stream_id == 0 || stream_id == 4);
+        ++ui_calls;
+        return 200;
+    }
     assert(stream_id == 4 && c->message == AP_PLAYBACK_MESSAGE_INFO);
     ++player_calls;
     return 200;
@@ -398,6 +404,27 @@ static void test_playback(void) {
     assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 1, playback_info,
                             sizeof(playback_info), &player) == 200 &&
            player_calls == 1);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_video_ui, sizeof(playback_video_ui), &player) == 200 &&
+           ui_calls == 1);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 4,
+                            playback_video_ui, sizeof(playback_video_ui), &player) == 200 &&
+           ui_calls == 2);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 9,
+                            playback_video_ui, sizeof(playback_video_ui), &player) == 404 &&
+           ui_calls == 2);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_video_ui, sizeof(playback_video_ui), NULL) == 503);
+    s.playback.negotiated = 0;
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_video_ui, sizeof(playback_video_ui), &player) == 503 &&
+           ui_calls == 2);
+    s.playback.negotiated = 1;
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_other_ui, sizeof(playback_other_ui), &player) == 200 &&
+           ui_calls == 2);
+    struct cp_playback_command ui;
+    assert(!cp_playback_ui_parse(playback_bad_ui, sizeof(playback_bad_ui), &ui));
     /* Selective TEARDOWN by streamID closes that session only; repeating it
      * is harmless; an ID never issued is 400; type 130 without streamID
      * keeps the legacy 461. The iAP2 tunnel stays open throughout. */

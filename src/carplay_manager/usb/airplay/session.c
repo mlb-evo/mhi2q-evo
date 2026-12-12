@@ -748,6 +748,19 @@ int usb_airplay_session_tick(struct usb_airplay_session *s, struct usb_airplay_c
             }
         }
     }
+    if (s->core.playback.negotiated && s->platform.playback_event) {
+        const unsigned char *body;
+        uint64_t stream, boundary;
+        size_t n = s->platform.playback_event(s->platform.context, &body, &stream);
+        if (n && cp_playback_find(&s->core.playback, stream) >= 0) {
+            char header[WIRED_CONTROL_HEADER_BYTES];
+            if (cp_event_queue_playback(header, sizeof(header), cp_event_next(&s->core.events),
+                                        stream, body, n, event_emit, &event,
+                                        &boundary) != CP_EVENT_QUEUED) {
+                return event_failure(s, "playback_notification", 0);
+            }
+        }
+    }
     int error = 0;
     enum cp_io io;
     if (cp_channel_pending(&s->event) &&

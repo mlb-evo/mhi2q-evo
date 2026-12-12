@@ -1,5 +1,6 @@
 #include "playback_bus.h"
 #include "../airplay/http.h"
+#include "../../common/async_log.h"
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
@@ -85,19 +86,75 @@ static void ack(void *context, const unsigned char *frame) {
     if (status == CPP_OK && p->operation == CPP_PREPARE && !p->opening) {
         p->stream = p->pending_stream;
         p->uuid = p->pending_uuid;
+        p->item_serial = p->pending;
+        p->terminal = 0;
     }
     if (status == CPP_OK && p->operation == CPP_STOP && !p->opening) {
+        p->item_serial = 0;
+        p->terminal = 0;
+        p->event_count = 0;
         p->stream = 0;
         p->uuid.size = 0;
         p->reply_size = 0;
     }
     p->done = 1;
 }
+static void event(void *context, const unsigned char *frame) {
+    struct playback_bus *p = context;
+    unsigned kind = get32(frame + CPP_OPCODE_OFFSET);
+    if (!p->ready || p->failed || p->terminal || p->connection != p->bus->connects ||
+        !p->bus->connected || !p->item_serial || get64(frame + CPP_SCOPE_OFFSET) != p->scope ||
+        get64(frame + CPP_SERIAL_OFFSET) != p->item_serial || get32(frame + CPP_VALUE_OFFSET) ||
+        get32(frame + CPP_POSITION_OFFSET) || get32(frame + CPP_DURATION_OFFSET)) {
+        return;
+    }
+    unsigned wire = kind == CPP_EVENT_PLAYING  ? AP_PLAYBACK_NOTIFY_PLAYING
+                    : kind == CPP_EVENT_PAUSED ? AP_PLAYBACK_NOTIFY_PAUSED
+                    : kind == CPP_EVENT_ERROR  ? AP_PLAYBACK_NOTIFY_ERROR
+                                               : 0;
+    if (!wire || (p->pending && !p->done && p->operation == CPP_PREPARE)) {
+        return;
+    }
+    if (p->event_count == PLAYBACK_EVENT_QUEUE) {
+        /* Bound memory and fail closed if the phone cannot drain transitions. */
+        p->event_count = 0;
+        wire = AP_PLAYBACK_NOTIFY_ERROR;
+        p->failed = 1;
+    }
+    if (wire == AP_PLAYBACK_NOTIFY_ERROR) {
+        p->terminal = 1;
+        p->event_count = 0; /* A terminal failure supersedes undelivered states. */
+    }
+    p->events[p->event_count++] = wire;
+    cp_log_printf("playback_notification kind=%u stream=%llu item_serial=%llu queued=%u\n", wire,
+                  (unsigned long long)p->stream, (unsigned long long)p->item_serial,
+                  p->event_count);
+}
+size_t playback_bus_take_event(struct playback_bus *p, const unsigned char **body,
+                               uint64_t *stream) {
+    while (p->event_count) {
+        unsigned kind = p->events[0];
+        memmove(p->events, p->events + 1, --p->event_count * sizeof(p->events[0]));
+        if (kind == AP_PLAYBACK_NOTIFY_PLAYING && !p->allowed) {
+            continue;
+        }
+        size_t n = 0;
+        if (!p->stream ||
+            !ap_playback_event_encode(kind, &p->uuid, p->event_body, sizeof(p->event_body), &n)) {
+            continue;
+        }
+        *body = p->event_body;
+        *stream = p->stream;
+        return n;
+    }
+    return 0;
+}
 void playback_bus_init(struct playback_bus *p, struct cluster_bus *b) {
     memset(p, 0, sizeof(*p));
     p->bus = b;
     b->playback_context = p;
     b->playback_reply = ack;
+    b->playback_event = event;
 }
 void playback_bus_reset(struct playback_bus *p) {
     struct cluster_bus *b = p->bus;
@@ -116,8 +173,16 @@ void playback_bus_park(struct playback_bus *p, int allowed) {
     }
     p->allowed = !!allowed;
 }
+static void bridge_failed(struct playback_bus *p) {
+    if (p->stream && p->item_serial && !p->terminal && p->allowed) {
+        p->terminal = 1;
+        p->event_count = 1;
+        p->events[0] = AP_PLAYBACK_NOTIFY_ERROR;
+    }
+}
 void playback_bus_tick(struct playback_bus *p, uint64_t now) {
     if (p->failed) {
+        bridge_failed(p);
         p->failed = 0;
         p->ready = 0;
         p->status = AP_HTTP_RESPONSE_UNAVAILABLE;
@@ -127,6 +192,7 @@ void playback_bus_tick(struct playback_bus *p, uint64_t now) {
         cluster_bus_session_reset(p->bus);
     }
     if (!p->bus->connected) {
+        bridge_failed(p);
         p->ready = 0;
         return;
     }
@@ -149,6 +215,9 @@ void playback_bus_tick(struct playback_bus *p, uint64_t now) {
         }
         p->connection = p->bus->connects;
         p->ready = 0;
+        p->item_serial = 0;
+        p->terminal = 0;
+        p->event_count = 0;
         p->stream = 0;
         p->uuid.size = 0;
         p->reply_size = 0;
@@ -292,6 +361,15 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
     case AP_PLAYBACK_MESSAGE_PROPERTY:
         op = CPP_INFO;
         break;
+    case AP_PLAYBACK_MESSAGE_REQUEST_UI:
+        op = CPP_REQUEST_UI;
+        if (!p->stream || !p->item_serial) {
+            return AP_HTTP_RESPONSE_UNAVAILABLE;
+        }
+        if (!stream) {
+            stream = p->stream;
+        }
+        break;
     case AP_PLAYBACK_MESSAGE_STOP:
     case AP_PLAYBACK_MESSAGE_REMOVE_ITEM:
         op = CPP_STOP;
@@ -302,12 +380,12 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
     if (p->stream && p->stream != stream) {
         return AP_HTTP_RESPONSE_UNAVAILABLE;
     }
-    if ((op == CPP_PLAY || op == CPP_SEEK) && !p->allowed) {
+    if ((op == CPP_PLAY || op == CPP_SEEK || op == CPP_REQUEST_UI) && !p->allowed) {
         return AP_HTTP_RESPONSE_FORBIDDEN;
     }
-    struct ap_playback_reply response;
+    struct ap_playback_reply response = {0};
     struct ap_playback_scalar uuid = {0};
-    if (!ap_playback_reply_capture(&response, v, c->message)) {
+    if (op != CPP_REQUEST_UI && !ap_playback_reply_capture(&response, v, c->message)) {
         return AP_HTTP_RESPONSE_BAD_REQUEST;
     }
     if (op == CPP_PREPARE) {
@@ -317,6 +395,9 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
             !ap_playback_scalar_capture(&uuid, v, object)) {
             return AP_HTTP_RESPONSE_BAD_REQUEST;
         }
+    }
+    if (op == CPP_PREPARE || op == CPP_STOP) {
+        p->event_count = 0;
     }
     p->response = response;
     p->pending_uuid = uuid;

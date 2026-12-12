@@ -283,6 +283,11 @@ playback_command(event, {'type': 'seek', 'kind': 'request', 'messageID': -9,
                          'time': {'value': 15, 'timescale': 1}}, 881)
 assert player_response() == {'type': 'seek', 'kind': 'response', 'messageID': -9}
 h, _ = receive(event); assert h[b'CSeq'].strip() == b'881'
+# Unsolicited notifications drain without any pending player request.
+for trigger, expected in [(b'w', {'type': 'playbackState', 'name': 'paused'}),
+                          (b'e', {'type': 'error', 'error': {'domain': '', 'code': -12927}})]:
+    p.stdin.write(trigger); p.stdin.flush()
+    assert player_response() == expected
 stream_request(c, [{'type': 130, 'streamID': stream_id}], method='TEARDOWN')
 
 # Settings is a separate stream instance next to control, event and media.

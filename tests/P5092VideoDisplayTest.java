@@ -98,6 +98,7 @@ public final class P5092VideoDisplayTest implements InvocationHandler,
         f.bind(); f.adapter.refresh(); check(f.current == 25, "player one routing");
         f.client.updateState(IMediaPlayerSession.STATE_PAUSED); f.adapter.refresh();
         check(f.current == 25 && f.switches == 1, "pause stole or bounced screen");
+        check(f.adapter.requestUI() && f.switches == 1, "paused UI reopened or bounced native session");
         f.adapter.stop(); check(f.current == 78 && f.closes == 1 && !f.adapter.isClosed(), "stop/release order");
         f.client.updateVideoContext(26); f.closeNative();
         check(f.adapter.isClosed() && f.current == 78, "late closing callback took display");
@@ -135,6 +136,7 @@ public final class P5092VideoDisplayTest implements InvocationHandler,
         f = new P5092VideoDisplayTest(); f.shown(25);
         IMediaFilePlayerSession old = f.client;
         f.current = 5; // a newer stock camera request wins
+        check(!f.adapter.requestUI() && f.current == 5, "requestUI stole camera");
         f.adapter.refresh(); check(f.current == 5 && f.switches == 1 && f.closes == 1, "preemption overwritten");
         old.updateVideoContext(25); old.updateState(IMediaPlayerSession.STATE_PLAYING); f.closeNative();
         check(f.current == 5, "late state reclaimed camera");
@@ -157,6 +159,11 @@ public final class P5092VideoDisplayTest implements InvocationHandler,
 
         f = new P5092VideoDisplayTest(); f.revokeOnTake = true; f.start(25); f.bind(); f.adapter.refresh();
         check(f.current == 78 && f.closes == 1 && !f.adapter.isVideoContextConfirmed(), "Park loss during switch ignored"); f.closeNative();
+
+        f = new P5092VideoDisplayTest(); f.shown(25);
+        f.permitted = false;
+        check(!f.adapter.requestUI(), "requestUI ignored Park");
+        f.adapter.refresh(); f.closeNative();
 
         f = new P5092VideoDisplayTest(); f.shown(25); f.nativeCurrent = false; f.adapter.refresh();
         check(f.current == 78 && f.closes == 1, "native proxy loss kept video"); f.closeNative();

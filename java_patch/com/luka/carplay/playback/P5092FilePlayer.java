@@ -53,7 +53,7 @@ public final class P5092FilePlayer {
     private final int sessionType;
     private String url;
     private Session session;
-    private boolean wantsPlay;
+    private boolean wantsPlay, failed;
     private int startMs;
 
     public P5092FilePlayer(IMediaFilePlayerService service, Permission permission, EntrySource entries,
@@ -73,8 +73,20 @@ public final class P5092FilePlayer {
     }
     public boolean prepare(String url, int positionMs) {
         if (!isClosed() || url == null || url.length() == 0 || positionMs < 0) return false;
+        failed = false;
         this.url = url;
         startMs = positionMs;
+        return true;
+    }
+    public boolean hasFailed() { return failed; }
+    public boolean requestUI() {
+        Session current = session;
+        if (!permission.allowed() || current == null || current.closing || !current.seekableState()
+                || current.videoContext < 0 || current.entry == null || !current.entry.valid
+                || current.entry.target == null || !entries.isCurrent(current.entry)) return false;
+        if (!output.show(current, current.videoContext)) return false;
+        current.presentationRequested = true;
+        if (!permission.allowed()) { stop(); return false; }
         return true;
     }
     public boolean isClosed() { return session == null && outputOwner == null; }
@@ -97,7 +109,10 @@ public final class P5092FilePlayer {
         if (current == null) { releaseOutput(); return; }
         current.startIfReady();
         if (current.started && current.entry != null && (!current.entry.valid
-                || (current.entry.target != null && !entries.isCurrent(current.entry)))) { stop(); return; }
+                || (current.entry.target != null && !entries.isCurrent(current.entry)))) {
+            if (current.seekableState()) failed = true;
+            stop(); return;
+        }
         if (current.player != null && current.started && current.entry != null
                 && current.entry.target != null && entries.isCurrent(current.entry)
                 && (current.presentationRequested || current.state == IMediaPlayerSession.STATE_PLAYING)) {
@@ -111,7 +126,7 @@ public final class P5092FilePlayer {
 
     /** Owner-thread snapshot of this exact native entry. No target-position prediction. */
     public static final class State {
-        public boolean ready, playing, positionKnown, durationKnown;
+        public boolean ready, playing, paused, positionKnown, durationKnown;
         public int positionMs, durationMs;
     }
     public State state() {
@@ -123,6 +138,7 @@ public final class P5092FilePlayer {
         if (!entry.valid || entry.target == null || !entries.isCurrent(entry)) return result;
         result.ready = true;
         result.playing = current.state == IMediaPlayerSession.STATE_PLAYING;
+        result.paused = current.state == IMediaPlayerSession.STATE_PAUSED;
         result.positionKnown = entry.positionMs >= 0;
         result.positionMs = result.positionKnown ? entry.positionMs : 0;
         result.durationKnown = entry.durationMs > 0;
@@ -266,7 +282,7 @@ public final class P5092FilePlayer {
         }
 
         public void failed() {
-            if (current()) stop();
+            if (current()) { failed = true; stop(); }
         }
     }
 
@@ -321,6 +337,7 @@ public final class P5092FilePlayer {
             try {
                 startIfReady();
             } catch (RuntimeException failure) {
+                failed = true;
                 stop();
                 throw failure;
             }
@@ -332,6 +349,7 @@ public final class P5092FilePlayer {
 
         public void onClose() {
             if (session != this) return;
+            if (!closing && seekableState() && permission.allowed()) failed = true;
             Entry ending = entry;
             entry = null;
             if (ending != null) ending.unavailable();
@@ -349,6 +367,7 @@ public final class P5092FilePlayer {
         public void updateState(int state) {
             if (session != this || closing) return;
             this.state = state;
+            if (state == IMediaPlayerSession.STATE_STOPPED_WITH_ERROR) failed = true;
             startPosition();
             if (started && !seekableState() && state != IMediaPlayerSession.STATE_READY
                     && entry != null) entry.unavailable();
@@ -358,7 +377,7 @@ public final class P5092FilePlayer {
         public void updateVideoContext(int context) {
             if (session != this || closing) return;
             if (!P5092VideoDisplay.validContext(context)
-                    || (videoContext >= 0 && videoContext != context)) { stop(); return; }
+                    || (videoContext >= 0 && videoContext != context)) { failed = true; stop(); return; }
             videoContext = context;
         }
     }

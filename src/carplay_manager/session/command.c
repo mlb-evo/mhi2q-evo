@@ -128,6 +128,25 @@ static const struct {
                          {AP_PLAYBACK_AUTHORIZE_ITEM, AP_PLAYBACK_MESSAGE_AUTHORIZE_ITEM},
                          {AP_PLAYBACK_REQUEST_UI, AP_PLAYBACK_MESSAGE_REQUEST_UI},
                          {AP_PLAYBACK_AUDIO_ONLY, AP_PLAYBACK_MESSAGE_AUDIO_ONLY}};
+int cp_playback_ui_parse(const unsigned char *body, size_t size, struct cp_playback_command *c) {
+    struct bp_view v;
+    unsigned type, params, url;
+    const unsigned char *text;
+    size_t n;
+    if (!body || !bp_open(&v, body, size) || !bp_dict_valid(&v, v.root) ||
+        !bp_dict(&v, v.root, AP_PLAYBACK_FIELD_TYPE, &type) ||
+        !bp_bytes(&v, type, BP_ASCII_STRING, &text, &n) ||
+        !equal(text, n, AP_PLAYBACK_REQUEST_UI) ||
+        !bp_dict(&v, v.root, AP_PLAYBACK_FIELD_PARAMS, &params) || !bp_dict_valid(&v, params) ||
+        !bp_dict(&v, params, AP_PLAYBACK_UI_URL_KEY, &url) ||
+        !bp_bytes(&v, url, BP_ASCII_STRING, &text, &n) || !equal(text, n, AP_PLAYBACK_UI_URL)) {
+        return 0;
+    }
+    memset(c, 0, sizeof(*c));
+    c->inner = v;
+    c->message = AP_PLAYBACK_MESSAGE_REQUEST_UI;
+    return 1;
+}
 int cp_playback_command_parse(const unsigned char *body, size_t size,
                               struct cp_playback_command *c) {
     struct bp_view outer;

@@ -27,6 +27,7 @@ struct cp_playback_command {
     uint64_t message_id;
 };
 /* 1 with *out filled; 0 when either layer is malformed. */
+int cp_playback_ui_parse(const unsigned char *, size_t, struct cp_playback_command *);
 int cp_playback_command_parse(const unsigned char *, size_t, struct cp_playback_command *);
 /* The receiver-side player. A NULL player answers 503; internal status zero
  * means deferred work whose transport must poll before replying. */

@@ -41,6 +41,10 @@ static size_t playback_reply(void *context, uint64_t key, const unsigned char **
     return carplay_cluster_playback_reply(((struct cm_usb_runtime *)context)->app.cluster, key,
                                           body, stream);
 }
+static size_t playback_event(void *context, const unsigned char **body, uint64_t *stream) {
+    return carplay_cluster_playback_event(((struct cm_usb_runtime *)context)->app.cluster, body,
+                                          stream);
+}
 static int playback_allowed(void *context) {
     struct cm_usb_runtime *r = context;
     struct cm_vehicle_measurements state = {0};
@@ -147,6 +151,7 @@ static int authenticated(void *context, unsigned epoch) {
                                       .playback = playback,
                                       .playback_poll = playback_poll,
                                       .playback_reply = playback_reply,
+                                      .playback_event = playback_event,
                                       .playback_allowed = playback_allowed,
                                       .playback_close = playback_close};
     r->server.session.audio.focus = r->native.focus;

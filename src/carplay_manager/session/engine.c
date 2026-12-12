@@ -283,6 +283,20 @@ int cp_session_command(struct cp_session *s, const struct cp_session_port *p,
                       p->channel, AP_HTTP_RESPONSE_BAD_REQUEST);
         return reply(p, AP_HTTP_RESPONSE_BAD_REQUEST);
     }
+    struct cp_playback_command ui;
+    if (cp_playback_ui_parse(body, q->body, &ui)) {
+        if (!s->playback.negotiated || !p->player || !p->player->message) {
+            return reply(p, AP_HTTP_RESPONSE_UNAVAILABLE);
+        }
+        if (q->stream_id_state == AP_HTTP_STREAM_ID_VALID &&
+            cp_playback_find(&s->playback, q->stream_id) < 0) {
+            return reply(p, AP_HTTP_RESPONSE_NOT_FOUND);
+        }
+        unsigned status = p->player->message(
+            p->player->context, q->stream_id_state == AP_HTTP_STREAM_ID_VALID ? q->stream_id : 0,
+            &ui);
+        return status ? reply(p, status) : 1;
+    }
     if (s->playback.negotiated && q->stream_id_state == AP_HTTP_STREAM_ID_VALID &&
         q->stream_id >= CP_PLAYBACK_FIRST_STREAM_ID) {
         int slot = cp_playback_find(&s->playback, q->stream_id);

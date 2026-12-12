@@ -617,6 +617,10 @@ Path(__file__).with_suffix('.apv').write_bytes(out)
                             playback = plistlib.loads(c.request('SETUP', 'rtsp://receiver',
                                 plistlib.dumps({'streams': [descriptor, descriptor]}, fmt=plistlib.FMT_BINARY)))
                             assert playback == {'streams': [{'type': 130, 'streamID': 3}, {'type': 130, 'streamID': 4}]}
+                            # Actual encrypted WLAN requestUI must not acknowledge an unavailable native owner.
+                            ui = plistlib.dumps({'type': 'requestUI', 'params': {'url': 'videoplayback:'}}, fmt=plistlib.FMT_BINARY)
+                            c.request('POST', '/command', ui, 503)
+                            event.request('POST', '/command', ui, 503)
                             c.request('TEARDOWN', 'rtsp://receiver', plistlib.dumps(
                                 {'streams': [{'type':130,'streamID':3}, {'type':130,'streamID':4}]}, fmt=plistlib.FMT_BINARY))
                         event.request('POST','/command',plistlib.dumps({'type':'fixture'},fmt=plistlib.FMT_BINARY))

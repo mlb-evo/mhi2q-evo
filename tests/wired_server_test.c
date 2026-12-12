@@ -142,6 +142,7 @@ static void fixture_audio_cancel(void *ctx, unsigned lane, uint64_t id) {
 }
 static unsigned char playback_body[AP_PLAYBACK_REPLY_BYTES];
 static size_t playback_body_size;
+static unsigned playback_notification;
 static uint64_t playback_key, playback_stream, playback_deadline;
 static unsigned fixture_playback(void *context, uint64_t key, uint64_t stream,
                                  const struct cp_playback_command *command, uint64_t now) {
@@ -182,6 +183,20 @@ static size_t fixture_playback_reply(void *context, uint64_t key, const unsigned
     playback_body_size = 0;
     return n;
 }
+static size_t fixture_playback_event(void *context, const unsigned char **body, uint64_t *stream) {
+    (void)context;
+    if (!playback_notification || !playback_stream) {
+        return 0;
+    }
+    struct ap_playback_scalar uuid = {0};
+    size_t n = 0;
+    assert(ap_playback_event_encode(playback_notification, &uuid, playback_body,
+                                    sizeof(playback_body), &n));
+    playback_notification = 0;
+    *body = playback_body;
+    *stream = playback_stream;
+    return n;
+}
 static int fixture_playback_allowed(void *context) {
     (void)context;
     return park_valid && parked && playback_bridge;
@@ -189,6 +204,7 @@ static int fixture_playback_allowed(void *context) {
 static void fixture_playback_close(void *context, uint64_t stream) {
     (void)context;
     if (!stream || stream == playback_stream) {
+        playback_notification = 0;
         playback_body_size = playback_deadline = 0;
     }
 }
@@ -226,6 +242,7 @@ int main(int argc, char **argv) {
     server.session.platform.playback = fixture_playback;
     server.session.platform.playback_poll = fixture_playback_poll;
     server.session.platform.playback_reply = fixture_playback_reply;
+    server.session.platform.playback_event = fixture_playback_event;
     server.session.platform.playback_close = fixture_playback_close;
     server.session.platform.playback_allowed = fixture_playback_allowed;
     server.session.platform.hmi.modes = modes;
@@ -263,6 +280,10 @@ int main(int argc, char **argv) {
                 parked = 0;
             } else if (command == '?') {
                 park_valid = parked = 0;
+            } else if (command == 'w') {
+                playback_notification = AP_PLAYBACK_NOTIFY_PAUSED;
+            } else if (command == 'e') {
+                playback_notification = AP_PLAYBACK_NOTIFY_ERROR;
             } else if (command == 'Z') {
                 playback_bridge = 0;
             } else if (command == 'z') {

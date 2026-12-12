@@ -32,6 +32,7 @@ struct cluster_bus {
     unsigned char command[CPP_REPLY_BYTES];
     void *playback_context;
     void (*playback_reply)(void *, const unsigned char *);
+    void (*playback_event)(void *, const unsigned char *);
     unsigned char phone_commands[CPHB_PHONE_QUEUE_LIMIT][CPHB_PHONE_COMMAND_BYTES];
     uint64_t phone_command_at[CPHB_PHONE_QUEUE_LIMIT];
     unsigned phone_command_count;

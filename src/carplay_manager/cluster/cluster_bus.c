@@ -230,13 +230,17 @@ static void read_commands(struct cluster_bus *b, uint64_t now) {
         for (size_t at = 0; at < (size_t)n;) {
             if (b->skip) {
                 size_t take = (size_t)n - at < b->skip ? (size_t)n - at : b->skip;
-                if (b->command_type == CPHB_CMD_TEL || b->command_type == CPHB_CMD_PLAYBACK_REPLY) {
+                if (b->command_type == CPHB_CMD_TEL || b->command_type == CPHB_CMD_PLAYBACK_REPLY ||
+                    b->command_type == CPHB_CMD_PLAYBACK_EVENT) {
                     memcpy(b->command + b->command_used, buffer + at, take);
                     b->command_used += (unsigned)take;
                 }
                 b->skip -= (uint32_t)take;
                 if (!b->skip && b->command_type == CPHB_CMD_PLAYBACK_REPLY && b->playback_reply) {
                     b->playback_reply(b->playback_context, b->command);
+                }
+                if (!b->skip && b->command_type == CPHB_CMD_PLAYBACK_EVENT && b->playback_event) {
+                    b->playback_event(b->playback_context, b->command);
                 }
                 if (!b->skip && b->command_type == CPHB_CMD_TEL &&
                     b->phone_command_count < CPHB_PHONE_QUEUE_LIMIT) {
@@ -260,12 +264,14 @@ static void read_commands(struct cluster_bus *b, uint64_t now) {
                 disconnect(b, "bad_frame", now);
                 return;
             }
-            b->command_type = ((type == CPHB_CMD_TEL && length == CPHB_PHONE_COMMAND_BYTES) ||
-                               (type == CPHB_CMD_PLAYBACK_REPLY && length == CPP_REPLY_BYTES)) &&
-                                      b->header[CPHB_FLAGS_OFFSET] == CPHB_FLAG_BINARY &&
-                                      !b->header[CPHB_RESERVED_OFFSET]
-                                  ? type
-                                  : 0;
+            b->command_type =
+                ((type == CPHB_CMD_TEL && length == CPHB_PHONE_COMMAND_BYTES) ||
+                 ((type == CPHB_CMD_PLAYBACK_REPLY || type == CPHB_CMD_PLAYBACK_EVENT) &&
+                  length == CPP_REPLY_BYTES)) &&
+                        b->header[CPHB_FLAGS_OFFSET] == CPHB_FLAG_BINARY &&
+                        !b->header[CPHB_RESERVED_OFFSET]
+                    ? type
+                    : 0;
             b->command_used = 0;
             b->skip = length;
             if (type == CPHB_CMD_SYNC_REQ) {

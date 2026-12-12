@@ -19,6 +19,13 @@ struct ap_playback_state {
     unsigned ready, playing, position_known, duration_known;
     unsigned position_ms, duration_ms;
 };
+enum {
+    AP_PLAYBACK_NOTIFY_PLAYING = 1,
+    AP_PLAYBACK_NOTIFY_PAUSED = 2,
+    AP_PLAYBACK_NOTIFY_ERROR = 3
+};
+int ap_playback_event_encode(unsigned event, const struct ap_playback_scalar *, unsigned char *,
+                             size_t, size_t *);
 int ap_playback_scalar_capture(struct ap_playback_scalar *, const struct bp_view *, unsigned);
 int ap_playback_reply_capture(struct ap_playback_reply *, const struct bp_view *,
                               enum ap_playback_message);

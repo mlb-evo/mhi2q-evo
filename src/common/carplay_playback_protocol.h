@@ -33,6 +33,11 @@ enum {
     CPP_STOP = 7,
     CPP_END = 8,
     CPP_INFO = 9,
+    CPP_REQUEST_UI = 10,
+    /* EVENT: scope, PREPARE serial (item epoch), kind, value, zero tail. */
+    CPP_EVENT_PLAYING = 1,
+    CPP_EVENT_PAUSED = 2,
+    CPP_EVENT_ERROR = 3,
     CPP_OK = 0,
     CPP_UNAVAILABLE = 1,
     CPP_INVALID = 2,

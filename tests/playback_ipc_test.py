@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory() as folder:
         {'messageID': 44},
         {'kind': 'request', 'messageID': {'unsupported': 'container'}},
         {'item': {'Content-Location': 'https://example.invalid/video.mp4', 'uuid': 'replacement'}},
+        {'rate': 0.0},
     ]
     paths = []
     for i, message in enumerate(messages):
@@ -47,6 +48,11 @@ with tempfile.TemporaryDirectory() as folder:
         outer = plistlib.loads(body)
         assert set(outer) == {'params'} and set(outer['params']) == {'data'}
         return plistlib.loads(outer['params']['data'])
+    assert reply('playing') == {'type': 'playbackState', 'name': 'playing', 'item': {'uuid': 'queue-α'}}
+    assert reply('resumed') == reply('playing')
+    assert reply('paused') == {'type': 'playbackState', 'name': 'paused'}
+    assert reply('display-error') == {'type': 'error', 'error': {'domain': '', 'code': -12927}, 'uuid': 'queue-α'}, reply('display-error')
+    assert reply('native-error') == reply('display-error') == reply('bridge-error')
     seek = {'kind': 'response', 'type': 'seek', 'messageID': 2**64-1}
     assert reply('seek') == seek and reply('seek-reopened') == seek
     info = reply('info')

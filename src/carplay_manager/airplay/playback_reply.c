@@ -66,6 +66,25 @@ static void field(struct bp_writer *w, unsigned *keys, unsigned *values, unsigne
     keys[*n] = bp_text(w, name);
     values[(*n)++] = (unsigned)value;
 }
+static int envelope(struct bp_writer *writer, size_t inner_n, unsigned char *out, size_t cap,
+                    size_t *size) {
+    struct bp_writer *w = writer;
+    if (inner_n > cap) {
+        return 0;
+    }
+    memcpy(out, w->bytes, inner_n);
+    bp_init(w);
+    unsigned data_key = bp_text(w, AP_PLAYBACK_FIELD_DATA), data_value = bp_data(w, out, inner_n);
+    unsigned params_key = bp_text(w, AP_PLAYBACK_FIELD_PARAMS);
+    unsigned params_value = bp_object(w, &data_key, &data_value, 1);
+    int root = bp_object(w, &params_key, &params_value, 1);
+    if (root < 0 || !bp_finish(w, (unsigned)root, size) || *size > cap) {
+        *size = 0;
+        return 0;
+    }
+    memcpy(out, w->bytes, *size);
+    return 1;
+}
 int ap_playback_reply_encode(const struct ap_playback_reply *r,
                              const struct ap_playback_scalar *uuid,
                              const struct ap_playback_state *s, unsigned char *out, size_t cap,
@@ -132,16 +151,36 @@ int ap_playback_reply_encode(const struct ap_playback_reply *r,
     if (inner < 0 || !bp_finish(&w, (unsigned)inner, &inner_n) || inner_n > cap) {
         return 0;
     }
-    memcpy(out, w.bytes, inner_n);
+    return envelope(&w, inner_n, out, cap, size);
+}
+int ap_playback_event_encode(unsigned event, const struct ap_playback_scalar *uuid,
+                             unsigned char *out, size_t cap, size_t *size) {
+    struct bp_writer w;
+    unsigned keys[REPLY_FIELD_LIMIT], values[REPLY_FIELD_LIMIT], n = 0;
+    size_t inner_n;
     bp_init(&w);
-    unsigned data_key = bp_text(&w, AP_PLAYBACK_FIELD_DATA), data_value = bp_data(&w, out, inner_n);
-    unsigned params_key = bp_text(&w, AP_PLAYBACK_FIELD_PARAMS);
-    unsigned params_value = bp_object(&w, &data_key, &data_value, 1);
-    int root = bp_object(&w, &params_key, &params_value, 1);
-    if (root < 0 || !bp_finish(&w, (unsigned)root, size) || *size > cap) {
-        *size = 0;
-        return 0;
+    field(&w, keys, values, &n, AP_PLAYBACK_FIELD_TYPE,
+          bp_text(&w, event == AP_PLAYBACK_NOTIFY_ERROR ? AP_PLAYBACK_ERROR : AP_PLAYBACK_STATE));
+    if (event == AP_PLAYBACK_NOTIFY_ERROR) {
+        unsigned ek[] = {bp_text(&w, AP_PLAYBACK_ERROR_DOMAIN),
+                         bp_text(&w, AP_PLAYBACK_ERROR_CODE)};
+        unsigned ev[] = {bp_text(&w, ""), bp_signed_int(&w, AP_PLAYBACK_ERROR_INCOMPATIBLE_ASSET)};
+        field(&w, keys, values, &n, AP_PLAYBACK_ERROR, bp_object(&w, ek, ev, 2));
+        if (uuid->size) {
+            field(&w, keys, values, &n, AP_PLAYBACK_FIELD_ITEM_UUID, scalar(&w, uuid));
+        }
+    } else {
+        field(&w, keys, values, &n, AP_PLAYBACK_EVENT_NAME,
+              bp_text(&w, event == AP_PLAYBACK_NOTIFY_PLAYING ? AP_PLAYBACK_PLAYING
+                                                              : AP_PLAYBACK_PAUSED));
+        if (event == AP_PLAYBACK_NOTIFY_PLAYING) {
+            unsigned k = bp_text(&w, AP_PLAYBACK_FIELD_ITEM_UUID), v = scalar(&w, uuid);
+            field(&w, keys, values, &n, AP_PLAYBACK_FIELD_ITEM,
+                  bp_object(&w, &k, &v, uuid->size ? 1 : 0));
+        }
     }
-    memcpy(out, w.bytes, *size);
-    return 1;
+    int root = bp_object(&w, keys, values, n);
+    *size = 0;
+    return root >= 0 && bp_finish(&w, (unsigned)root, &inner_n) &&
+           envelope(&w, inner_n, out, cap, size);
 }

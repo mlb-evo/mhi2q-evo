@@ -1389,6 +1389,19 @@ static void playback_closed(void *owner, uint64_t stream) {
     carplay_cluster_playback_close(((struct receiver *)owner)->cluster, stream);
 }
 static int playback_tick(struct receiver *r) {
+    if (r->core.playback.negotiated && r->event.fd >= 0) {
+        const unsigned char *body;
+        uint64_t stream, boundary;
+        size_t n = carplay_cluster_playback_event(r->cluster, &body, &stream);
+        if (n && cp_playback_find(&r->core.playback, stream) >= 0) {
+            char header[CP_CHANNEL_REPLY_HEADER_BYTES];
+            if (cp_event_queue_playback(header, sizeof(header), cp_event_next(&r->core.events),
+                                        stream, body, n, receiver_event_emit, r,
+                                        &boundary) != CP_EVENT_QUEUED) {
+                return 0;
+            }
+        }
+    }
     r->core.playback.allowed = receiver_playback_allowed(r);
     const struct cp_event_port port = wlan_event_port(r);
     if (!cp_session_playback_step(&r->core, &port, airplay_clock_now_ms())) {

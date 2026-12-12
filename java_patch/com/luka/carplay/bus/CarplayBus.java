@@ -61,6 +61,7 @@ public final class CarplayBus {
     public static final int EVT_TEL_COMM = 0x0041;
     public static final int EVT_PLAYBACK = 0x0050;
     public static final int CMD_PLAYBACK_REPLY = 0x0118;
+    public static final int CMD_PLAYBACK_EVENT = 0x0119;
     public static final int CMD_TEL = 0x0117;
     public static final int CMD_SYNC_REQ       = 0x0100;   /* replay all sticky state       */
     public static final int CMD_MAP_ZOOM       = 0x0110;   /* signed BE32 MapScale steps    */

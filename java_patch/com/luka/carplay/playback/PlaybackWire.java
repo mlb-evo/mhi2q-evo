@@ -5,7 +5,8 @@ public final class PlaybackWire {
     public static final int SCOPE = 0, SERIAL = 8, OPCODE = 16, VALUE = 20, TEXT = 24;
     public static final int REQUEST_BYTES = 24, REPLY_BYTES = 32, STATUS = 16, URL_LIMIT = 4096;
     public static final int OPEN = 1, PERMISSION = 2, PREPARE = 3, PLAY = 4, PAUSE = 5,
-        SEEK = 6, STOP = 7, END = 8, INFO = 9;
+        SEEK = 6, STOP = 7, END = 8, INFO = 9, REQUEST_UI = 10;
+    public static final int EVENT_PLAYING = 1, EVENT_PAUSED = 2, EVENT_ERROR = 3;
     public static final int OK = 0, UNAVAILABLE = 1, INVALID = 2, FORBIDDEN = 3;
     public static final int HEARTBEAT_MS = 250, LEASE_MS = 1000, ACK_TIMEOUT_MS = 6500;
     public static final int STATE = 20, POSITION = 24, DURATION = 28;
