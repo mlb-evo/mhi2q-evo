@@ -266,6 +266,12 @@ static int receive_vehicle_state(void *opaque, struct cm_vehicle_measurements *m
     struct receiver *r = opaque;
     return r->provider && dsicarplay_vehicle_snapshot(r->provider, measurements, NULL);
 }
+int receiver_playback_allowed(struct receiver *r) {
+    struct cm_vehicle_measurements state = {0};
+    int valid = receive_vehicle_state(r, &state);
+    carplay_cluster_playback_park(r->cluster, valid && state.park_valid && state.parked);
+    return carplay_cluster_playback_allowed(r->cluster);
+}
 static int receive_now_playing_state(void *opaque, uint64_t epoch,
                                      const struct iap2_now_playing_state *state) {
     struct receiver *r = opaque;
@@ -1383,6 +1389,11 @@ static void playback_closed(void *owner, uint64_t stream) {
     carplay_cluster_playback_close(((struct receiver *)owner)->cluster, stream);
 }
 static int playback_tick(struct receiver *r) {
+    r->core.playback.allowed = receiver_playback_allowed(r);
+    const struct cp_event_port port = wlan_event_port(r);
+    if (!cp_session_playback_step(&r->core, &port, airplay_clock_now_ms())) {
+        return 0;
+    }
     if (r->playback_pending) {
         unsigned status =
             carplay_cluster_playback_poll(r->cluster, r->playback_key, airplay_clock_now_ms());
@@ -1562,7 +1573,8 @@ static int application_tick(struct receiver *r) {
     }
     if (r->event.fd < 0 || r->core.events.transaction[CP_EVENT_TUNNEL].pending ||
         r->core.events.transaction[CP_EVENT_VIDEO].pending ||
-        r->core.events.transaction[CP_EVENT_COMMAND].pending) {
+        r->core.events.transaction[CP_EVENT_COMMAND].pending ||
+        r->core.events.transaction[CP_EVENT_PLAYBACK_PERMISSION].pending) {
         return 1;
     }
     size = wlan_iap2_tunnel_prepare_send(&r->app, &bytes, airplay_clock_now_ms());
@@ -1702,6 +1714,8 @@ static int event_delivery_written(void *context, enum cp_event_kind kind) {
         if (wlan_iap2_tunnel_error_code(&r->app)) {
             return RX_FAIL("iap_socket_completion");
         }
+    } else if (kind == CP_EVENT_PLAYBACK_PERMISSION) {
+        cp_session_playback_written(&r->core);
     } else if (kind == CP_EVENT_COMMAND) {
         wlan_hmi_written(r);
     } else {
@@ -1709,8 +1723,8 @@ static int event_delivery_written(void *context, enum cp_event_kind kind) {
     }
     return 1;
 }
-static const enum cp_event_kind event_delivery_order[] = {CP_EVENT_TUNNEL, CP_EVENT_COMMAND,
-                                                          CP_EVENT_VIDEO};
+static const enum cp_event_kind event_delivery_order[] = {
+    CP_EVENT_TUNNEL, CP_EVENT_COMMAND, CP_EVENT_VIDEO, CP_EVENT_PLAYBACK_PERMISSION};
 static const struct cp_event_delivery_policy event_delivery_policy = {
     event_delivery_written, event_delivery_order,
     sizeof(event_delivery_order) / sizeof(event_delivery_order[0])};

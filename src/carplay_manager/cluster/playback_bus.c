@@ -106,6 +106,10 @@ void playback_bus_reset(struct playback_bus *p) {
     }
     playback_bus_init(p, b);
 }
+int playback_bus_allowed(const struct playback_bus *p) {
+    return p && p->allowed && p->ready && !p->failed && p->bus->connected &&
+           p->connection == p->bus->connects;
+}
 void playback_bus_park(struct playback_bus *p, int allowed) {
     if (p->allowed != !!allowed) {
         p->heartbeat = 0;

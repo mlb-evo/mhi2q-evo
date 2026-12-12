@@ -101,6 +101,7 @@ void cp_session_screens_end(struct cp_session *, uint64_t generation, uint64_t n
  * transaction is one command, or a burst of knob/button input queued in one
  * pass. Local policy. */
 #define CP_EVENT_VIDEO_WRITE_TIMEOUT_MS 2000u
+#define CP_EVENT_PERMISSION_WRITE_TIMEOUT_MS 2000u
 enum { CP_EVENT_HEADER_BYTES = 256 };
 struct cp_event_port {
     void *context;
@@ -110,6 +111,8 @@ struct cp_event_port {
     const struct cp_hmi_platform *hmi;
     /* A screen command may be queued now (event channel open). */
     int (*video_ready)(void *);
+    /* Negotiated SETUP and a ready event channel suffice; RECORD is not required. */
+    int (*permission_ready)(void *);
     /* Screen UUID for a screen command; NULL when unavailable. */
     const char *(*screen_uuid)(void *, unsigned screen);
     /* A screen command could not be queued or timed out: close its lane. */
@@ -124,6 +127,10 @@ struct cp_event_port {
 unsigned cp_session_event_cseq(struct cp_session *);
 /* Write deadlines only; 0 after a timeout (the session must end). */
 int cp_session_event_deadlines(struct cp_session *, const struct cp_event_port *, uint64_t now);
+/* Publish newest permission once negotiated and event-ready; retain early
+ * changes and suppress values already written. 0 closes on failure/timeout. */
+int cp_session_playback_step(struct cp_session *, const struct cp_event_port *, uint64_t now);
+void cp_session_playback_written(struct cp_session *);
 /* Queues the next screen command; 0 after screen_failed (session ends). */
 int cp_session_video_step(struct cp_session *, const struct cp_event_port *, uint64_t now);
 /* Queues the next native HMI command; 0 when the session must end. */

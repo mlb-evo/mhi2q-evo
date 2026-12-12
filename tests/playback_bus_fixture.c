@@ -18,11 +18,12 @@ static void connect_hmi(struct cluster_bus *b, struct playback_bus *p) {
     assert(cluster_bus_init(b));
     playback_bus_init(p, b);
     playback_bus_park(p, 1);
+    assert(!playback_bus_allowed(p));
     uint64_t end = airplay_clock_now_ms() + 10000;
     while (!p->ready && airplay_clock_now_ms() < end) {
         pump(b, p);
     }
-    assert(p->ready);
+    assert(p->ready && playback_bus_allowed(p));
 }
 static struct cp_playback_command command(const char *path, enum ap_playback_message message,
                                           unsigned char *data) {
@@ -101,6 +102,7 @@ int main(int argc, char **argv) {
     assert(rpc(&a, &first, argv[6], AP_PLAYBACK_MESSAGE_INFO, key++) == 200);
     connect_hmi(&b, &second);
     cluster_bus_close(&a);
+    assert(!playback_bus_allowed(&first));
     assert(!playback_bus_take_reply(&first, key - 1, &body, &stream));
     assert(first.scope != second.scope);
     assert(rpc(&a, &first, argv[2], AP_PLAYBACK_MESSAGE_SET_RATE, key++) == 503);
@@ -119,6 +121,7 @@ int main(int argc, char **argv) {
     assert(rpc(&b, &second, argv[6], AP_PLAYBACK_MESSAGE_INFO, key++) == 200);
     save_reply(&second, key - 1, argv[12], "replaced");
     playback_bus_park(&second, 0);
+    assert(!playback_bus_allowed(&second));
     assert(rpc(&b, &second, argv[2], AP_PLAYBACK_MESSAGE_SET_RATE, key++) == 403);
     /* Keep pumping the permission heartbeat until Java has closed the stock session. */
     end = airplay_clock_now_ms() + 200;

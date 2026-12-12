@@ -664,14 +664,17 @@ static int event_failure(const struct usb_airplay_session *s, const char *reason
 }
 static int event_delivery_written(void *context, enum cp_event_kind kind) {
     struct usb_airplay_session *s = context;
-    if (kind == CP_EVENT_VIDEO) {
+    if (kind == CP_EVENT_PLAYBACK_PERMISSION) {
+        cp_session_playback_written(&s->core);
+    } else if (kind == CP_EVENT_VIDEO) {
         cp_session_video_written(&s->core);
     } else {
         cp_session_command_written(&s->core, &s->platform.hmi, airplay_clock_now_ms());
     }
     return 1;
 }
-static const enum cp_event_kind event_delivery_order[] = {CP_EVENT_COMMAND, CP_EVENT_VIDEO};
+static const enum cp_event_kind event_delivery_order[] = {CP_EVENT_COMMAND, CP_EVENT_VIDEO,
+                                                          CP_EVENT_PLAYBACK_PERMISSION};
 static const struct cp_event_delivery_policy event_delivery_policy = {
     event_delivery_written, event_delivery_order,
     sizeof(event_delivery_order) / sizeof(event_delivery_order[0])};
@@ -682,6 +685,13 @@ static int event_ready(void *context) {
     const struct wired_event *e = context;
     return usb_airplay_session_ready(e->session, e->control, e->event_fd) &&
            e->control->state == WIRED_CONTROL_READY &&
+           CP_CHANNEL_TX_BYTES - cp_channel_pending(&e->session->event) >=
+               BP_MAX_BYTES + WIRED_CONTROL_HEADER_BYTES;
+}
+static int event_permission_ready(void *context) {
+    const struct wired_event *e = context;
+    return e->event_fd >= 0 && e->control->state == WIRED_CONTROL_READY &&
+           !cp_phase_finishing(e->session->core.lifetime.phase) &&
            CP_CHANNEL_TX_BYTES - cp_channel_pending(&e->session->event) >=
                BP_MAX_BYTES + WIRED_CONTROL_HEADER_BYTES;
 }
@@ -699,6 +709,7 @@ static struct cp_event_port event_port(struct wired_event *e, struct bp_writer *
                                   .writer = w,
                                   .hmi = &e->session->platform.hmi,
                                   .video_ready = event_ready,
+                                  .permission_ready = event_permission_ready,
                                   .screen_uuid = event_screen_uuid,
                                   .screen_failed = event_screen_failed,
                                   .command_ready = event_ready};
@@ -773,6 +784,9 @@ int usb_airplay_session_tick(struct usb_airplay_session *s, struct usb_airplay_c
     }
     if (parsed != CP_CHANNEL_INCOMPLETE) {
         return event_failure(s, parsed == CP_CHANNEL_OVERFLOW ? "input_full" : "parse", parsed);
+    }
+    if (!cp_session_playback_step(&s->core, &port, now)) {
+        return event_failure(s, "playback_permission", 0);
     }
     if (!cp_session_video_step(&s->core, &port, now)) {
         return event_failure(s, "video_command", 0);

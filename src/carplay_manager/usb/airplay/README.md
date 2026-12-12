@@ -395,7 +395,9 @@ it (`wired_setup_enabled_features`).
 
 `videoPlayback` (CarPlay video) is echoed the same way, only when offered, and
 marks `core.playback.negotiated`; `/info` carries `videoPlaybackInfo` with
-`videoPlaybackAllowed: false`. Playback V2 SETUP, TEARDOWN and `/command` are
+the live `videoPlaybackAllowed` value (valid Park and an acknowledged player
+scope). The event channel publishes permission changes after negotiated SETUP,
+without waiting for RECORD. Playback V2 SETUP, TEARDOWN and `/command` are
 handled by the shared session engine, not by this adapter (see
 [`../../session/README.md`](../../session/README.md)).
 

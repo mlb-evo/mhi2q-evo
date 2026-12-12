@@ -23,6 +23,7 @@ static uint64_t now_ms(void) {
     return (uint64_t)t.tv_sec * 1000 + (unsigned)t.tv_nsec / 1000000;
 }
 static unsigned pending_home, pending_url, media_allowed = 1;
+static unsigned park_valid, parked, playback_bridge = 1;
 static int pending_media, pending_night = -1;
 static unsigned pending_media_release;
 static void modes(void *context, const struct dm_state *state) {
@@ -181,6 +182,10 @@ static size_t fixture_playback_reply(void *context, uint64_t key, const unsigned
     playback_body_size = 0;
     return n;
 }
+static int fixture_playback_allowed(void *context) {
+    (void)context;
+    return park_valid && parked && playback_bridge;
+}
 static void fixture_playback_close(void *context, uint64_t stream) {
     (void)context;
     if (!stream || stream == playback_stream) {
@@ -222,6 +227,7 @@ int main(int argc, char **argv) {
     server.session.platform.playback_poll = fixture_playback_poll;
     server.session.platform.playback_reply = fixture_playback_reply;
     server.session.platform.playback_close = fixture_playback_close;
+    server.session.platform.playback_allowed = fixture_playback_allowed;
     server.session.platform.hmi.modes = modes;
     server.session.platform.hmi.text_input = text_input;
     server.session.platform.hmi.take = take;
@@ -250,6 +256,17 @@ int main(int argc, char **argv) {
                 media_allowed = 0;
             } else if (command == 'Y') {
                 media_allowed = 1;
+            } else if (command == 'V') {
+                park_valid = parked = 1;
+            } else if (command == 'J') {
+                park_valid = 1;
+                parked = 0;
+            } else if (command == '?') {
+                park_valid = parked = 0;
+            } else if (command == 'Z') {
+                playback_bridge = 0;
+            } else if (command == 'z') {
+                playback_bridge = 1;
             } else if (command == 'p') {
                 capture_disabled = 1;
             } else if (command == 'u') {

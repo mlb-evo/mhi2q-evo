@@ -117,7 +117,7 @@ int wireless_buffered_info(struct receiver *r) {
     memcpy(saved_mac, mac, n);
     if (!carplay_info_build_session(&r->writer, CARPLAY_INFO_WIRELESS, r->device_id,
                                     r->info_bluetooth_id, r->info_cluster, &r->info_configuration,
-                                    r->main_buffered, &size) ||
+                                    r->main_buffered, receiver_playback_allowed(r), &size) ||
         !bp_open(&view, r->writer.bytes, size) ||
         !bp_dict(&view, view.root, WI_FIELD_MAC_ADDRESS, &obj) ||
         !bp_bytes(&view, obj, BP_ASCII_STRING, &mac, &n) || n != sizeof(saved_mac)) {

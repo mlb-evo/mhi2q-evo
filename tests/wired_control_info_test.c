@@ -14,7 +14,7 @@ static void control_lifetime(void) {
     c.session = &session;
 }
 static const unsigned char query[] = "GET /info RTSP/1.0\r\nCSeq: 17\r\nContent-Length: 0\r\n\r\n";
-static void check_profile(const unsigned char *bytes, size_t size) {
+static void check_profile(const unsigned char *bytes, size_t size, unsigned expected_allowed) {
     struct ap_http_request response;
     struct bp_view v;
     unsigned object, count;
@@ -24,12 +24,12 @@ static void check_profile(const unsigned char *bytes, size_t size) {
     assert(bp_open(&v, bytes + response.head, response.body));
     assert(bp_dict_count(&v, v.root, &count) && count == 24);
     assert(bp_dict(&v, v.root, WI_FIELD_MAIN_BUFFERED_INFO, &object));
-    /* Playback V2 advertised, never allowed (user decision 2026-12-09). */
+    /* Permission is session state, independent of the frozen capability profile. */
     unsigned allowed;
     uint64_t allowed_value = 1;
     assert(bp_dict(&v, v.root, AP_PLAYBACK_INFO, &object) && bp_dict_count(&v, object, &count) &&
            count == 1 && bp_dict(&v, object, AP_PLAYBACK_INFO_ALLOWED, &allowed) &&
-           bp_uint(&v, allowed, &allowed_value) && !allowed_value);
+           bp_uint(&v, allowed, &allowed_value) && allowed_value == expected_allowed);
     assert(bp_dict(&v, v.root, WI_FIELD_FEATURES, &object));
     assert(bp_uint(&v, object, &features) && features == UINT64_C(0x144440b80));
     assert(bp_dict(&v, v.root, WI_FIELD_DISPLAYS, &object));
@@ -60,6 +60,7 @@ static void auxiliary_partial_test(void) {
     for (unsigned revoke = 0; revoke < 2; ++revoke) {
         usb_airplay_control_init(&c);
         control_lifetime();
+        session.playback.allowed = revoke;
         assert(usb_airplay_control_open(&c, "/unused", owner, 100));
         assert(usb_airplay_control_set_device(&c, owner, &info, &config, 100));
         /* Auxiliary requests go to the session layer (the shared engine);
@@ -208,6 +209,7 @@ int main(void) {
         config = wired_configuration_fixture();
         usb_airplay_control_init(&c);
         control_lifetime();
+        session.playback.allowed = revoke;
         assert(usb_airplay_control_open(&c, "/not-used", owner, 100));
         assert(usb_airplay_control_set_device(&c, owner, &info, &config, 100));
         config.width = 1;
@@ -221,10 +223,10 @@ int main(void) {
         size_t n;
         assert(usb_airplay_control_tx(&c, owner, 101, &p, &n));
         assert(n > 1 && !memcmp(p, "RTSP/1.0 200 OK\r\nCSeq: 17\r\n", 27));
-        check_profile(p, n);
+        check_profile(p, n, revoke);
         struct ap_http_request first;
         assert(ap_http_parse(p, n, &first) == 1 && first.total < n);
-        check_profile(p + first.total, n - first.total);
+        check_profile(p + first.total, n - first.total, revoke);
         assert(usb_airplay_control_sent(&c, owner, 1, 102));
         if (revoke) {
             struct usb_airplay_control_owner stale = owner;

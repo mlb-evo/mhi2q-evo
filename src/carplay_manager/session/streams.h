@@ -112,6 +112,8 @@ struct cp_playback_stream {
 struct cp_playback {
     /* videoPlayback echoed in the session SETUP enabledFeatures. */
     unsigned negotiated;
+    /* Latest permission and value actually written to this event connection. */
+    unsigned allowed, permission_sent, permission_value, permission_queued;
     unsigned issued;
     struct cp_playback_stream stream[CP_PLAYBACK_STREAMS];
 };

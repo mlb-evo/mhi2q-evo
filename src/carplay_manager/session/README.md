@@ -125,9 +125,14 @@ transports (`cp_playback` in `struct cp_session`):
 - Negotiation: the transport echoes `videoPlayback` in the session SETUP
   `enabledFeatures` only when the phone proposed it and sets
   `core.playback.negotiated`; an unproposed echo reportedly fails activation
-  (-6735). `/info` always carries `videoPlaybackInfo
-  {videoPlaybackAllowed: false}` (user decision 2026-12-09). The player and
-  the Park-based display permission are pending.
+  (-6735). `/info` carries the current `videoPlaybackInfo.videoPlaybackAllowed`:
+  a valid native Park report plus an acknowledged current Java player scope.
+  Unknown gear, source loss or HMI disconnect deny playback. The shared event
+  scheduler sends `setVideoPlaybackAllowed {params: {videoPlaybackAllowed}}`
+  after negotiation and event readiness, including before RECORD. It retains
+  early changes, coalesces queued updates, suppresses delivered duplicates and
+  ends the session on a blocked-write timeout. Permission stays live while the
+  capability profile is frozen.
 - SETUP: with the feature negotiated, a Playback V2 entry
   (`ap_setup_data_kind` = PLAYBACK) is opened by the engine before the
   transport sees it. `cp_playback_open` binds it to its clientUUID (455 for an
@@ -147,22 +152,23 @@ transports (`cp_playback` in `struct cp_session`):
 - /command: with the feature negotiated, `X-Apple-StreamID` in the Playback V2
   namespace routes to `cp_playback_command_dispatch` (invalid header 400,
   closed or unknown stream 404). It validates the outer
-  `{params: {data}}` and the inner player plist (string `type`, integer
-  `messageID` kept for correlation) and hands it to the port's
-  `cp_playback_player`. No unit has a player yet: NULL answers 503, never a
-  false 200. Only the message type and correlation are logged, never items or
+  `{params: {data}}` and the inner player plist (string `type`) and hands it
+  to the port's `cp_playback_player`. The manager waits for the scoped CPHB
+  acknowledgment. Typed message IDs are copied for playbackInfo/seek/property
+  responses on the event socket. A NULL player answers 503. Only the message type and correlation are logged, never items or
   URLs. Other `/command` requests keep the legacy dispatch.
 
 The P5092 vehicle provider records Park from the stock transmission-mode
-notification. The media path still needs an owned Cinemo session, verified
-audio and display routing, and live validation of Park notification timing.
+notification. A saved P5092 report confirms mode 1 with validity 0x81 as Park.
+The media path still needs verified audio/display routing and live validation
+of gear-change timing.
 The stock `DSIMediaPlayer.setPlaybackURL` requires an active media source.
 `sh scripts/test_p5092_fileplayer.sh` exercises the shipped Media Java jobs
 with host audio and hardware doubles, and runs the adapter under
 `java_patch/com/luka/carplay/playback/`. The adapter queues one URL, waits for an
 explicit play request and a stock session callback, and closes on permission
-loss. The adapter and native entry source are compiled into the Java patch, but are
-not yet instantiated by Playback V2.
+loss. PlaybackModule instantiates the adapter and native entry source on the
+stock Media dispatcher.
 
 The adapter accepts the implemented `NativeEntrySource` and supports
 `seekToSeconds(int)` through the bound physical `DSIMediaPlayer`. Before stock

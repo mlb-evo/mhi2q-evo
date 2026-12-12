@@ -389,6 +389,10 @@ int usb_airplay_server_tick(struct usb_airplay_server *s, uint64_t epoch, unsign
     if (!ready || epoch != s->usb_epoch) {
         return failed(s, "usb_owner", ESTALE, now);
     }
+    s->session.core.playback.allowed =
+        s->session.platform.playback_allowed
+            ? !!s->session.platform.playback_allowed(s->session.platform.context)
+            : 0;
     if (s->usb_bound) {
         struct sockaddr_in6 local;
         unsigned char mac[WI_MAC_BYTES];

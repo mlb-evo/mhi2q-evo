@@ -8,14 +8,18 @@ The manager uses scoped CPHB requests with deferred acknowledgments for URL,
 play/pause, seek and stop. Park loss, lease expiry and connection replacement
 close the owned session. Acknowledgment means command admission, not decoding.
 The full profile packages the native Media preload. Display/audio validation,
-Park permission publication and asynchronous player notifications remain outstanding.
+Asynchronous player notifications remain outstanding.
 Playback V2 request responses now use the event socket: playbackInfo, seek and
 property. Native position and duration are read on the Media dispatcher for the
 current entry; seek targets never substitute for native position. Buffer ranges,
 keep-up estimates, frame counts and audio properties are omitted because this
 bridge has no confirmed source for them. Typed message IDs and item UUIDs are
 copied before the incoming request body is released.
-Playback still reports disallowed.
+Permission now requires a valid native Park report and an acknowledged current
+CPHB player scope. Both /info and the negotiated event channel publish it;
+unknown gear, provider loss or HMI disconnect revoke it. Native Park value 1
+with validity 0x81 is present in the saved P5092 capture. Gear-change timing,
+actual decoding and audio/display routing still require validation in the car.
 
 All adapter calls and lifecycle callbacks belong to the stock Media dispatcher.
 The stock service owns attach, audio acquisition, URL jobs, detach and restoration

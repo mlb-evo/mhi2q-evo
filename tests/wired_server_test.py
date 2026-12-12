@@ -30,7 +30,25 @@ def receive(c, status=200):
         more=c.recv(n-len(body));assert more,'unexpected EOF';body+=more
     assert head.split(b'\r\n', 1)[0].split()[1] == str(status).encode(),head
     return headers,body
-def info(c, seq=7, method='GET', path='/info'):
+def event_command(channel):
+    head = b''
+    while not head.endswith(b'\r\n\r\n'):
+        part = channel.recv(1); assert part; head += part
+    lines = head[:-4].split(b'\r\n')
+    assert lines[0] == b'POST /command RTSP/1.0', head
+    headers = {k.lower(): v.strip() for k,v in (line.split(b':',1) for line in lines[1:])}
+    body = b''
+    while len(body) < int(headers[b'content-length']):
+        part = channel.recv(int(headers[b'content-length']) - len(body)); assert part; body += part
+    channel.sendall(b'RTSP/1.0 200 OK\r\nCSeq: ' + headers[b'cseq'] + b'\r\nContent-Length: 0\r\n\r\n')
+    return headers, plistlib.loads(body)
+
+def permission(channel, expected):
+    headers, message = event_command(channel)
+    assert b'x-apple-streamid' not in headers
+    assert message == {'type': 'setVideoPlaybackAllowed', 'params': {'videoPlaybackAllowed': expected}}
+
+def info(c, seq=7, method='GET', path='/info', allowed=False):
     # Captured stock request shape: GET may carry altScreenURLs, before/after SAP.
     body = plistlib.dumps({'altScreenURLs': ['maps:/car/instrumentcluster/map']},
                           fmt=plistlib.FMT_BINARY)
@@ -41,6 +59,7 @@ def info(c, seq=7, method='GET', path='/info'):
     h, body = receive(c)
     assert h[b'CSeq'].strip() == str(seq).encode()
     profile = plistlib.loads(body)
+    assert profile['videoPlaybackInfo'] == {'videoPlaybackAllowed': allowed}
     identity = {key: profile[key] for key in (
         'deviceID', 'macAddress', 'name', 'model', 'sourceVersion', 'features')}
     assert identity == {'deviceID': '02:11:22:33:44:55',
@@ -201,6 +220,13 @@ h,b=receive(c);reply=plistlib.loads(b);assert h[b'CSeq'].strip()==b'2'
 assert set(reply)=={'eventPort','timingPort','enabledFeatures'} and reply['enabledFeatures']==['videoPlayback']
 assert 0<reply['eventPort']<=65535 and 0<reply['timingPort']<=65535
 event=socket.create_connection(('::1',reply['eventPort']),timeout=3)
+permission(event, False)  # initial unknown gear; sent before RECORD
+for command, expected in [(b'V', True), (b'Z', False), (b'z', True),
+                           (b'J', False), (b'V', True), (b'?', False)]:
+    p.stdin.write(command); p.stdin.flush()
+    permission(event, expected)
+    info(c, allowed=expected)  # permission remains live after the /info profile froze
+
 # The receiver is the NTP client toward the phone's SETUP timingPort
 # (2026-12-03 USB capture: the phone never queried ours). Answer its requests
 # with a peer clock 100 s ahead; replies to our own request below still work.
@@ -244,19 +270,9 @@ def playback_command(channel, message, seq):
                      f'\r\nContent-Length: {len(body)}\r\n\r\n').encode() + body)
 
 def player_response():
-    head = b''
-    while not head.endswith(b'\r\n\r\n'):
-        part = event.recv(1); assert part; head += part
-    lines = head[:-4].split(b'\r\n')
-    assert lines[0] == b'POST /command RTSP/1.0', head
-    headers = {k.lower(): v.strip() for k,v in (line.split(b':',1) for line in lines[1:])}
+    headers, message = event_command(event)
     assert int(headers[b'x-apple-streamid']) == stream_id
-    body = b''
-    while len(body) < int(headers[b'content-length']):
-        part = event.recv(int(headers[b'content-length']) - len(body)); assert part; body += part
-    message = plistlib.loads(plistlib.loads(body)['params']['data'])
-    event.sendall(b'RTSP/1.0 200 OK\r\nCSeq: ' + headers[b'cseq'] + b'\r\nContent-Length: 0\r\n\r\n')
-    return message
+    return plistlib.loads(message['params']['data'])
 
 playback_command(c, {'type': 'playbackInfo', 'kind': 'request', 'messageID': 'control-π'}, 880)
 h, _ = receive(c); assert h[b'CSeq'].strip() == b'880'

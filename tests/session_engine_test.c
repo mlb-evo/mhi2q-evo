@@ -507,6 +507,65 @@ static void hmi_complete(void *context, unsigned client, unsigned kind, unsigned
     ++f->completes;
     f->last_error = error;
 }
+static void permission_value(struct event_fake *f, int expected) {
+    struct ap_http_request q;
+    struct bp_view v;
+    unsigned type, params, allowed;
+    const unsigned char *text;
+    size_t n;
+    uint64_t value;
+    assert(ap_http_parse(f->out, f->used, &q) == 1 && !q.response);
+    assert(bp_open(&v, f->out + q.head, q.body));
+    assert(bp_dict(&v, v.root, "type", &type) && bp_bytes(&v, type, BP_ASCII_STRING, &text, &n));
+    assert(n == strlen("setVideoPlaybackAllowed") && !memcmp(text, "setVideoPlaybackAllowed", n));
+    assert(bp_dict(&v, v.root, "params", &params) &&
+           bp_dict(&v, params, "videoPlaybackAllowed", &allowed) && bp_uint(&v, allowed, &value));
+    assert(value == (unsigned)expected);
+}
+static void test_playback_permission(void) {
+    static struct bp_writer writer;
+    struct event_fake f = {0};
+    struct cp_session s;
+    cp_session_init(&s);
+    const struct cp_event_port p = {
+        .context = &f, .writer = &writer, .emit = event_emit, .permission_ready = event_ready};
+    s.playback.allowed = 1;
+    f.ready = 1;
+    assert(cp_session_playback_step(&s, &p, 1) && !f.used); // no feature proposal
+    s.playback.negotiated = 1;
+    f.ready = 0;
+    assert(cp_session_playback_step(&s, &p, 2) && !f.used); // early Park retained
+    f.ready = 1;
+    assert(!s.record.accepted && cp_session_playback_step(&s, &p, 3) && f.used);
+    permission_value(&f, 1);
+    assert(!s.playback.permission_sent);
+    size_t n = f.used;
+    s.playback.allowed = 0; // newest state waits behind a partial true write
+    assert(cp_session_playback_step(&s, &p, 4) && f.used == n);
+    cp_session_playback_written(&s);
+    assert(s.playback.permission_sent && s.playback.permission_value == 1);
+    f.used = 0;
+    assert(cp_session_playback_step(&s, &p, 5) && f.used);
+    permission_value(&f, 0);
+    cp_session_playback_written(&s);
+    n = f.used;
+    assert(cp_session_playback_step(&s, &p, 6) && f.used == n); // unchanged state suppressed
+    s.playback.allowed = 1;
+    f.used = 0;
+    assert(cp_session_playback_step(&s, &p, 7));
+    assert(!cp_session_playback_step(&s, &p, 7 + CP_EVENT_PERMISSION_WRITE_TIMEOUT_MS));
+    assert(!cp_session_event_deadlines(&s, &p, 7 + CP_EVENT_PERMISSION_WRITE_TIMEOUT_MS));
+    cp_session_release(&s, CP_PHASE_DISCONNECT);
+    assert(!s.playback.allowed && !s.playback.permission_sent && !s.playback.negotiated);
+    s.playback.negotiated = 1;
+    f.used = 0;
+    assert(cp_session_playback_step(&s, &p, 10000));
+    permission_value(&f, 0); // reconnect never reuses prior true
+    cp_session_playback_written(&s);
+    s.playback.allowed = 1;
+    f.used = sizeof(f.out);
+    assert(!cp_session_playback_step(&s, &p, 10001)); // bounded queue failure closes
+}
 static void test_event_scheduler(void) {
     static struct bp_writer event_writer;
     struct event_fake f;
@@ -757,5 +816,6 @@ int main(void) {
     test_settings();
     test_input_batch();
     test_event_scheduler();
+    test_playback_permission();
     return 0;
 }

@@ -16,7 +16,13 @@
     " " WC_PATH " " AP_HTTP_RTSP_VERSION "\r\n" AP_HTTP_HEADER_STREAM_ID                           \
     ": %llu\r\nCSeq: %u\r\nContent-Length: %lu\r\nContent-Type: " AP_HTTP_TYPE_BINARY_PLIST        \
     "\r\n\r\n"
-enum cp_event_kind { CP_EVENT_COMMAND, CP_EVENT_TUNNEL, CP_EVENT_VIDEO, CP_EVENT_KINDS };
+enum cp_event_kind {
+    CP_EVENT_COMMAND,
+    CP_EVENT_TUNNEL,
+    CP_EVENT_VIDEO,
+    CP_EVENT_PLAYBACK_PERMISSION,
+    CP_EVENT_KINDS
+};
 struct cp_event_transaction {
     unsigned pending;
     uint64_t deadline, write_end;

@@ -431,8 +431,9 @@ static int dispatch(struct usb_airplay_control *c, uint64_t now) {
         } else {
             cp_profile_freeze(&c->session->profile);
             size_t n;
-            if (!carplay_info_build(&c->info_writer, CARPLAY_INFO_WIRED, c->info.device, NULL, 1,
-                                    &c->configuration, &n) ||
+            if (!carplay_info_build_session(&c->info_writer, CARPLAY_INFO_WIRED, c->info.device,
+                                            NULL, 1, &c->configuration, 1,
+                                            c->session->playback.allowed, &n) ||
                 !response(c, AP_HTTP_RESPONSE_OK, c->info_writer.bytes, n, WIRED_CONTROL_TYPE_PLIST,
                           now)) {
                 return fail(c, "info_response", EINVAL, now);

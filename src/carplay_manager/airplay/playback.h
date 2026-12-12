@@ -11,6 +11,7 @@
 /* /info dictionary whose presence CarKit tests, and its permission key. */
 #define AP_PLAYBACK_INFO "videoPlaybackInfo"
 #define AP_PLAYBACK_INFO_ALLOWED "videoPlaybackAllowed"
+#define AP_PLAYBACK_SET_ALLOWED "setVideoPlaybackAllowed"
 
 /* POST /command binds to a stream-130 instance with X-Apple-StreamID
  * (AP_HTTP_HEADER_STREAM_ID). Outer /command plist {params: {data: <serialized inner plist>}}. */

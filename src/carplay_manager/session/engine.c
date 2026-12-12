@@ -613,7 +613,55 @@ static int command_deadline(struct cp_session *s, const struct cp_event_port *p,
     return 1;
 }
 int cp_session_event_deadlines(struct cp_session *s, const struct cp_event_port *p, uint64_t now) {
+    if (cp_event_expired(&s->events.transaction[CP_EVENT_PLAYBACK_PERMISSION], now)) {
+        cp_log_puts("playback_permission=failed reason=write_timeout");
+        return 0;
+    }
     return video_deadline(s, p, now) && command_deadline(s, p, now);
+}
+void cp_session_playback_written(struct cp_session *s) {
+    s->playback.permission_sent = 1;
+    s->playback.permission_value = s->playback.permission_queued;
+    cp_event_retire(&s->events.transaction[CP_EVENT_PLAYBACK_PERMISSION]);
+}
+int cp_session_playback_step(struct cp_session *s, const struct cp_event_port *p, uint64_t now) {
+    if (cp_event_expired(&s->events.transaction[CP_EVENT_PLAYBACK_PERMISSION], now)) {
+        return 0;
+    }
+    if (!s->playback.negotiated) {
+        s->playback.permission_sent = 0;
+        return 1;
+    }
+    if ((s->playback.permission_sent && s->playback.permission_value == !!s->playback.allowed) ||
+        any_pending(s) || !p->permission_ready || !p->permission_ready(p->context)) {
+        return 1;
+    }
+    struct bp_writer *w = p->writer;
+    bp_init(w);
+    unsigned allowed_key = bp_text(w, AP_PLAYBACK_INFO_ALLOWED),
+             allowed_value = bp_bool(w, s->playback.allowed);
+    unsigned keys[] = {bp_text(w, WC_TYPE), bp_text(w, AP_PLAYBACK_FIELD_PARAMS)};
+    unsigned values[] = {bp_text(w, AP_PLAYBACK_SET_ALLOWED),
+                         bp_object(w, &allowed_key, &allowed_value, 1)};
+    int root = bp_object(w, keys, values, sizeof(keys) / sizeof(keys[0]));
+    size_t n;
+    if (root < 0 || !bp_finish(w, (unsigned)root, &n)) {
+        return 0;
+    }
+    unsigned seq = cp_session_event_cseq(s);
+    char header[CP_EVENT_HEADER_BYTES];
+    uint64_t boundary;
+    if (!seq || cp_event_queue(header, sizeof(header), seq, w->bytes, n, p->emit, p->context,
+                               &boundary) != CP_EVENT_QUEUED) {
+        return 0;
+    }
+    s->playback.permission_queued = !!s->playback.allowed;
+    struct cp_event_transaction *transaction = &s->events.transaction[CP_EVENT_PLAYBACK_PERMISSION];
+    cp_event_begin(transaction, seq, boundary);
+    transaction->deadline = now + CP_EVENT_PERMISSION_WRITE_TIMEOUT_MS;
+    cp_log_printf("playback_permission=queued allowed=%u cseq=%u\n", s->playback.permission_queued,
+                  seq);
+    return 1;
 }
 int cp_session_video_step(struct cp_session *s, const struct cp_event_port *p, uint64_t now) {
     struct cp_event_transaction *video = &s->events.transaction[CP_EVENT_VIDEO];

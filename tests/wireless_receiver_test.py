@@ -603,6 +603,13 @@ Path(__file__).with_suffix('.apv').write_bytes(out)
                         assert setup['enabledFeatures'].count('mainBuffered') == (1 if attempt == 1 else 0)
                         if fixed:assert (setup['eventPort'],setup['timingPort'])==(42101,42103),setup
                         event=Client(setup['eventPort']);event.keys=(derive(shared,'Events-Salt','Events-Write-Encryption-Key'),derive(shared,'Events-Salt','Events-Read-Encryption-Key'))
+                        if 'videoPlayback' in setup['enabledFeatures']:
+                            head, body = event.wire()
+                            assert head.startswith(b'POST /command ')
+                            assert plistlib.loads(body) == {'type': 'setVideoPlaybackAllowed',
+                                                            'params': {'videoPlaybackAllowed': False}}
+                            seq = re.search(br'CSeq: (\d+)', head, re.I)[1]
+                            event.send(b'RTSP/1.0 200 OK\r\nCSeq: '+seq+b'\r\nContent-Length: 0\r\n\r\n')
                         event.request('POST','/command',plistlib.dumps({'type':'fixture'},fmt=plistlib.FMT_BINARY))
                         c.request('POST','/command',plistlib.dumps({'type':'futureCommandFixture','params':{'private':'PRIVATE-COMMAND-PARAMS'}},fmt=plistlib.FMT_BINARY))
                         c.request('POST','/command',plistlib.dumps({'type':'future\ncommand'},fmt=plistlib.FMT_BINARY))

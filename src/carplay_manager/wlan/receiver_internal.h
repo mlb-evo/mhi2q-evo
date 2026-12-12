@@ -144,4 +144,5 @@ int receiver_reserve_setup_id(struct receiver *r, const struct setup_stream *str
 /* Cooperative video IPC wait: SI liveness/commands and retired closes,
  * no nested phone/native manager dispatch. */
 int receiver_video_ipc_progress(void *context);
+int receiver_playback_allowed(struct receiver *);
 #endif

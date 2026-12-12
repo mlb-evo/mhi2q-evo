@@ -81,7 +81,7 @@ The Java entry source and pinned stock callback seams now live in
 `java_patch/com/luka/carplay/playback/`; raw ingress retains the original request
 owner before dispatch, and a pre-play counter fence rejects old same-URL entries.
 The manager/HMI command bridge now instantiates the adapter on the stock Media
-dispatcher. Permission publication, display/audio validation and unsolicited player
-notifications remain outstanding. Playback V2 request responses use the current
-entry snapshot on the Media dispatcher. The production capability still reports playback
-disallowed; packaging alone does not establish working playback on hardware.
+dispatcher. Display/audio validation and unsolicited player notifications remain
+outstanding. Playback V2 request responses use the current entry snapshot on the
+Media dispatcher. Permission requires native Park and the current acknowledged
+player scope; packaging alone does not establish working playback on hardware.

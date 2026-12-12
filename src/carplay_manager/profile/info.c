@@ -13,7 +13,7 @@
 struct wi_builder {
     struct bp_writer *writer;
     const char *device_id, *bluetooth_id;
-    unsigned cluster, main_buffered;
+    unsigned cluster, main_buffered, playback_allowed;
     enum carplay_info_transport transport;
     const struct dm_configuration *config;
 };
@@ -455,12 +455,11 @@ static int info_extendedfeatures(struct wi_builder *b) {
     };
     return bp_array(b->writer, refs, sizeof(refs) / sizeof(refs[0]));
 }
-/* Playback V2 is advertised on both transports (user decision 2026-12-09)
- * so that a proposing phone can negotiate it, but never allowed: there is no
- * player and no Park-based display permission. featuresEx and playbackCapabilities
- * are omitted: their required content is unconfirmed. */
+/* Permission is live session state, independent of the frozen capability
+ * profile. featuresEx/playbackCapabilities remain omitted: unconfirmed content. */
 static int info_videoplayback(struct wi_builder *b) {
-    const struct wi_pair pairs[] = {{AP_PLAYBACK_INFO_ALLOWED, bp_bool(b->writer, 0)}};
+    const struct wi_pair pairs[] = {
+        {AP_PLAYBACK_INFO_ALLOWED, bp_bool(b->writer, b->playback_allowed)}};
     return wi_object(b->writer, pairs, sizeof(pairs) / sizeof(pairs[0]));
 }
 static int info(struct wi_builder *b) {
@@ -513,10 +512,10 @@ int carplay_info_configuration_valid(const struct dm_configuration *config) {
 int carplay_info_build_session(struct bp_writer *w, enum carplay_info_transport transport,
                                const char *device_id, const char *bluetooth_id, unsigned cluster,
                                const struct dm_configuration *config, unsigned main_buffered,
-                               size_t *size) {
+                               unsigned playback_allowed, size_t *size) {
     int root;
-    struct wi_builder builder = {w,         device_id, bluetooth_id, cluster, main_buffered,
-                                 transport, config};
+    struct wi_builder builder = {
+        w, device_id, bluetooth_id, cluster, main_buffered, !!playback_allowed, transport, config};
     if (!w || !size || (transport != CARPLAY_INFO_WIRED && transport != CARPLAY_INFO_WIRELESS) ||
         !carplay_info_mac_valid(device_id)) {
         return 0;
@@ -546,6 +545,6 @@ int carplay_info_identity(struct bp_writer *w, const char *device_id, size_t *si
 int carplay_info_build(struct bp_writer *w, enum carplay_info_transport transport,
                        const char *device_id, const char *bluetooth_id, unsigned cluster,
                        const struct dm_configuration *config, size_t *size) {
-    return carplay_info_build_session(w, transport, device_id, bluetooth_id, cluster, config, 1,
+    return carplay_info_build_session(w, transport, device_id, bluetooth_id, cluster, config, 1, 0,
                                       size);
 }

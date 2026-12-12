@@ -114,6 +114,9 @@ void carplay_cluster_tick(struct carplay_cluster *c, uint64_t now, const struct 
     cluster_bus_tick(&c->bus, now);
     playback_bus_tick(&c->playback, now);
 }
+int carplay_cluster_playback_allowed(const struct carplay_cluster *c) {
+    return c && playback_bus_allowed(&c->playback);
+}
 void carplay_cluster_playback_park(struct carplay_cluster *c, int allowed) {
     if (c) {
         playback_bus_park(&c->playback, allowed);

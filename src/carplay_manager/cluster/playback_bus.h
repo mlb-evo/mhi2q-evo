@@ -20,6 +20,7 @@ struct playback_bus {
 void playback_bus_init(struct playback_bus *, struct cluster_bus *);
 void playback_bus_reset(struct playback_bus *);
 void playback_bus_tick(struct playback_bus *, uint64_t now);
+int playback_bus_allowed(const struct playback_bus *);
 void playback_bus_park(struct playback_bus *, int allowed);
 unsigned playback_bus_poll(struct playback_bus *, uint64_t key, uint64_t now);
 /* Consumed once after successful poll, before accepting another command.
