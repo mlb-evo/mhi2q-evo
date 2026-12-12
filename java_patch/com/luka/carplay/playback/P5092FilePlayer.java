@@ -42,6 +42,11 @@ public final class P5092FilePlayer {
         boolean release(Object owner);
     }
 
+    public interface AudioOwnership {
+        boolean begin(Object owner, Permission permission);
+        boolean current(Object owner);
+        void end(Object owner);
+    }
     private static final int MILLIS_PER_SECOND = 1000;
     private static final int MAX_SEEK_SECONDS = Integer.MAX_VALUE / MILLIS_PER_SECOND;
 
@@ -49,6 +54,7 @@ public final class P5092FilePlayer {
     private final Permission permission;
     private final EntrySource entries;
     private final VideoOutput output;
+    private final AudioOwnership audio;
     private Object outputOwner;
     private final int audioConnection;
     private final int sessionType;
@@ -58,14 +64,15 @@ public final class P5092FilePlayer {
     private int startMs;
 
     public P5092FilePlayer(IMediaFilePlayerService service, Permission permission, EntrySource entries,
-                    VideoOutput output, int audioConnection, int sessionType) {
+                    VideoOutput output, AudioOwnership audio, int audioConnection, int sessionType) {
         this.service = service;
         this.permission = permission;
         this.entries = entries;
         this.output = output;
+        this.audio = audio;
         this.audioConnection = audioConnection;
         this.sessionType = sessionType;
-        if (service == null || permission == null || entries == null || output == null)
+        if (service == null || permission == null || entries == null || output == null || audio == null)
             throw new IllegalArgumentException("FilePlayer dependencies must be supplied");
     }
 
@@ -82,7 +89,7 @@ public final class P5092FilePlayer {
     public boolean hasFailed() { return failed; }
     public boolean requestUI() {
         Session current = session;
-        if (!permission.allowed() || current == null || current.closing || !current.seekableState()
+        if (!permission.allowed() || current == null || current.closing || !audio.current(current) || !current.seekableState()
                 || current.videoContext < 0 || current.entry == null || !current.entry.valid
                 || current.entry.target == null || !entries.isCurrent(current.entry)) return false;
         if (!output.show(current, current.videoContext)) return false;
@@ -106,7 +113,7 @@ public final class P5092FilePlayer {
     }
     private void refreshOwned() {
         Session current = session;
-        if (!permission.allowed() || (current != null && current.closing)) { stop(); return; }
+        if (!permission.allowed() || (current != null && (current.closing || !audio.current(current)))) { stop(); return; }
         if (current == null) { releaseOutput(); return; }
         current.startIfReady();
         if (current.started && current.entry != null && (!current.entry.valid
@@ -134,7 +141,7 @@ public final class P5092FilePlayer {
         State result = new State();
         Session current = session;
         if (!permission.allowed() || current == null || current.closing || !current.started
-                || !current.seekableState() || current.entry == null) return result;
+                || !current.seekableState() || !audio.current(current) || current.entry == null) return result;
         Entry entry = current.entry;
         if (!entry.valid || entry.target == null || !entries.isCurrent(entry)) return result;
         result.ready = true;
@@ -149,7 +156,7 @@ public final class P5092FilePlayer {
 
     /** True means the command was admitted. The stock jobs finish asynchronously. */
     public boolean setPlaying(boolean play) {
-        if (!permission.allowed()) {
+        if (!permission.allowed() || (session != null && !audio.current(session))) {
             stop();
             return false;
         }
@@ -158,7 +165,9 @@ public final class P5092FilePlayer {
         wantsPlay = play;
         try {
             if (session == null) {
-                session = new Session();
+                Session opening = new Session();
+                if (!audio.begin(opening, permission)) { wantsPlay = false; return false; }
+                session = opening;
                 session.trace("open_request");
                 service.open(session);
             } else if (session.player != null) {
@@ -182,7 +191,7 @@ public final class P5092FilePlayer {
         return seekToMillis(seconds >= 0 && seconds <= MAX_SEEK_SECONDS ? seconds * MILLIS_PER_SECOND : -1);
     }
     public boolean seekToMillis(int positionMs) {
-        if (!permission.allowed()) {
+        if (!permission.allowed() || (session != null && !audio.current(session))) {
             stop();
             return false;
         }
@@ -207,6 +216,8 @@ public final class P5092FilePlayer {
         wantsPlay = false;
         Session ending = session;
         if (ending != null) ending.closing = true;
+        RuntimeException audioFailure = null;
+        try { if (ending != null) audio.end(ending); } catch (RuntimeException failure) { audioFailure = failure; }
         RuntimeException outputFailure = null;
         try { releaseOutput(); } catch (RuntimeException failure) { outputFailure = failure; }
         if (ending == null) { if (outputFailure != null) throw outputFailure; return; }
@@ -236,6 +247,7 @@ public final class P5092FilePlayer {
         }
         if (cancelFailure != null) throw cancelFailure;
         if (outputFailure != null) throw outputFailure;
+        if (audioFailure != null) throw audioFailure;
     }
 
     private final class Entry implements EntryListener {
@@ -282,7 +294,7 @@ public final class P5092FilePlayer {
         }
 
         public boolean mayPlay() {
-            return current() && wantsPlay && permission.allowed();
+            return current() && wantsPlay && permission.allowed() && audio.current(owner);
         }
 
         public void failed() {
@@ -334,7 +346,7 @@ public final class P5092FilePlayer {
         public void onActive(IMediaSessionPlayer player) {
             if (session != this || closing) return;
             trace("active");
-            if (!permission.allowed() || !(player instanceof IMediaFileSessionPlayer)) {
+            if (!permission.allowed() || !audio.current(this) || !(player instanceof IMediaFileSessionPlayer)) {
                 stop();
                 return;
             }
@@ -367,6 +379,8 @@ public final class P5092FilePlayer {
             try {
                 if (ending != null) entries.cancel(ending);
             } finally {
+                try { audio.end(this); }
+                catch (RuntimeException failure) { Log.w("PlaybackAudio", "focus reconcile dispatch failed"); }
                 session = null;
                 url = null;
                 wantsPlay = false;

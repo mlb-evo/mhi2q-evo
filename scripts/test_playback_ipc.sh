@@ -21,7 +21,7 @@ find java_patch -name '*.java' > "$work/sources"
 "$JAVA_HOME/bin/java" -cp "$work/tools" PatchFilePlayerEntry \
     local_logs/p5092-analysis/P5092-lsd.jar "$work/classes"
 "$JAVA_HOME/bin/javac" -cp "$work/classes:local_logs/p5092-analysis/P5092-lsd.jar" \
-    -d "$work/classes" tests/PlaybackEndpointFixture.java
+    -d "$work/classes" tests/PlaybackEndpointFixture.java tests/TestVideoOutput.java
 python3 tests/playback_ipc_test.py "$work/manager" "$JAVA_HOME/bin/java" -Xverify:all \
     -cp "$work/classes:local_logs/p5092-analysis/P5092-lsd.jar" PlaybackEndpointFixture
 '

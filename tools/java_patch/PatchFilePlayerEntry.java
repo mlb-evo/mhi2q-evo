@@ -15,16 +15,23 @@ public final class PatchFilePlayerEntry implements Opcodes {
     static final String CONTROLLER = BASE + "dsi/media/MediaDSIPlayerControllerImpl";
     static final String LISTENER = BASE + "dsi/media/MediaDSIPlayerListener";
     static final String SERVICE = BASE + "content/media/fileplayer/FilePlayerController";
+    static final String OPEN = BASE + "content/media/fileplayer/JobSessionOpen";
+    static final String FOCUS = "de/audi/app/terminalmode/audio/AudioManager$AudioFocusClient$1";
+    static final String FOCUS_CLIENT = "de/audi/app/terminalmode/audio/AudioManager$AudioFocusClient";
+    static final String AUDIO_MANAGER = "de/audi/app/terminalmode/audio/AudioManager";
+    static final String AUDIO_HELPER = "com/luka/carplay/playback/P5092PlaybackAudio";
     static final String HELPER = "com/luka/carplay/playback/NativeEntrySource";
     static final String DSI = "Lorg/dsi/ifc/media/DSIMediaPlayer;";
     static final String DISPATCHER = "Lde/esolutions/fw/util/commons/job/DispatcherBase;";
-    static final String[] OWNERS = {CONTENT, SESSION, CONTROLLER, LISTENER, SERVICE};
+    static final String[] OWNERS = {CONTENT, SESSION, CONTROLLER, LISTENER, SERVICE, OPEN, FOCUS};
     static final String[] HASHES = {
         "367b3a965fafcdeb8ba080f7de277d4df77167b19a745f51b1bf60224b60cad1",
         "400f10ccdb1ffc4f3d67766334c547193923e9cdff13b7149949b4fae81e1ccf",
         "5dd96a4f5807396122e8eae4e352c12b5c3761c3a893e06d3e0d3e8bb123b487",
         "a3fc515e6aef4ca287842ee0757a114f7c1e1cdf180a68a9bd6f154392df67b6",
-        "8c992d569fa3ef1f3a5de3590b04e2b51ab69ec8ef324a01da61600c5265cc44"
+        "8c992d569fa3ef1f3a5de3590b04e2b51ab69ec8ef324a01da61600c5265cc44",
+        "9a45ef7cbe629cc3a5590c6ba4d37ce12a63ee3310127ef8a99371c6b21296fc",
+        "629f6c9a2458295606e484a5745445be25ac8a0494c2f829c338d294389390d0"
     };
 
     static MethodNode method(ClassNode cls, String name, String desc) {
@@ -55,7 +62,68 @@ public final class PatchFilePlayerEntry implements Opcodes {
             hash.append(String.format("%02x", b & 255));
         if (!HASHES[index].equals(hash.toString()))
             throw new IllegalArgumentException("Unreviewed P5092 class " + cls.name);
-        if (SERVICE.equals(cls.name)) {
+        if (OPEN.equals(cls.name)) {
+            cls.fields.add(new FieldNode(ACC_PRIVATE | ACC_FINAL | ACC_SYNTHETIC,
+                "carplayClient", "Ljava/lang/Object;", null, null));
+            MethodNode ctor = method(cls, "<init>", "(Lde/audi/atip/log/LogChannel;L" + BASE
+                + "content/media/fileplayer/IFilePlayerController;Lde/audi/atip/interapp/media/IMediaFilePlayerSession;)V");
+            int returns = 0;
+            for (AbstractInsnNode n : ctor.instructions.toArray()) if (n.getOpcode() == RETURN) {
+                InsnList store = new InsnList();
+                store.add(new VarInsnNode(ALOAD, 0)); store.add(new VarInsnNode(ALOAD, 3));
+                store.add(new FieldInsnNode(PUTFIELD, OPEN, "carplayClient", "Ljava/lang/Object;"));
+                ctor.instructions.insertBefore(n, store); returns++;
+            }
+            if (returns != 1) throw new IllegalArgumentException("Unreviewed open constructor");
+            InsnList begin = new InsnList();
+            begin.add(new VarInsnNode(ALOAD, 0));
+            begin.add(new FieldInsnNode(GETFIELD, OPEN, "carplayClient", "Ljava/lang/Object;"));
+            begin.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "activating", "(Ljava/lang/Object;)V", false));
+            method(cls, "start", "()V").instructions.insert(begin);
+            int attaches = 0;
+            for (MethodNode m : cls.methods) for (AbstractInsnNode n : m.instructions.toArray())
+                if (n instanceof MethodInsnNode && "attachSession".equals(((MethodInsnNode)n).name)) {
+                    InsnList code = new InsnList();
+                    code.add(new VarInsnNode(ALOAD, 0));
+                    code.add(new FieldInsnNode(GETFIELD, OPEN, "carplayClient", "Ljava/lang/Object;"));
+                    code.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "attaching", "(Ljava/lang/Object;)V", false));
+                    m.instructions.insertBefore(n, code); attaches++;
+                }
+            if (attaches != 2) throw new IllegalArgumentException("Unreviewed open attachment count " + attaches);
+        } else if (FOCUS.equals(cls.name)) {
+            cls.interfaces.add(AUDIO_HELPER + "$Replay");
+            MethodNode replay = new MethodNode(ACC_PUBLIC | ACC_SYNTHETIC, "playbackReplay", "()V", null, null);
+            replay.instructions.add(new VarInsnNode(ALOAD, 0));
+            replay.instructions.add(new MethodInsnNode(INVOKEVIRTUAL, FOCUS, "run", "()V", false));
+            replay.instructions.add(new InsnNode(RETURN)); cls.methods.add(replay);
+            MethodNode run = method(cls, "run", "()V");
+            int matches = 0;
+            for (AbstractInsnNode n : run.instructions.toArray())
+                if (n instanceof VarInsnNode && n.getOpcode() == ISTORE && ((VarInsnNode)n).var == 1) {
+                    InsnList code = new InsnList();
+                    code.add(new VarInsnNode(ILOAD, 1));
+                    code.add(new VarInsnNode(ALOAD, 0));
+                    code.add(new FieldInsnNode(GETFIELD, FOCUS, "val$pTerminalID", "I"));
+                    code.add(new VarInsnNode(ALOAD, 0));
+                    code.add(new FieldInsnNode(GETFIELD, FOCUS, "val$pAppId", "I"));
+                    code.add(new VarInsnNode(ALOAD, 0));
+                    code.add(new VarInsnNode(ALOAD, 0));
+                    code.add(new FieldInsnNode(GETFIELD, FOCUS, "this$1", "L" + FOCUS_CLIENT + ";"));
+                    code.add(new MethodInsnNode(INVOKESTATIC, FOCUS_CLIENT, "access$2200",
+                        "(L" + FOCUS_CLIENT + ";)L" + AUDIO_MANAGER + ";", false));
+                    code.add(new MethodInsnNode(INVOKESTATIC, AUDIO_MANAGER, "access$2000",
+                        "(L" + AUDIO_MANAGER + ";)Lde/audi/app/terminalmode/IContext;", false));
+                    code.add(new MethodInsnNode(INVOKEINTERFACE, "de/audi/app/terminalmode/IContext",
+                        "getDispatcher", "()" + DISPATCHER, true));
+                    code.add(new VarInsnNode(ALOAD, 0));
+                    code.add(new FieldInsnNode(GETFIELD, FOCUS, "this$1", "L" + FOCUS_CLIENT + ";"));
+                    code.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "resolve",
+                        "(ZIIL" + AUDIO_HELPER + "$Replay;" + DISPATCHER + "Ljava/lang/Object;)Z", false));
+                    code.add(new VarInsnNode(ISTORE, 1));
+                    run.instructions.insert(n, code); matches++;
+                }
+            if (matches != 1) throw new IllegalArgumentException("Unreviewed focus calculation");
+        } else if (SERVICE.equals(cls.name)) {
             cls.interfaces.add(HELPER + "$MediaOwner");
             MethodNode m = getter(cls, "carplayDispatcher", DISPATCHER);
             m.instructions.add(new FieldInsnNode(GETFIELD, SERVICE, "mediaDispatcher", DISPATCHER));

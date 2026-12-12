@@ -4,6 +4,7 @@ import com.luka.carplay.bus.CarplayBus;
 import com.luka.carplay.playback.NativeEntrySource;
 import com.luka.carplay.playback.PlaybackEndpoint;
 import com.luka.carplay.playback.P5092VideoDisplay;
+import com.luka.carplay.playback.P5092PlaybackAudio;
 import de.audi.atip.hmi.view.IDisplayManager;
 import de.audi.atip.hmi.HMIService;
 import de.audi.atip.interapp.media.IMediaFilePlayerService;
@@ -35,7 +36,7 @@ final class PlaybackModule implements Module {
         if (display == null) { handle.release(); return false; }
         final CarplayBus bus = CarplayBus.getInstance();
         final PlaybackEndpoint actor = new PlaybackEndpoint((IMediaFilePlayerService) service,
-            dispatcher, new NativeEntrySource(), new P5092VideoDisplay(display), new PlaybackEndpoint.Peer() {
+            dispatcher, new NativeEntrySource(), new P5092VideoDisplay(display), P5092PlaybackAudio.INSTANCE, new PlaybackEndpoint.Peer() {
                 public int generation() { return bus.currentGeneration(); }
                 public boolean event(int generation, byte[] data) {
                     return bus.sendScoped(CarplayBus.CMD_PLAYBACK_EVENT, CarplayBus.FLAG_BINARY,

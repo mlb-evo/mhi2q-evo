@@ -42,6 +42,14 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
     int displayContext = 78, switches, scalings;
     volatile boolean scopeChecked;
     int firstGeneration = -1;
+    final Object focusClient = new Object();
+    int sharedFocus;
+    boolean focus(final int app) {
+        P5092PlaybackAudio.Replay callback = new P5092PlaybackAudio.Replay() {
+            public void playbackReplay() { focus(app); }
+        };
+        return P5092PlaybackAudio.resolve(app == 43, 0, app, callback, owner, focusClient);
+    }
 
     Object proxy(Class type) { return Proxy.newProxyInstance(getClass().getClassLoader(), new Class[] {type}, this); }
     public Object invoke(Object proxy, Method method, Object[] args) {
@@ -54,6 +62,9 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
         if ("open".equals(name)) {
             assertOwner();
             client = (IMediaFilePlayerSession) args[0]; active = true; entry = 0; opens++;
+            P5092PlaybackAudio.activating(client);
+            if (!focus(2)) throw new AssertionError("native FilePlayer stole phone audio");
+            sharedFocus++;
             client.updateVideoContext(25);
             client.onActive(player); client.updateState(opens == 3
                 ? IMediaPlayerSession.STATE_STOPPED_WITH_ERROR : IMediaPlayerSession.STATE_PLAYING);
@@ -63,6 +74,7 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
             active = false; closes++;
             owner.execute(new Runnable() { public void run() {
                 if (client == ending) client = null;
+                focus(43);
                 ending.onClose();
             } }, 40);
         } else if ("getExtends".equals(name)) {
@@ -117,8 +129,9 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
     void assertOwner() { if (!owner.isDispatchThread()) throw new AssertionError("off-owner FilePlayer call"); }
     void run() throws Exception {
         final CarplayBus bus = CarplayBus.getInstance();
+        focus(43);
         final PlaybackEndpoint actor = new PlaybackEndpoint((IMediaFilePlayerService) proxy(IMediaFilePlayerService.class),
-            owner, new NativeEntrySource(), new P5092VideoDisplay((IDisplayManager) proxy(IDisplayManager.class)),
+            owner, new NativeEntrySource(), new P5092VideoDisplay((IDisplayManager) proxy(IDisplayManager.class)), P5092PlaybackAudio.INSTANCE,
             new PlaybackEndpoint.Peer() {
                 public int generation() { return bus.currentGeneration(); }
                 public boolean event(int generation, byte[] data) {
@@ -149,7 +162,7 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         while (!actor.isClosed() && System.nanoTime() < end) Thread.sleep(10);
         bus.stop(); nativeQueue.shutdownNow(); owner.thread.interrupt(); owner.thread.join(1000);
-        if (!actor.isClosed() || opens < 3 || closes < 3 || seeks < 4 || lastSeek != 90999 || !scopeChecked || switches < 4 || scalings < 2 || displayContext != 78)
+        if (sharedFocus != opens || !actor.isClosed() || opens < 3 || closes < 3 || seeks < 4 || lastSeek != 90999 || !scopeChecked || switches < 4 || scalings < 2 || displayContext != 78)
             throw new AssertionError("incomplete actor/native/epoch checks " + opens + "/" + closes + "/" + seeks + "/" + lastSeek + "/" + scopeChecked);
         System.out.println("PLAYBACK_HMI_PASS");
     }

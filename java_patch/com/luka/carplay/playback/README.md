@@ -95,3 +95,23 @@ real CPHB sockets in an isolated offline container. Independent Python plistlib
 checks the Playback V2 event envelopes, typed correlation and UUIDs, CMTime,
 unknown property omission and new-scope metadata reset. USB socket tests also
 exercise deferred control/event requests through the actual transport.
+
+The native AC201 route remains the stock FilePlayer audio route. The P5092
+AudioFocusClient callback additionally treats Media focus as logical CarPlay
+focus only for the exact leased client marked by the stock JobSessionOpen.
+The lease requires an existing physical CarPlay focus grant, current Park and
+CPHB permission, and the same focus-provider instance. This prevents the
+receiver's internal decode operation from asking the phone to yield audio.
+Other native FilePlayer clients, Radio and other non-Media focus events keep
+their stock behavior and revoke the lease. Suspend, stop, close and permission
+loss retire it. Pause retains it with the paused native session.
+
+Lease retirement replays the last physical focus callback on its own stock
+dispatcher. A newer event or provider generation cancels that replay. Replay
+executes directly in the queued task, so it cannot enqueue an old Media focus
+behind a newer user selection. Both injected stock classes have pinned SHA-256
+identities; the build verifies the exact packaged transformations. Native AC201
+routing, volume locks, job cleanup and wire changeModes processing are unchanged.
+Tests execute the stock open job and focus callback to its Property sink, plus
+the C/Java endpoint lifecycle. Real routing and iPhone continuation still require
+a fresh manual car run.

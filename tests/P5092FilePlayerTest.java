@@ -16,7 +16,7 @@ public final class P5092FilePlayerTest
     private static final String URL = "http://example.invalid/fixture.mp4";
     private final StringBuffer calls = new StringBuffer();
     private final P5092FilePlayer adapter = new P5092FilePlayer(
-        this, this, this, new TestVideoOutput(), AudioConnection.FILE_PLAYER_BORDBOOK, IMediaFilePlayerSession.TYPE_BOARDBOOK);
+        this, this, this, new TestVideoOutput(), new TestVideoOutput(), AudioConnection.FILE_PLAYER_BORDBOOK, IMediaFilePlayerSession.TYPE_BOARDBOOK);
     private final IMediaFileSessionPlayer player = (IMediaFileSessionPlayer) Proxy.newProxyInstance(
         IMediaFileSessionPlayer.class.getClassLoader(), new Class[] {IMediaFileSessionPlayer.class},
         this);

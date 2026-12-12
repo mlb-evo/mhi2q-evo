@@ -38,9 +38,9 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
     }
 
     public PlaybackEndpoint(IMediaFilePlayerService service, DispatcherBase dispatcher,
-                            P5092FilePlayer.EntrySource entries, P5092FilePlayer.VideoOutput output, Peer peer, Clock clock) {
+                            P5092FilePlayer.EntrySource entries, P5092FilePlayer.VideoOutput output, P5092FilePlayer.AudioOwnership audio, Peer peer, Clock clock) {
         this.dispatcher = dispatcher; this.peer = peer; this.clock = clock;
-        player = new P5092FilePlayer(service, this, entries, output,
+        player = new P5092FilePlayer(service, this, entries, output, audio,
             AudioConnection.FILE_PLAYER_BORDBOOK, IMediaFilePlayerSession.TYPE_BOARDBOOK);
     }
     public boolean isClosed() { return closed; }

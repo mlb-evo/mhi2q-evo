@@ -13,7 +13,8 @@ public final class P5092VideoDisplayTest implements InvocationHandler,
     final IMediaFileSessionPlayer player = (IMediaFileSessionPlayer) proxy(IMediaFileSessionPlayer.class);
     final DSIMediaPlayer nativePlayer = (DSIMediaPlayer) proxy(DSIMediaPlayer.class);
     final P5092VideoDisplay output = new P5092VideoDisplay((IDisplayManager) proxy(IDisplayManager.class));
-    final P5092FilePlayer adapter = new P5092FilePlayer(this, this, this, output, 201, 0);
+    final TestVideoOutput audio = new TestVideoOutput();
+    final P5092FilePlayer adapter = new P5092FilePlayer(this, this, this, output, audio, 201, 0);
     IMediaFilePlayerSession client;
     P5092FilePlayer.EntryListener entry;
     int current = 78, switches, plays, scales, closes;
@@ -172,6 +173,12 @@ public final class P5092VideoDisplayTest implements InvocationHandler,
         check(f.adapter.prepare(URL) && f.adapter.setPlaying(true), "invalid context fixture open");
         f.client.updateVideoContext(78); f.client.onActive(f.player);
         check(f.closes == 1 && f.plays == 0 && f.current == 78, "invalid/late context not rejected"); f.closeNative();
+
+        f = new P5092VideoDisplayTest(); f.shown(25); f.audio.failAudioEnd = true;
+        try { f.adapter.stop(); throw new AssertionError("expected focus reconcile failure"); }
+        catch (IllegalStateException expected) { }
+        check(f.current == 78 && f.closes == 1, "audio failure prevented native/display cleanup");
+        f.closeNative(); check(f.adapter.isClosed(), "audio failure retained native session");
 
         f = new P5092VideoDisplayTest(); f.extents = new int[] {0, 480};
         try { f.start(25); throw new AssertionError("expected invalid extents"); }
