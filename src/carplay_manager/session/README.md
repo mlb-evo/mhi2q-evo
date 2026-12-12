@@ -135,11 +135,13 @@ transports (`cp_playback` in `struct cp_session`):
   capability profile is frozen.
 - SETUP: with the feature negotiated, a Playback V2 entry
   (`ap_setup_data_kind` = PLAYBACK) is opened by the engine before the
-  transport sees it. `cp_playback_open` binds it to its clientUUID (455 for an
-  active one), allocates a streamID from 3 upwards (above the iAP2 tunnel's 1,
+  transport sees it. `cp_playback_open` allocates a session-owned streamID from
+  3 upwards (above the iAP2 tunnel's 1,
   never reused in a session, 4 active and 64 issued at most: local bounds)
   and `cp_setup_reply_control_item` replies `{type: 130, streamID}` without
-  `dataPort`. A request for a dedicated socket is refused with 461. The
+  `dataPort`. clientUUID is optional; a valid explicit hint retains duplicate
+  detection (455 for an active one). channelID is opaque peer metadata and is
+  never used as a numeric selector or ownership key. A request for a dedicated socket is refused with 461. The
   per-type duplicate rule does not apply to it, so the iAP2
   tunnel and Playback V2 coexist. Rollback closes it through
   `cp_setup_pending.control_ids`, never through the transport's type-130

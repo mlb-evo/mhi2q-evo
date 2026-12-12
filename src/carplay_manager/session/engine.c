@@ -32,15 +32,15 @@ static void data_setup_log(const struct cp_session *s, const struct ap_setup_des
     /* This is the protocol class UUID, never the peer's instance/client UUID. */
     int canonical =
         d->client_uuid_valid && ap_setup_uuid_valid(d->client_uuid, d->client_uuid_size);
-    cp_log_printf("setup_data kind=%s playback_negotiated=%u client_type=%.*s "
-                  "channel_id_present=%u channel_id_integer=%u dedicated_present=%u "
-                  "dedicated_valid=%u dedicated_value=%llu\n",
-                  data_kind_name(ap_setup_data_kind(d)), s->playback.negotiated,
-                  canonical ? (int)d->client_uuid_size : (int)(sizeof("invalid") - 1),
-                  canonical ? (const char *)d->client_uuid : "invalid", d->channel_id.present,
-                  d->channel_id.integer, d->wants_dedicated_socket.present,
-                  d->wants_dedicated_socket.valid,
-                  (unsigned long long)d->wants_dedicated_socket.value);
+    cp_log_printf(
+        "setup_data kind=%s playback_negotiated=%u client_type=%.*s "
+        "channel_id_present=%u channel_id_integer=%u channel_id_kind=%u dedicated_present=%u "
+        "dedicated_valid=%u dedicated_value=%llu\n",
+        data_kind_name(ap_setup_data_kind(d)), s->playback.negotiated,
+        canonical ? (int)d->client_uuid_size : (int)(sizeof("invalid") - 1),
+        canonical ? (const char *)d->client_uuid : "invalid", d->channel_id.present,
+        d->channel_id.integer, d->channel_id_kind, d->wants_dedicated_socket.present,
+        d->wants_dedicated_socket.valid, (unsigned long long)d->wants_dedicated_socket.value);
 }
 static int record(struct cp_session *s, const struct cp_session_port *p,
                   const struct ap_http_request *q, uint64_t now) {
@@ -462,10 +462,14 @@ int cp_session_stream_setup(struct cp_session *s, const struct cp_session_port *
             uint64_t stream_id = 0;
             unsigned status = cp_playback_open(&s->playback, d, &stream_id);
             cp_log_printf("playback_stream=%s stream_id=%llu status=%u session_type_present=%u "
-                          "control_type_present=%u channel_id_present=%u\n",
+                          "session_type_integer=%u control_type_present=%u control_type_integer=%u "
+                          "channel_id_present=%u instance_present=%u instance_canonical=%u\n",
                           status == AP_HTTP_RESPONSE_OK ? "opened" : "rejected",
                           (unsigned long long)stream_id, status, d->session_type.present,
-                          d->control_type.present, d->channel_id.present);
+                          d->session_type.integer, d->control_type.present, d->control_type.integer,
+                          d->channel_id.present, d->instance_uuid_present,
+                          d->instance_uuid_valid &&
+                              ap_setup_uuid_valid(d->instance_uuid, d->instance_uuid_size));
             if (status != AP_HTTP_RESPONSE_OK) {
                 error = status;
                 continue;

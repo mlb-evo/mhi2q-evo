@@ -259,7 +259,7 @@ h, b = receive(c); assert not b and h[b'CSeq'].strip() == b'5'
 # nested Playback V2 response on the event socket, retaining ID and StreamID.
 playback = stream_request(c, [{'type': 130,
     'clientTypeUUID': 'A6B27562-B43A-4F2D-B75F-82391E250194',
-    'clientUUID': '11111111-2222-3333-4444-555555555555', 'controlType': 1}])['streams'][0]
+    'channelID': 'synthetic-opaque-channel', 'controlType': 1}])['streams'][0]
 stream_id = playback['streamID']
 assert stream_id >= 3
 

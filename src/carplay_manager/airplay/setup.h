@@ -44,12 +44,13 @@ struct ap_setup_descriptor {
     const unsigned char *role_text, *uuid, *client_uuid;
     size_t role_size, uuid_size, client_uuid_size;
     unsigned uuid_present, uuid_valid, client_uuid_present, client_uuid_valid;
-    /* Stream-130 remote-control fields: clientUUID (instance, not
-     * clientTypeUUID) and the type-preserving optional numbers. */
+    /* Optional clientUUID is an instance hint, distinct from clientTypeUUID.
+     * channelID is opaque peer metadata; its numeric view is diagnostic only. */
     const unsigned char *instance_uuid;
     size_t instance_uuid_size;
     unsigned instance_uuid_present, instance_uuid_valid;
     struct ap_setup_number session_type, control_type, channel_id;
+    unsigned channel_id_kind;
     struct ap_setup_number wants_dedicated_socket, send_message_as_is;
 };
 /* Stream-130 subtype by clientTypeUUID (internal selectors). Type 130 alone

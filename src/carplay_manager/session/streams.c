@@ -199,7 +199,8 @@ unsigned cp_playback_open(struct cp_playback *p, const struct ap_setup_descripto
     for (unsigned i = 0; i < CP_PLAYBACK_STREAMS; ++i) {
         if (!p->stream[i].active) {
             free_slot = free_slot < 0 ? (int)i : free_slot;
-        } else if (ap_setup_uuid_equal(d->instance_uuid, d->instance_uuid_size,
+        } else if (d->instance_uuid_present &&
+                   ap_setup_uuid_equal(d->instance_uuid, d->instance_uuid_size,
                                        p->stream[i].instance)) {
             return AP_HTTP_RESPONSE_INVALID_STATE;
         }
@@ -210,8 +211,11 @@ unsigned cp_playback_open(struct cp_playback *p, const struct ap_setup_descripto
     struct cp_playback_stream *e = &p->stream[free_slot];
     e->active = 1;
     e->stream_id = CP_PLAYBACK_FIRST_STREAM_ID + p->issued++;
-    memcpy(e->instance, d->instance_uuid, RX_UUID_TEXT_BYTES);
-    e->instance[RX_UUID_TEXT_BYTES] = 0;
+    e->instance[0] = 0;
+    if (d->instance_uuid_present) {
+        memcpy(e->instance, d->instance_uuid, RX_UUID_TEXT_BYTES);
+        e->instance[RX_UUID_TEXT_BYTES] = 0;
+    }
     *stream_id = e->stream_id;
     return AP_HTTP_RESPONSE_OK;
 }

@@ -5,6 +5,7 @@
 #include <string.h>
 #include "fixtures/airplay-session.inc"
 #include "fixtures/airplay-playback.inc"
+#include "fixtures/airplay-playback-anonymous.inc"
 #include "fixtures/airplay-settings.inc"
 struct fake {
     char trace[64];
@@ -329,6 +330,22 @@ static unsigned playback_request(struct cp_session *s, struct playback_fake *f, 
     unsigned replies = f->setup.base.replies;
     assert(cp_session_handle(s, &p, &q, body, 1) && f->setup.base.replies == replies + 1);
     return f->setup.base.status[replies % 8];
+}
+static void test_anonymous_playback(void) {
+    struct cp_session s;
+    struct playback_fake f = {0};
+    f.setup.base.authorised = 1;
+    cp_session_init(&s);
+    s.lifetime.phase = CP_PHASE_SESSION;
+    s.playback.negotiated = 1;
+    assert(
+        playback_setup_vector(&s, &f, playback_setup_anonymous, sizeof(playback_setup_anonymous)));
+    assert(f.setup.base.status[0] == 200);
+    reply_item(0, 2, 3, 0);
+    reply_item(1, 2, 4, 0);
+    assert(cp_playback_find(&s.playback, 3) == 0 && cp_playback_find(&s.playback, 4) == 1);
+    assert(cp_playback_close(&s.playback, 3));
+    assert(cp_playback_find(&s.playback, 3) == -1 && cp_playback_find(&s.playback, 4) == 1);
 }
 static void test_playback(void) {
     struct cp_session s;
@@ -813,6 +830,7 @@ int main(void) {
     assert(!cp_session_command(&s, &p, &q, NULL));
     test_stream_setup();
     test_playback();
+    test_anonymous_playback();
     test_settings();
     test_input_batch();
     test_event_scheduler();

@@ -610,6 +610,15 @@ Path(__file__).with_suffix('.apv').write_bytes(out)
                                                             'params': {'videoPlaybackAllowed': False}}
                             seq = re.search(br'CSeq: (\d+)', head, re.I)[1]
                             event.send(b'RTSP/1.0 200 OK\r\nCSeq: '+seq+b'\r\nContent-Length: 0\r\n\r\n')
+                        if 'videoPlayback' in setup['enabledFeatures']:
+                            descriptor = {'type': 130, 'controlType': 1,
+                                'clientTypeUUID': 'A6B27562-B43A-4F2D-B75F-82391E250194',
+                                'channelID': 'synthetic-opaque-channel'}
+                            playback = plistlib.loads(c.request('SETUP', 'rtsp://receiver',
+                                plistlib.dumps({'streams': [descriptor, descriptor]}, fmt=plistlib.FMT_BINARY)))
+                            assert playback == {'streams': [{'type': 130, 'streamID': 3}, {'type': 130, 'streamID': 4}]}
+                            c.request('TEARDOWN', 'rtsp://receiver', plistlib.dumps(
+                                {'streams': [{'type':130,'streamID':3}, {'type':130,'streamID':4}]}, fmt=plistlib.FMT_BINARY))
                         event.request('POST','/command',plistlib.dumps({'type':'fixture'},fmt=plistlib.FMT_BINARY))
                         c.request('POST','/command',plistlib.dumps({'type':'futureCommandFixture','params':{'private':'PRIVATE-COMMAND-PARAMS'}},fmt=plistlib.FMT_BINARY))
                         c.request('POST','/command',plistlib.dumps({'type':'future\ncommand'},fmt=plistlib.FMT_BINARY))

@@ -96,7 +96,8 @@ int cp_stream_ids_reserve(struct cp_stream_ids *, uint64_t);
 void cp_stream_ids_clear(struct cp_stream_ids *);
 
 /* Playback V2 control sessions: session-owned, stream 130 without a data
- * socket, bound to a clientUUID. Local capacity and issue bound, not
+ * socket, owned by a session-issued StreamID. Optional clientUUID hints
+ * retain duplicate detection when supplied. Local capacity and issue bound, not
  * protocol limits. */
 enum { CP_PLAYBACK_STREAMS = 4, CP_PLAYBACK_ISSUE_LIMIT = 64 };
 /* First streamID issued: a local namespace kept above the iAP2 tunnel's
@@ -106,7 +107,7 @@ enum { CP_PLAYBACK_STREAMS = 4, CP_PLAYBACK_ISSUE_LIMIT = 64 };
 struct cp_playback_stream {
     unsigned active;
     uint64_t stream_id;
-    /* NUL-terminated clientUUID. */
+    /* Optional NUL-terminated clientUUID; empty when omitted. */
     char instance[RX_UUID_TEXT_BYTES + 1];
 };
 struct cp_playback {

@@ -144,6 +144,17 @@ static void test_playback_registry(void) {
     /* A closed ID stays issued: stale, never reused. */
     assert(cp_playback_close(&p, 3) && !cp_playback_close(&p, 3) && cp_playback_find(&p, 3) == -1);
     assert(cp_playback_open(&p, &d[0], &id) == 200 && id == 5);
+    /* No clientUUID: consecutive requests get distinct session-owned IDs;
+     * reused slots must not inherit another stream's instance hint. */
+    cp_playback_reset(&p);
+    struct ap_setup_descriptor anonymous = d[0];
+    anonymous.instance_uuid_present = anonymous.instance_uuid_valid = 0;
+    anonymous.instance_uuid = NULL;
+    anonymous.instance_uuid_size = 0;
+    assert(cp_playback_open(&p, &d[0], &id) == 200 && id == 3);
+    assert(cp_playback_close(&p, id));
+    assert(cp_playback_open(&p, &anonymous, &id) == 200 && id == 4 && !p.stream[0].instance[0]);
+    assert(cp_playback_open(&p, &anonymous, &id) == 200 && id == 5);
     /* Table capacity, then the per-session issue bound. */
     cp_playback_reset(&p);
     for (unsigned i = 0; i < CP_PLAYBACK_STREAMS; ++i) {

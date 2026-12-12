@@ -108,6 +108,10 @@ void ap_setup_describe(const struct bp_view *v, unsigned entry, const struct ap_
     d->session_type = number(v, entry, AP_STREAM_FIELD_SESSION_TYPE);
     d->control_type = number(v, entry, AP_STREAM_FIELD_CONTROL_TYPE);
     d->channel_id = number(v, entry, AP_STREAM_FIELD_CHANNEL_ID);
+    if (bp_dict(v, entry, AP_STREAM_FIELD_CHANNEL_ID, &obj)) {
+        size_t count;
+        (void)bp_object_info(v, obj, &d->channel_id_kind, &count);
+    }
     d->wants_dedicated_socket = number(v, entry, AP_STREAM_FIELD_WANTS_DEDICATED_SOCKET);
     d->send_message_as_is = number(v, entry, AP_STREAM_FIELD_SEND_MESSAGE_AS_IS);
     for (size_t i = 0; i < p->type_count; ++i) {
@@ -205,9 +209,13 @@ static int optional_flag(const struct ap_setup_number *n) {
     return !n->present || n->valid;
 }
 int ap_setup_playback_valid(const struct ap_setup_descriptor *d) {
-    return ap_setup_data_kind(d) == AP_SETUP_DATA_PLAYBACK && d->instance_uuid_valid &&
-           ap_setup_uuid_valid(d->instance_uuid, d->instance_uuid_size) &&
+    /* P5092 proposes a noninteger channelID; DiPlay ignores it and does not
+     * require clientUUID. Ownership is our issued StreamID in this session,
+     * never channelID. Validate an explicit instance hint, but allow omission. */
+    return ap_setup_data_kind(d) == AP_SETUP_DATA_PLAYBACK &&
+           (!d->instance_uuid_present ||
+            (d->instance_uuid_valid &&
+             ap_setup_uuid_valid(d->instance_uuid, d->instance_uuid_size))) &&
            optional_integer(&d->session_type) && optional_integer(&d->control_type) &&
-           optional_integer(&d->channel_id) && optional_flag(&d->wants_dedicated_socket) &&
-           optional_flag(&d->send_message_as_is);
+           optional_flag(&d->wants_dedicated_socket) && optional_flag(&d->send_message_as_is);
 }

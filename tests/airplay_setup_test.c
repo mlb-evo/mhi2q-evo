@@ -3,6 +3,7 @@
 #include <string.h>
 #include "fixtures/airplay-setup.inc"
 #include "fixtures/airplay-playback.inc"
+#include "fixtures/airplay-playback-anonymous.inc"
 static const uint64_t allowed_types[] = {100, 110};
 static const enum ap_setup_role allowed_roles[] = {AP_SETUP_ROLE_ABSENT, AP_SETUP_ROLE_MEDIA};
 static const struct ap_setup_policy policy = {allowed_types, 2, allowed_roles, 2};
@@ -35,16 +36,22 @@ static void test_playback(void) {
     assert(ap_setup_data_kind(&d[4]) == AP_SETUP_DATA_OVERLAY && !ap_setup_playback_valid(&d[4]));
     assert(bp_open(&v, playback_setup_invalid, sizeof(playback_setup_invalid)));
     assert(ap_setup_parse_streams(&v, array(&v), &policy, d, 9, &count) && count == 6);
-    /* No clientUUID, a non-canonical clientUUID, a string sessionType and
-     * a Boolean channelID are Playback V2 entries that fail the contract. */
+    /* Missing clientUUID and an opaque Boolean channelID are admissible.
+     * A malformed explicit UUID and a string sessionType remain invalid. */
     for (unsigned i = 0; i < 4; ++i) {
         assert(ap_setup_data_kind(&d[i]) == AP_SETUP_DATA_PLAYBACK);
-        assert(!ap_setup_playback_valid(&d[i]));
+        assert(ap_setup_playback_valid(&d[i]) == (i == 0 || i == 3));
     }
     assert(d[2].session_type.present && !d[2].session_type.valid);
     /* A Boolean type is not type 130; a non-string class is missing. */
     assert(ap_setup_data_kind(&d[4]) == AP_SETUP_DATA_NONE);
     assert(ap_setup_data_kind(&d[5]) == AP_SETUP_DATA_MISSING);
+    assert(bp_open(&v, playback_setup_anonymous, sizeof(playback_setup_anonymous)));
+    assert(ap_setup_parse_streams(&v, array(&v), &policy, d, 9, &count) && count == 2);
+    for (unsigned i = 0; i < count; ++i) {
+        assert(ap_setup_playback_valid(&d[i]) && !d[i].instance_uuid_present);
+        assert(d[i].channel_id.present && !d[i].channel_id.integer && d[i].channel_id_kind == 5);
+    }
     static const unsigned char upper[] = "ABCDEF01-2345-6789-ABCD-EF0123456789";
     static const unsigned char bad_dash[] = "ABCDEF01-2345-6789-ABCD_EF0123456789";
     assert(ap_setup_uuid_valid(upper, 36) && !ap_setup_uuid_valid(upper, 35) &&
