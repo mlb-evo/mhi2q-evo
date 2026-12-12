@@ -69,6 +69,27 @@ public final class P5092FilePlayer {
     public boolean isClosed() { return session == null; }
     public boolean isBound() { return session != null && session.entry != null && session.entry.target != null; }
 
+    /** Owner-thread snapshot of this exact native entry. No target-position prediction. */
+    public static final class State {
+        public boolean ready, playing, positionKnown, durationKnown;
+        public int positionMs, durationMs;
+    }
+    public State state() {
+        State result = new State();
+        Session current = session;
+        if (!permission.allowed() || current == null || current.closing || !current.started
+                || !current.seekableState() || current.entry == null) return result;
+        Entry entry = current.entry;
+        if (!entry.valid || entry.target == null || !entries.isCurrent(entry)) return result;
+        result.ready = true;
+        result.playing = current.state == IMediaPlayerSession.STATE_PLAYING;
+        result.positionKnown = entry.positionMs >= 0;
+        result.positionMs = result.positionKnown ? entry.positionMs : 0;
+        result.durationKnown = entry.durationMs > 0;
+        result.durationMs = entry.durationMs;
+        return result;
+    }
+
     /** True means the command was admitted. The stock jobs finish asynchronously. */
     public boolean setPlaying(boolean play) {
         if (!permission.allowed()) {
@@ -160,7 +181,7 @@ public final class P5092FilePlayer {
         private boolean valid = true;
         private DSIMediaPlayer target;
         private long id;
-        private int durationMs;
+        private int durationMs, positionMs = -1;
 
         Entry(Session owner, String requestedUrl) {
             this.owner = owner;
@@ -187,12 +208,14 @@ public final class P5092FilePlayer {
             if (!current() || target == null || id != entryID) return;
             // Unknown/invalid duration clears the old bound; never retain stale metadata.
             this.durationMs = durationMs > 0 && positionMs >= 0 ? durationMs : 0;
+            this.positionMs = positionMs >= 0 && (durationMs <= 0 || positionMs <= durationMs) ? positionMs : -1;
         }
 
         public void unavailable() {
             valid = false;
             target = null;
             durationMs = 0;
+            positionMs = -1;
         }
 
         public boolean mayPlay() {

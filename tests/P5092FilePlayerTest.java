@@ -174,14 +174,21 @@ public final class P5092FilePlayerTest
         check(!adapter.seekToSeconds(90), "public position callback authorized seek");
         entry.position(4294967303L, 12000, 150000);
         check(!adapter.seekToSeconds(90), "position callback before binding authorized seek");
+        check(!adapter.state().ready, "unbound entry reported ready");
         entry.bound(URL, 4294967303L, nativePlayer);
+        check(adapter.state().ready && adapter.state().playing, "native ready/playing state missing");
+        check(!adapter.state().positionKnown && !adapter.state().durationKnown, "guessed native times");
         check(adapter.seekToSeconds(90), "bound seek rejected");
         expect("entry=4294967303 ms=90000 ");
         entry.position(4294967303L, 12000, 150000);
+        P5092FilePlayer.State state = adapter.state();
+        check(state.positionKnown && state.positionMs == 12000 && state.durationKnown
+              && state.durationMs == 150000, "native times lost or replaced by seek target");
         check(!adapter.seekToSeconds(151), "seek past known duration admitted");
         entry.position(7L, 0, 1000000);
         check(!adapter.seekToSeconds(151), "foreign ID replaced duration");
         opened.updateState(IMediaPlayerSession.STATE_PAUSED);
+        check(adapter.state().ready && !adapter.state().playing, "pause state ignored");
         check(adapter.seekToSeconds(0), "seek at pause rejected");
         expect("entry=4294967303 ms=0 ");
         opened.updateState(IMediaPlayerSession.STATE_SEEKING);
@@ -190,6 +197,7 @@ public final class P5092FilePlayerTest
         check(!adapter.seekToSeconds(-1) && !adapter.seekToSeconds(Integer.MAX_VALUE),
               "negative/overflow seek admitted");
         entry.position(4294967303L, 0, -1);
+        check(!adapter.state().durationKnown, "invalid duration retained");
         check(adapter.seekToSeconds(2147483), "largest representable seconds rejected");
         check(!adapter.seekToSeconds(2147484), "millisecond overflow admitted");
         expect("entry=4294967303 ms=2147483000 ");
@@ -204,6 +212,7 @@ public final class P5092FilePlayerTest
         opened.updateState(IMediaPlayerSession.STATE_PLAYING);
         oldEntry.bound(URL, 4294967303L, nativePlayer);
         oldEntry.position(4294967303L, 0, 1000000);
+        check(!adapter.state().ready && !adapter.state().durationKnown, "old entry leaked into new state");
         oldSession.updateState(IMediaPlayerSession.STATE_PAUSED);
         check(!adapter.seekToSeconds(90), "old entry bound a new same-URL session");
         entry.bound(URL, Long.MIN_VALUE + 7, nativePlayer);

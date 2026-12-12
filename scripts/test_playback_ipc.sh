@@ -10,8 +10,8 @@ work=$(mktemp -d)
 trap '\''rm -rf "$work"'\'' EXIT HUP INT TERM
 cc -std=c99 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -g \
     -Dfcntl=cm_test_fcntl tests/playback_bus_fixture.c tests/carplay_manager_fcntl_shim.c \
-    src/carplay_manager/cluster/playback_bus.c src/carplay_manager/cluster/cluster_bus.c \
-    src/carplay_manager/airplay/plist.c src/carplay_manager/airplay/clock.c src/common/async_log.c \
+    src/carplay_manager/cluster/playback_bus.c src/carplay_manager/airplay/playback_reply.c src/carplay_manager/cluster/cluster_bus.c \
+    src/carplay_manager/session/event.c src/carplay_manager/airplay/plist.c src/carplay_manager/airplay/clock.c src/common/async_log.c \
     -o "$work/manager"
 mkdir "$work/classes" "$work/tools"
 find java_patch -name '*.java' > "$work/sources"

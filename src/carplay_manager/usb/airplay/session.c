@@ -23,6 +23,7 @@
 #endif
 /* Type 103 is the buffered AAC media lane (user decision 2026-12-02), shared
  * with WLAN through session/buffered_setup and session/buffered. */
+static int playback_reply_event(struct usb_airplay_session *);
 static const uint64_t setup_types[] = {RX_STREAM_MAIN_AUDIO, RX_STREAM_ALT_AUDIO,
                                        RX_STREAM_MAIN_BUFFERED_AUDIO, RX_STREAM_SCREEN_MAIN,
                                        RX_STREAM_SCREEN_CLUSTER};
@@ -597,6 +598,9 @@ int usb_airplay_session_request(struct usb_airplay_session *s, struct usb_airpla
             return 1;
         }
         s->playback_pending = 0;
+        if (status == AP_HTTP_RESPONSE_OK && !playback_reply_event(s)) {
+            return 0;
+        }
         return port_reply(&request, status, NULL, NULL, 0);
     }
     int buffered = wired_buffered(&request, body);
@@ -626,6 +630,24 @@ static int event_emit(void *context, const unsigned char *header, size_t head,
     }
     *boundary = s->core.events.written + cp_channel_pending(&s->event);
     return 1;
+}
+static int playback_reply_event(struct usb_airplay_session *s) {
+    if (!s->platform.playback_reply) {
+        return 1;
+    }
+    const unsigned char *body = NULL;
+    uint64_t stream = 0, boundary;
+    size_t n = s->platform.playback_reply(s->platform.context, s->playback_key, &body, &stream);
+    if (!n) {
+        return 1;
+    }
+    if (s->event.fd < 0) {
+        return 0;
+    }
+    char header[WIRED_CONTROL_HEADER_BYTES];
+    struct wired_event context = {.session = s};
+    return cp_event_queue_playback(header, sizeof(header), cp_event_next(&s->core.events), stream,
+                                   body, n, event_emit, &context, &boundary) == CP_EVENT_QUEUED;
 }
 /* An engine reply to an event-channel request queues on that channel. */
 static int event_reply(void *context, unsigned status, const char *type, const unsigned char *body,
@@ -707,6 +729,9 @@ int usb_airplay_session_tick(struct usb_airplay_session *s, struct usb_airplay_c
                               : AP_HTTP_RESPONSE_UNAVAILABLE;
         if (status) {
             s->playback_pending = 0;
+            if (status == AP_HTTP_RESPONSE_OK && !playback_reply_event(s)) {
+                return event_failure(s, "playback_response", 0);
+            }
             if (!cp_channel_reply(&s->event, &s->playback_request, status, NULL, NULL, 0)) {
                 return event_failure(s, "playback_reply", 0);
             }

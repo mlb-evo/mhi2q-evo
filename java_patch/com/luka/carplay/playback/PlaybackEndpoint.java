@@ -69,7 +69,7 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
         request.opcode = PlaybackWire.get32(data, PlaybackWire.OPCODE);
         request.value = PlaybackWire.get32(data, PlaybackWire.VALUE);
         if (request.scope == 0) return;
-        boolean valid = request.opcode >= PlaybackWire.OPEN && request.opcode <= PlaybackWire.END
+        boolean valid = request.opcode >= PlaybackWire.OPEN && request.opcode <= PlaybackWire.INFO
             && request.value >= 0;
         if (request.opcode == PlaybackWire.PREPARE) {
             try {
@@ -112,8 +112,20 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
         pulse();
     }
     private void answer(Request request, int status) {
-        if (request.serial != 0 && request.generation == peer.generation())
-            peer.reply(request.generation, PlaybackWire.reply(request.scope, request.serial, status));
+        if (request.serial != 0 && request.generation == peer.generation()) {
+            byte[] frame = PlaybackWire.reply(request.scope, request.serial, status);
+            if (request.opcode == PlaybackWire.INFO && status == PlaybackWire.OK) {
+                P5092FilePlayer.State state = player.state();
+                int flags = (state.ready ? PlaybackWire.STATE_READY : 0)
+                    | (state.playing ? PlaybackWire.STATE_PLAYING : 0)
+                    | (state.positionKnown ? PlaybackWire.STATE_POSITION : 0)
+                    | (state.durationKnown ? PlaybackWire.STATE_DURATION : 0);
+                PlaybackWire.put32(frame, PlaybackWire.STATE, flags);
+                PlaybackWire.put32(frame, PlaybackWire.POSITION, state.positionMs);
+                PlaybackWire.put32(frame, PlaybackWire.DURATION, state.durationMs);
+            }
+            peer.reply(request.generation, frame);
+        }
     }
     private boolean current(Request request) {
         synchronized (lock) {

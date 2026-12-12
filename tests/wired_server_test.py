@@ -229,6 +229,46 @@ info(c, 71, 'POST')
 parameters(c)
 c.sendall(b'RECORD /session RTSP/1.0\r\nCSeq: 5\r\nContent-Length: 0\r\n\r\n')
 h, b = receive(c); assert not b and h[b'CSeq'].strip() == b'5'
+# Real USB transport: deferred control/event requests produce a separate
+# nested Playback V2 response on the event socket, retaining ID and StreamID.
+playback = stream_request(c, [{'type': 130,
+    'clientTypeUUID': 'A6B27562-B43A-4F2D-B75F-82391E250194',
+    'clientUUID': '11111111-2222-3333-4444-555555555555', 'controlType': 1}])['streams'][0]
+stream_id = playback['streamID']
+assert stream_id >= 3
+
+def playback_command(channel, message, seq):
+    body = plistlib.dumps({'params': {'data': plistlib.dumps(message, fmt=plistlib.FMT_BINARY)}},
+                         fmt=plistlib.FMT_BINARY)
+    channel.sendall((f'POST /command RTSP/1.0\r\nCSeq: {seq}\r\nX-Apple-StreamID: {stream_id}'
+                     f'\r\nContent-Length: {len(body)}\r\n\r\n').encode() + body)
+
+def player_response():
+    head = b''
+    while not head.endswith(b'\r\n\r\n'):
+        part = event.recv(1); assert part; head += part
+    lines = head[:-4].split(b'\r\n')
+    assert lines[0] == b'POST /command RTSP/1.0', head
+    headers = {k.lower(): v.strip() for k,v in (line.split(b':',1) for line in lines[1:])}
+    assert int(headers[b'x-apple-streamid']) == stream_id
+    body = b''
+    while len(body) < int(headers[b'content-length']):
+        part = event.recv(int(headers[b'content-length']) - len(body)); assert part; body += part
+    message = plistlib.loads(plistlib.loads(body)['params']['data'])
+    event.sendall(b'RTSP/1.0 200 OK\r\nCSeq: ' + headers[b'cseq'] + b'\r\nContent-Length: 0\r\n\r\n')
+    return message
+
+playback_command(c, {'type': 'playbackInfo', 'kind': 'request', 'messageID': 'control-π'}, 880)
+h, _ = receive(c); assert h[b'CSeq'].strip() == b'880'
+message = player_response()
+assert message['messageID'] == 'control-π' and message['kind'] == 'response'
+assert message['info']['position']['value'] == 12345 and message['info']['duration']['value'] == 60000
+playback_command(event, {'type': 'seek', 'kind': 'request', 'messageID': -9,
+                         'time': {'value': 15, 'timescale': 1}}, 881)
+assert player_response() == {'type': 'seek', 'kind': 'response', 'messageID': -9}
+h, _ = receive(event); assert h[b'CSeq'].strip() == b'881'
+stream_request(c, [{'type': 130, 'streamID': stream_id}], method='TEARDOWN')
+
 # Settings is a separate stream instance next to control, event and media.
 stream_request(c, [dict(SETTINGS_STREAM, seed=True)], 400)
 occupied_settings = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)

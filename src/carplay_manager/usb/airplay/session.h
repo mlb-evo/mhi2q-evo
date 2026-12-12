@@ -29,6 +29,7 @@ struct usb_airplay_platform {
     unsigned (*playback)(void *, uint64_t key, uint64_t stream, const struct cp_playback_command *,
                          uint64_t now);
     unsigned (*playback_poll)(void *, uint64_t key, uint64_t now);
+    size_t (*playback_reply)(void *, uint64_t key, const unsigned char **, uint64_t *stream);
     void (*playback_close)(void *, uint64_t stream);
 };
 /* Screen lane state lives in core.screen; the UUID comes from stream SETUP. */

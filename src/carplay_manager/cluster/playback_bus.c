@@ -60,15 +60,36 @@ static void ack(void *context, const unsigned char *frame) {
         status > CPP_FORBIDDEN) {
         return;
     }
+    if (p->done) {
+        return;
+    }
+    if (p->operation == CPP_INFO && !p->opening && status == CPP_OK) {
+        unsigned flags = get32(frame + CPP_STATE_OFFSET);
+        unsigned position = get32(frame + CPP_POSITION_OFFSET);
+        unsigned duration = get32(frame + CPP_DURATION_OFFSET);
+        if ((flags & ~CPP_STATE_MASK) || position > INT_MAX || duration > INT_MAX ||
+            (!(flags & CPP_STATE_READY) && flags) || ((flags & CPP_STATE_DURATION) && !duration)) {
+            return;
+        }
+        p->state = (struct ap_playback_state){.ready = !!(flags & CPP_STATE_READY),
+                                              .playing = !!(flags & CPP_STATE_PLAYING),
+                                              .position_known = !!(flags & CPP_STATE_POSITION),
+                                              .duration_known = !!(flags & CPP_STATE_DURATION),
+                                              .position_ms = position,
+                                              .duration_ms = duration};
+    }
     p->status = status == CPP_OK          ? AP_HTTP_RESPONSE_OK
                 : status == CPP_INVALID   ? AP_HTTP_RESPONSE_BAD_REQUEST
                 : status == CPP_FORBIDDEN ? AP_HTTP_RESPONSE_FORBIDDEN
                                           : AP_HTTP_RESPONSE_UNAVAILABLE;
     if (status == CPP_OK && p->operation == CPP_PREPARE && !p->opening) {
         p->stream = p->pending_stream;
+        p->uuid = p->pending_uuid;
     }
     if (status == CPP_OK && p->operation == CPP_STOP && !p->opening) {
         p->stream = 0;
+        p->uuid.size = 0;
+        p->reply_size = 0;
     }
     p->done = 1;
 }
@@ -125,6 +146,8 @@ void playback_bus_tick(struct playback_bus *p, uint64_t now) {
         p->connection = p->bus->connects;
         p->ready = 0;
         p->stream = 0;
+        p->uuid.size = 0;
+        p->reply_size = 0;
         p->opening = 1;
         p->pending = ++p->serial;
         p->done = 0;
@@ -162,8 +185,31 @@ unsigned playback_bus_poll(struct playback_bus *p, uint64_t key, uint64_t now) {
         return 0; /* internal pending, never an HTTP status */
     }
     unsigned status = p->status;
+    p->reply_size = 0;
+    if (status == AP_HTTP_RESPONSE_OK) {
+        if (!p->allowed) {
+            memset(&p->state, 0, sizeof(p->state));
+        }
+        if (!ap_playback_reply_encode(&p->response, &p->uuid, &p->state, p->reply, sizeof(p->reply),
+                                      &p->reply_size)) {
+            status = AP_HTTP_RESPONSE_UNAVAILABLE;
+        }
+        p->reply_stream = p->pending_stream;
+    }
     p->pending = p->done = 0;
     return status;
+}
+size_t playback_bus_take_reply(struct playback_bus *p, uint64_t key, const unsigned char **body,
+                               uint64_t *stream) {
+    if (key != p->key || p->pending || !p->ready || !p->bus->connected ||
+        p->connection != p->bus->connects) {
+        return 0;
+    }
+    size_t n = p->reply_size;
+    p->reply_size = 0;
+    *body = p->reply;
+    *stream = p->reply_stream;
+    return n;
 }
 static int number(const struct bp_view *v, unsigned dict, const char *key, double *out) {
     unsigned object;
@@ -238,6 +284,10 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
             return AP_HTTP_RESPONSE_BAD_REQUEST;
         }
         break;
+    case AP_PLAYBACK_MESSAGE_INFO:
+    case AP_PLAYBACK_MESSAGE_PROPERTY:
+        op = CPP_INFO;
+        break;
     case AP_PLAYBACK_MESSAGE_STOP:
     case AP_PLAYBACK_MESSAGE_REMOVE_ITEM:
         op = CPP_STOP;
@@ -251,6 +301,23 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
     if ((op == CPP_PLAY || op == CPP_SEEK) && !p->allowed) {
         return AP_HTTP_RESPONSE_FORBIDDEN;
     }
+    struct ap_playback_reply response;
+    struct ap_playback_scalar uuid = {0};
+    if (!ap_playback_reply_capture(&response, v, c->message)) {
+        return AP_HTTP_RESPONSE_BAD_REQUEST;
+    }
+    if (op == CPP_PREPARE) {
+        unsigned item;
+        if (bp_dict(v, v->root, AP_PLAYBACK_FIELD_ITEM, &item) &&
+            bp_dict(v, item, AP_PLAYBACK_FIELD_ITEM_UUID, &object) &&
+            !ap_playback_scalar_capture(&uuid, v, object)) {
+            return AP_HTTP_RESPONSE_BAD_REQUEST;
+        }
+    }
+    p->response = response;
+    p->pending_uuid = uuid;
+    p->reply_size = 0;
+    memset(&p->state, 0, sizeof(p->state));
     p->pending_stream = stream;
     p->operation = op;
     p->key = key;

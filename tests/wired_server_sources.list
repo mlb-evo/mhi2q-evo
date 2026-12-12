@@ -44,3 +44,5 @@ src/common/wireless_audio/buffered_audio.c
 
 src/carplay_manager/usb/airplay/settings.c
 src/carplay_manager/airplay/settings_packages.c
+
+src/carplay_manager/airplay/playback_reply.c

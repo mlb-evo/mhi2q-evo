@@ -11,6 +11,11 @@
     "\r\nCSeq: %u\r\nContent-Length: %lu\r\nContent-Type: " AP_HTTP_TYPE_BINARY_PLIST "\r\n\r\n"
 #define CP_EVENT_CSEQ_MAX UINT32_MAX
 #define CP_EVENT_CSEQ_RADIX 10u
+#define CP_EVENT_PLAYBACK_HEADER_FORMAT                                                            \
+    AP_HTTP_METHOD_POST                                                                            \
+    " " WC_PATH " " AP_HTTP_RTSP_VERSION "\r\n" AP_HTTP_HEADER_STREAM_ID                           \
+    ": %llu\r\nCSeq: %u\r\nContent-Length: %lu\r\nContent-Type: " AP_HTTP_TYPE_BINARY_PLIST        \
+    "\r\n\r\n"
 enum cp_event_kind { CP_EVENT_COMMAND, CP_EVENT_TUNNEL, CP_EVENT_VIDEO, CP_EVENT_KINDS };
 struct cp_event_transaction {
     unsigned pending;
@@ -34,6 +39,10 @@ enum cp_event_queue_result {
 };
 int cp_event_queue(char *header, size_t capacity, unsigned sequence, const unsigned char *body,
                    size_t size, cp_event_emit_fn, void *, uint64_t *boundary);
+/* A correlated Playback V2 response is a new /command on the event socket,
+ * not the RTSP acknowledgment of the incoming command. */
+int cp_event_queue_playback(char *, size_t capacity, unsigned sequence, uint64_t stream,
+                            const unsigned char *, size_t, cp_event_emit_fn, void *, uint64_t *);
 /* Every event command completes on its full write (both transports); written()
  * runs once per pending transaction whose write boundary has been reached. */
 struct cp_event_delivery_policy {

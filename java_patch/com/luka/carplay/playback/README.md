@@ -8,7 +8,13 @@ The manager uses scoped CPHB requests with deferred acknowledgments for URL,
 play/pause, seek and stop. Park loss, lease expiry and connection replacement
 close the owned session. Acknowledgment means command admission, not decoding.
 The full profile packages the native Media preload. Display/audio validation,
-Playback V2 responses and Park permission publication remain outstanding.
+Park permission publication and asynchronous player notifications remain outstanding.
+Playback V2 request responses now use the event socket: playbackInfo, seek and
+property. Native position and duration are read on the Media dispatcher for the
+current entry; seek targets never substitute for native position. Buffer ranges,
+keep-up estimates, frame counts and audio properties are omitted because this
+bridge has no confirmed source for them. Typed message IDs and item UUIDs are
+copied before the incoming request body is released.
 Playback still reports disallowed.
 
 All adapter calls and lifecycle callbacks belong to the stock Media dispatcher.
@@ -61,3 +67,9 @@ host services. Tests cover same-URL reopen, queued and late callbacks, raw
 millisecond positions, native ID reset/reuse, proxy/session loss, malformed
 fences, timeout and normal stock callback forwarding. These checks do not establish live DSI delivery,
 Cinemo decoding, seekability or correct audio/display routing.
+
+`sh scripts/test_playback_ipc.sh` compiles the current C/Java sources and exercises
+real CPHB sockets in an isolated offline container. Independent Python plistlib
+checks the Playback V2 event envelopes, typed correlation and UUIDs, CMTime,
+unknown property omission and new-scope metadata reset. USB socket tests also
+exercise deferred control/event requests through the actual transport.

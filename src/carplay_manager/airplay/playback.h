@@ -28,6 +28,26 @@
 #define AP_PLAYBACK_TIME "time"
 #define AP_PLAYBACK_TIME_VALUE "value"
 #define AP_PLAYBACK_TIME_SCALE "timescale"
+#define AP_PLAYBACK_KIND "kind"
+#define AP_PLAYBACK_REQUEST "request"
+#define AP_PLAYBACK_RESPONSE "response"
+#define AP_PLAYBACK_INFO_FIELD "info"
+#define AP_PLAYBACK_PROPERTY_FIELD "property"
+#define AP_PLAYBACK_PROPERTY_KEY "key"
+#define AP_PLAYBACK_PROPERTY_VALUE "value"
+#define AP_PLAYBACK_READY "readyToPlay"
+#define AP_PLAYBACK_KEEP_UP "playbackLikelyToKeepUp"
+#define AP_PLAYBACK_POSITION "position"
+#define AP_PLAYBACK_DURATION "duration"
+#define AP_PLAYBACK_SEEKABLE "seekableTimeRanges"
+#define AP_PLAYBACK_STATE "playbackState"
+#define AP_PLAYBACK_LOADING "loading"
+#define AP_PLAYBACK_PLAYING "playing"
+#define AP_PLAYBACK_PAUSED "paused"
+#define AP_PLAYBACK_TIME_FLAGS "flags"
+#define AP_PLAYBACK_TIME_EPOCH "epoch"
+#define AP_PLAYBACK_RANGE_START "start"
+enum { AP_PLAYBACK_TIME_VALID = 1, AP_PLAYBACK_TIME_TIMESCALE = 1000 };
 
 /* Inner player message types seen in the receiver dispatcher
  * (_processMessageWithDictionaryInternal) and by DiPlay. */

@@ -23,5 +23,7 @@ void carplay_cluster_playback_park(struct carplay_cluster *, int allowed);
 unsigned carplay_cluster_playback(struct carplay_cluster *, uint64_t key, uint64_t stream,
                                   const struct cp_playback_command *, uint64_t now);
 unsigned carplay_cluster_playback_poll(struct carplay_cluster *, uint64_t key, uint64_t now);
+size_t carplay_cluster_playback_reply(struct carplay_cluster *, uint64_t key,
+                                      const unsigned char **, uint64_t *stream);
 void carplay_cluster_playback_close(struct carplay_cluster *, uint64_t stream);
 #endif

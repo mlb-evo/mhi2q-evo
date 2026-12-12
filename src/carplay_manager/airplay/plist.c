@@ -267,6 +267,13 @@ int bp_int(struct bp_writer *w, uint64_t value) {
     write_be(b, value, BP_INTEGER_64_BYTES);
     return add(w, BP_INTEGER, BP_INTEGER_64_LOG2_BYTES, b, BP_INTEGER_64_BYTES);
 }
+int bp_real(struct bp_writer *w, double value) {
+    uint64_t bits;
+    unsigned char bytes[BP_REAL64_BYTES];
+    memcpy(&bits, &value, sizeof(bits));
+    write_be(bytes, bits, sizeof(bytes));
+    return add(w, BP_REAL, BP_REAL64_LOG2_BYTES, bytes, sizeof(bytes));
+}
 int bp_text(struct bp_writer *w, const char *s) {
     size_t n = strlen(s), i, at = 0, units = 0;
     uint32_t scalar;
@@ -301,6 +308,24 @@ int bp_text(struct bp_writer *w, const char *s) {
 }
 int bp_data(struct bp_writer *w, const void *p, size_t n) {
     return add(w, BP_DATA, n, p, n);
+}
+int bp_copy_scalar(struct bp_writer *w, const struct bp_view *v, unsigned obj) {
+    unsigned kind;
+    size_t at, n;
+    if (!object(v, obj, &kind, &at, &n)) {
+        return -1;
+    }
+    if (kind == BP_ASCII_STRING || kind == BP_UNICODE_STRING) {
+        return add(w, kind, n, v->p + at, kind == BP_UNICODE_STRING ? n * WCP_UTF16_UNIT_BYTES : n);
+    }
+    if (kind == BP_INTEGER || kind == BP_REAL) {
+        unsigned log = 0;
+        while (((size_t)1 << log) < n) {
+            ++log;
+        }
+        return add(w, kind, log, v->p + at, n);
+    }
+    return -1;
 }
 int bp_array(struct bp_writer *w, const unsigned *refs, unsigned n) {
     unsigned i;

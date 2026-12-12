@@ -7,6 +7,7 @@
 #define BP_REAL 2u
 #define BP_REAL32_BYTES 4u
 #define BP_REAL64_BYTES 8u
+#define BP_REAL64_LOG2_BYTES 3u
 #define BP_INTEGER_64_LOG2_BYTES 3u
 #define BP_INTEGER_128_LOG2_BYTES 4u
 #define BP_INTEGER_64_BYTES (1u << BP_INTEGER_64_LOG2_BYTES)
@@ -67,7 +68,11 @@ void bp_init(struct bp_writer *);
 int bp_bool(struct bp_writer *, int);
 int bp_signed_int(struct bp_writer *, int64_t);
 int bp_int(struct bp_writer *, uint64_t);
+int bp_real(struct bp_writer *, double);
 int bp_text(struct bp_writer *, const char *);
+/* Copy a bounded scalar without changing its type or integer sign/width.
+ * Containers, data and dates are deliberately unsupported. */
+int bp_copy_scalar(struct bp_writer *, const struct bp_view *, unsigned object);
 int bp_data(struct bp_writer *, const void *, size_t);
 int bp_array(struct bp_writer *, const unsigned *, unsigned);
 int bp_object(struct bp_writer *, const unsigned *keys, const unsigned *values, unsigned);

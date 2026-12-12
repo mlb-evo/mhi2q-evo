@@ -145,8 +145,9 @@ int cp_playback_command_parse(const unsigned char *body, size_t size,
         memset(c, 0, sizeof(*c));
         return 0;
     }
-    /* The messageID type is unconfirmed: only an integer is kept for
-     * correlation, any other value is treated as absent. */
+    /* Integer metadata is retained for existing diagnostics. Playback response
+     * capture independently copies the original bounded scalar, including
+     * string IDs, before this borrowed request view expires. */
     c->message_id_present =
         bp_dict(&c->inner, c->inner.root, AP_PLAYBACK_FIELD_MESSAGE_ID, &object) &&
         bp_object_info(&c->inner, object, &kind, &count) && kind == BP_INTEGER &&

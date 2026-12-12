@@ -1388,6 +1388,21 @@ static int playback_tick(struct receiver *r) {
             carplay_cluster_playback_poll(r->cluster, r->playback_key, airplay_clock_now_ms());
         if (status) {
             r->playback_pending = 0;
+            if (status == AP_HTTP_RESPONSE_OK) {
+                const unsigned char *body = NULL;
+                uint64_t stream = 0, boundary;
+                size_t n =
+                    carplay_cluster_playback_reply(r->cluster, r->playback_key, &body, &stream);
+                if (n) {
+                    char header[CP_CHANNEL_REPLY_HEADER_BYTES];
+                    if (r->event.fd < 0 ||
+                        cp_event_queue_playback(
+                            header, sizeof(header), cp_event_next(&r->core.events), stream, body, n,
+                            receiver_event_emit, r, &boundary) != CP_EVENT_QUEUED) {
+                        return 0;
+                    }
+                }
+            }
             return response(r->playback_channel, &r->playback_request, status, NULL, NULL, 0);
         }
     }
