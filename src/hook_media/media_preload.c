@@ -3,6 +3,7 @@
 #include "entry_protocol.h"
 #include "../common/async_log.h"
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <string.h>
 #include <unistd.h>
@@ -98,14 +99,28 @@ static void fully_qualified_name(const void *state, int client) {
 
 __attribute__((constructor)) static void initialize(void) {
     size_t i;
+    /* One constructor report per boot, independent of MediaLauncher stderr.
+     * O_EXCL never follows a pre-existing path. Preserve the stock stderr
+     * fallback when the boot-local report cannot be created. */
+    int log_fd = open("/tmp/carplay_media_hook.log", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (log_fd >= 0 && fcntl(log_fd, F_SETFD, FD_CLOEXEC) < 0) {
+        close(log_fd);
+        log_fd = -1;
+    }
+    if (cp_log_start(log_fd >= 0 ? log_fd : STDERR_FILENO, "media-entry")) {
+        if (log_fd >= 0) {
+            close(log_fd);
+        }
+        return;
+    }
+    cp_log_printf("[media-entry] constructor pid=%ld report_file=%u\n", (long)getpid(),
+                  log_fd >= 0);
     /* Refuse inherited preloads in helpers before dereferencing any fixed VA. */
     if ((uintptr_t)dlsym(RTLD_DEFAULT, "_ZTVN5media18DSIMediaPlayerImplE") != 0x6d5bc0 ||
         (uintptr_t)dlsym(RTLD_DEFAULT, "_ZTVN5media13tpAbstraction20CTPAbstractionCinemoE") !=
             0x6cbff0) {
-        return;
-    }
-    if (cp_log_start(STDERR_FILENO, "media-entry")) {
-        return;
+        cp_log_puts("[media-entry] refused: process symbols");
+        goto done;
     }
     if (!fp_media_image_matches("/mnt/app/eso/bin/apps/media", fp_image_sha512,
                                 FP_MEDIA_IMAGE_BYTES)) {
@@ -120,10 +135,12 @@ __attribute__((constructor)) static void initialize(void) {
         }
     }
     if (*(const uintptr_t *)FP_IMPL_PLAY_SLOT != FP_IMPL_PLAY) {
+        cp_log_puts("[media-entry] refused: play vtable");
         goto done;
     }
     for (i = 0; i < sizeof(fp_fqn_slots) / sizeof(fp_fqn_slots[0]); i++) {
         if (*(const uintptr_t *)fp_fqn_slots[i] != FP_FQN_EMPTY) {
+            cp_log_puts("[media-entry] refused: FQN vtable");
             goto done;
         }
     }
@@ -137,4 +154,7 @@ __attribute__((constructor)) static void initialize(void) {
     cp_log_puts("[media-entry] vtable hook installed; live operation unvalidated");
 done:
     cp_log_stop();
+    if (log_fd >= 0) {
+        close(log_fd);
+    }
 }

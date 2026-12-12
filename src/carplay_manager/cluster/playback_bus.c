@@ -309,6 +309,15 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
     if (!p->ready || !p->bus->connected || !p->scope || p->serial == UINT64_MAX) {
         return AP_HTTP_RESPONSE_UNAVAILABLE;
     }
+    if (p->stream && p->stream != stream && c->message != AP_PLAYBACK_MESSAGE_REQUEST_UI) {
+        return AP_HTTP_RESPONSE_UNAVAILABLE;
+    }
+    /* DiPlay accepts these optional player hints without mutating native
+     * playback. There is no setProperty response message or native job. */
+    if (c->message == AP_PLAYBACK_MESSAGE_SET_PROPERTY) {
+        cp_log_puts("playback_property result=accepted native_effect=none");
+        return AP_HTTP_RESPONSE_OK;
+    }
     const struct bp_view *v = &c->inner;
     unsigned op, value = 0, object;
     const unsigned char *url = NULL;

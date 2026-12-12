@@ -198,7 +198,11 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
             player.refresh();
             observeItem();
             if (playDeadline != 0 && (now >= playDeadline || now < playDeadline - CLOSE_TIMEOUT_MS)) {
-                if (!player.isBound() || !player.isVideoContextConfirmed()) { failedScope(true); return; }
+                if (!player.isBound() || !player.isVideoContextConfirmed()) {
+                    Log.w("Playback", "presentation timeout bound=" + player.isBound()
+                        + " displayConfirmed=" + player.isVideoContextConfirmed());
+                    failedScope(true); return;
+                }
                 playDeadline = 0;
             }
             if (pending != null && !current(pending)) { player.stop(); pending = null; }
@@ -228,7 +232,10 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
                 player.stop();
                 playDeadline = 0;
                 if (!player.isClosed()) {
-                    if (now >= pendingDeadline) { answer(request, PlaybackWire.UNAVAILABLE); failedScope(true); }
+                    if (now >= pendingDeadline) {
+                        Log.w("Playback", "close timeout opcode=" + request.opcode + " serial=" + request.serial);
+                        answer(request, PlaybackWire.UNAVAILABLE); failedScope(true);
+                    }
                     return;
                 }
                 synchronized (lock) { playerScope = request.scope; playerGeneration = request.generation; }
@@ -254,6 +261,8 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
             }
             pending = null;
         } catch (RuntimeException failure) {
+            Log.w("Playback", "owner exception class=" + failure.getClass().getName()
+                + " opcode=" + (pending == null ? 0 : pending.opcode));
             if (pending != null) answer(pending, PlaybackWire.UNAVAILABLE);
             failedScope(true);
         } finally {

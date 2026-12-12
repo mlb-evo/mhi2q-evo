@@ -1,5 +1,6 @@
 package com.luka.carplay.playback;
 
+import com.luka.carplay.framework.Log;
 import de.audi.atip.interapp.media.IMediaFilePlayerService;
 import de.audi.atip.interapp.media.IMediaFilePlayerSession;
 import de.audi.atip.interapp.media.IMediaFileSessionPlayer;
@@ -158,6 +159,7 @@ public final class P5092FilePlayer {
         try {
             if (session == null) {
                 session = new Session();
+                session.trace("open_request");
                 service.open(session);
             } else if (session.player != null) {
                 if (!session.started) session.startIfReady();
@@ -224,7 +226,9 @@ public final class P5092FilePlayer {
         if (!ending.closeSent) {
             ending.closeSent = true;
             try {
+                ending.trace("close_request");
                 service.close(ending);
+                ending.trace("close_submitted");
             } catch (RuntimeException failure) {
                 ending.closeSent = false;
                 throw failure;
@@ -290,6 +294,10 @@ public final class P5092FilePlayer {
         private IMediaFileSessionPlayer player;
         private boolean closing, closeSent, started, configured, presentationRequested;
         private int videoContext = -1;
+        private void trace(String event) {
+            Log.w("PlaybackNative", "event=" + event + " state=" + state + " started=" + started
+                + " closing=" + closing + " closeSent=" + closeSent + " context=" + videoContext);
+        }
         private Entry entry;
         private int state = IMediaPlayerSession.STATE_NOT_READY;
 
@@ -325,6 +333,7 @@ public final class P5092FilePlayer {
 
         public void onActive(IMediaSessionPlayer player) {
             if (session != this || closing) return;
+            trace("active");
             if (!permission.allowed() || !(player instanceof IMediaFileSessionPlayer)) {
                 stop();
                 return;
@@ -344,11 +353,12 @@ public final class P5092FilePlayer {
         }
 
         public void onSuspend() {
-            if (session == this) stop();
+            if (session == this) { trace("suspend"); stop(); }
         }
 
         public void onClose() {
             if (session != this) return;
+            trace("closed");
             if (!closing && seekableState() && permission.allowed()) failed = true;
             Entry ending = entry;
             entry = null;
@@ -366,7 +376,9 @@ public final class P5092FilePlayer {
 
         public void updateState(int state) {
             if (session != this || closing) return;
+            boolean changed = this.state != state;
             this.state = state;
+            if (changed) trace("state");
             if (state == IMediaPlayerSession.STATE_STOPPED_WITH_ERROR) failed = true;
             startPosition();
             if (started && !seekableState() && state != IMediaPlayerSession.STATE_READY
@@ -379,6 +391,7 @@ public final class P5092FilePlayer {
             if (!P5092VideoDisplay.validContext(context)
                     || (videoContext >= 0 && videoContext != context)) { failed = true; stop(); return; }
             videoContext = context;
+            trace("video_context");
         }
     }
 }

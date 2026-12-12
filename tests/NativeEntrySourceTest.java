@@ -244,6 +244,16 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         NativeEntrySourceTest fixture = new NativeEntrySourceTest();
         fixture.run();
         fixture.runAdapter();
+        // Missing callbacks must revoke authority at each native handshake phase.
+        for (int phase = 0; phase < 4; phase++) {
+            NativeEntrySourceTest f = new NativeEntrySourceTest();
+            f.start();
+            if (phase >= 1) f.fence("0000000000000000");
+            if (phase >= 2) f.position(1, 0, 1000, 1);
+            if (phase >= 3) f.reply(f.lastQuery, hex(1));
+            f.queue.expire();
+            check(f.failures == 1 && !f.source.isCurrent(f), "timeout retained native phase " + phase);
+        }
         System.out.println("P5092 native entry source: fence, same-URL reopen, queued/late ownership, milliseconds, proxy loss and timeout PASS");
         System.out.println("P5092 source -> FilePlayer adapter -> DSI setEntry: native ID, milliseconds, Park/pause revocation and timeout close PASS");
     }

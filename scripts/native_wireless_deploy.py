@@ -25,7 +25,7 @@ INSTALL_LOCKS = ('/tmp/carplay_video_auto.install-lock',
                  '/mnt/app/root/hooks/carplay-manager.install-lock')
 LOGS = ('carplay-si-loader.log', 'carplay-si-hook.log', 'bt_loader_launcher.log',
         'bt_loader_probe.log', 'bt_sdp_probe.log', 'bt_wireless_receiver.log',
-        'carplay_java.log', 'carplay_java.log.1',
+        'carplay_java.log', 'carplay_java.log.1', 'carplay_media_hook.log',
         'carplay_video_start.log', 'carplay_video_service.log',
         'carplay_video_service.log.1', 'carplay_video_probe.log',
         'carplay_video_probe.log.1', 'carplay-manager.log', 'maneuver_render.log')

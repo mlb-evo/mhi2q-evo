@@ -42,7 +42,7 @@ def emulate(media_path, preload_path):
     slots = [0x6cc008] + [value + 8 + 0x64 for value in native_states]
     base, pool = 0x6000000, 0x5000000
     reports = []
-    for mode in ('accepted', 'wrong-process', 'wrong-file', 'wrong-code', 'wrong-vtable'):
+    for mode in ('accepted', 'log-unavailable', 'log-setter-failed', 'wrong-process', 'wrong-file', 'wrong-code', 'wrong-vtable'):
         u = Uc(UC_ARCH_ARM, UC_MODE_ARM)
 
         def map_elf(elf, bias):
@@ -116,8 +116,25 @@ def emulate(media_path, preload_path):
                         or bytes(uc.mem_read(b, 64)) != hashlib.sha512(media.raw).digest()):
                     raise ValueError('Wrong file identity inputs from constructor')
                 value = int(mode != 'wrong-file')
-            elif address in [base + syms[n] for n in ('cp_log_start', 'cp_log_stop', 'cp_log_puts')]:
+            elif address == base + syms['cp_log_start']:
+                expected = 2 if mode in ('log-unavailable', 'log-setter-failed') else 40
+                if a != expected:
+                    raise ValueError('Wrong constructor log sink')
+            elif address in [base + syms[n] for n in ('cp_log_stop', 'cp_log_puts', 'cp_log_printf')]:
                 pass
+            elif name == 'open':
+                if cstring(a) != '/tmp/carplay_media_hook.log':
+                    raise ValueError('Unexpected constructor log path')
+                value = 0xffffffff if mode == 'log-unavailable' else 40
+            elif name == 'fcntl':
+                if a != 40:
+                    raise ValueError('Unexpected log descriptor')
+                value = 0xffffffff if mode == 'log-setter-failed' else 7  # QNX setter success may be positive.
+            elif name == 'close':
+                if a != 40:
+                    raise ValueError('Unexpected close descriptor')
+            elif name == 'getpid':
+                value = 123
             elif name == 'dlsym':
                 native = {'_ZTVN5media18DSIMediaPlayerImplE': 0x6d5bc0,
                           '_ZTVN5media13tpAbstraction20CTPAbstractionCinemoE': 0x6cbff0}
@@ -210,11 +227,12 @@ def emulate(media_path, preload_path):
         before = [word(slot) for slot in slots]
         call(base + syms['initialize'])
         after = [word(slot) for slot in slots]
-        if mode != 'accepted':
+        if mode not in ('accepted', 'log-unavailable', 'log-setter-failed'):
             if before != after:
                 raise ValueError('Rejected image was partially patched')
             reports.append(mode)
             continue
+        reports.append('constructor-log-' + mode)
         if after[0] != base + syms['play'] or any(
                 value != base + syms['fully_qualified_name'] for value in after[1:]):
             raise ValueError('Preload did not install all data slots')

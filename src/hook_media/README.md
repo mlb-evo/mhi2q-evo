@@ -2,7 +2,8 @@
 
 This component contains the QNX preload for the native `media` process.
 The full profile packages it through the reviewed complete MediaLauncher replacement.
-It has not run on the HU.
+The first HU Playback run reached viewport configuration but failed before a
+confirmed native entry/display take; native decode remains unvalidated.
 The saved image is pinned by SHA-256 during preparation and SHA-512 at candidate
 startup. The installed `framework.json`, boot scripts and Media ELF are unchanged.
 
@@ -26,7 +27,9 @@ cache mutex, then releases the mutex before calling stock reply helper 0x3329d8.
 It drops the local reference after the call. The bounded cache lasts for the
 process lifetime; there is no attempt to call firmware destructors during loader
 teardown. Startup diagnostics use the async logger and are drained before the
-constructor returns. IDs and URLs are not logged.
+constructor returns. The first constructor writes `/tmp/carplay_media_hook.log`
+with exclusive creation (stderr fallback); host and M.I.B. collection include
+this report. It records process/file/code/vtable gate failures without URLs. IDs and URLs are not logged.
 
 `entry_protocol.h` defines a private HMI/preload counter-fence request in the
 FQN request namespace. Before submitting a URL, the Java entry source obtains
@@ -81,7 +84,15 @@ The Java entry source and pinned stock callback seams now live in
 `java_patch/com/luka/carplay/playback/`; raw ingress retains the original request
 owner before dispatch, and a pre-play counter fence rejects old same-URL entries.
 The manager/HMI command bridge now instantiates the adapter on the stock Media
-dispatcher. Display/audio validation and unsolicited player notifications remain
-outstanding. Playback V2 request responses use the current entry snapshot on the
+dispatcher. Display/audio validation on the HU remains outstanding; native player
+notifications are implemented. Playback V2 request responses use the current entry snapshot on the
 Media dispatcher. Permission requires native Park and the current acknowledged
 player scope; packaging alone does not establish working playback on hardware.
+
+Java `PlaybackEntry` diagnostics correlate requests by nonce and name the fence,
+position, ID and URL phases. They report the phase on timeout or refusal; request
+URLs and response strings are omitted. `PlaybackNative` records session open,
+state/context callbacks and close, while the endpoint distinguishes presentation
+and close deadlines. These messages locate the next hardware failure; they do
+not establish that native decoding succeeded. Optional `setProperty` hints are
+accepted without native changes, matching DiPlay.

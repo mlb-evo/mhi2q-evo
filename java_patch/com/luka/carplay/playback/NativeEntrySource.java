@@ -1,5 +1,6 @@
 package com.luka.carplay.playback;
 
+import com.luka.carplay.framework.Log;
 import de.audi.atip.interapp.media.IMediaFileSessionPlayer;
 import de.esolutions.fw.util.commons.job.DispatcherBase;
 import org.dsi.ifc.media.DSIMediaPlayer;
@@ -69,11 +70,23 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
             this.challenge = challenge;
         }
 
+        String phase() {
+            return bound ? "bound" : !submitted ? "fence" : !lookupPending ? "position"
+                : !idConfirmed ? "id" : "url";
+        }
+        void trace(String event) {
+            Log.w("PlaybackEntry", "event=" + event + " nonce=" + (challenge & NONCE_MASK)
+                + " phase=" + phase() + " entry=" + entry + " fence=" + fence);
+        }
+        void fail(String reason) {
+            if (active) trace(reason);
+            retire(true);
+        }
         boolean current() {
             if (!active) return false;
             if (ingressFailed || !handle.carplayActive() || handle.carplayController() != controller
                     || handle.carplayTarget() != target) {
-                retire(true);
+                fail(ingressFailed ? "dispatch_refused" : "owner_changed");
                 return false;
             }
             return true;
@@ -112,24 +125,29 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
                     if (id != challenge) return;
                     long counter = counter(value);
                     // Fail closed at namespace exhaustion, never wrap a fence.
-                    if (counter < 0 || counter >= FENCE_TAG) { retire(true); return; }
+                    if (counter < 0 || counter >= FENCE_TAG) { fail("fence_invalid"); return; }
                     fence = counter;
-                    if (!listener.mayPlay()) { retire(true); return; }
+                    trace("fence_received");
+                    if (!listener.mayPlay()) { fail("play_revoked"); return; }
                     submitted = true;
+                    trace("url_submit");
                     player.play(url, false);
+                    trace("url_submitted");
                 } else if (lookupPending && !idConfirmed && id == idQuery()) {
-                    if (counter(value) != entry) { retire(true); return; }
+                    if (counter(value) != entry) { fail("id_mismatch"); return; }
                     idConfirmed = true;
+                    trace("id_confirmed");
                     target.requestFullyQualifiedName(urlQuery());
                 } else if (lookupPending && idConfirmed && id == urlQuery()) {
-                    if (!url.equals(value)) { retire(true); return; }
+                    if (!url.equals(value)) { fail("url_mismatch"); return; }
                     lookupPending = false;
                     bound = true;
+                    trace("bound");
                     listener.bound(url, entry, target);
                     if (active) listener.position(entry, positionMs, durationMs);
                 }
             } catch (RuntimeException failure) {
-                retire(true);
+                fail("response_exception");
                 throw failure;
             }
         }
@@ -137,12 +155,12 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         void position(long id, int position, int duration, int validity) {
             if (!current() || !submitted) return;
             if (validity != VALIDITY_VALID && validity != VALIDITY_INITIAL) {
-                retire(true);
+                fail("position_invalid");
                 return;
             }
             if (id <= fence || id >= FENCE_TAG) return;
             if ((bound || lookupPending) && id != entry) {
-                retire(true);
+                fail("entry_changed");
                 return;
             }
             positionMs = position;
@@ -152,8 +170,9 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
             } else if (!lookupPending) {
                 entry = id;
                 lookupPending = true;
+                trace("position_received");
                 try { target.requestFullyQualifiedName(idQuery()); }
-                catch (RuntimeException failure) { retire(true); throw failure; }
+                catch (RuntimeException failure) { fail("id_query_exception"); throw failure; }
             }
         }
     }
@@ -184,12 +203,13 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         try {
             request.dispatcher.execute(new Runnable() {
                 public void run() {
-                    if (request.current() && !request.bound) request.retire(true);
+                    if (request.current() && !request.bound) request.fail("lookup_timeout");
                 }
             }, LOOKUP_TIMEOUT_MS);
+            request.trace("fence_request");
             request.target.requestFullyQualifiedName(request.challenge);
         } catch (RuntimeException failure) {
-            request.retire(true);
+            request.fail("fence_query_exception");
             throw failure;
         }
     }
@@ -203,6 +223,7 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         if (ending != null) {
             if (!ending.dispatcher.isDispatchThread())
                 throw new IllegalStateException("FilePlayer cancel requires the Media dispatcher");
+            ending.trace("cancel");
             ending.retire(false);
         }
     }

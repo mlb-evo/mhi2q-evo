@@ -106,6 +106,14 @@ int main(int argc, char **argv) {
     struct playback_bus first, second;
     connect_hmi(&a, &first);
     assert(rpc(&a, &first, argv[1], AP_PLAYBACK_MESSAGE_INSERT_ITEM, 1) == 200);
+    uint64_t before_serial = first.serial, before_item = first.item_serial;
+    for (unsigned i = 0; i < 9; ++i) {
+        assert(rpc(&a, &first, argv[8], AP_PLAYBACK_MESSAGE_SET_PROPERTY, 100 + i) == 200);
+        assert(first.serial == before_serial && first.item_serial == before_item && !first.pending);
+        const unsigned char *body;
+        uint64_t stream;
+        assert(!playback_bus_take_reply(&first, 100 + i, &body, &stream));
+    }
     assert(rpc(&a, &first, argv[2], AP_PLAYBACK_MESSAGE_SET_RATE, 2) == 200);
     uint64_t end = airplay_clock_now_ms() + 3000, key = 3;
     unsigned status;
