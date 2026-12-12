@@ -35,9 +35,9 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
     }
 
     public PlaybackEndpoint(IMediaFilePlayerService service, DispatcherBase dispatcher,
-                            P5092FilePlayer.EntrySource entries, Peer peer, Clock clock) {
+                            P5092FilePlayer.EntrySource entries, P5092FilePlayer.VideoOutput output, Peer peer, Clock clock) {
         this.dispatcher = dispatcher; this.peer = peer; this.clock = clock;
-        player = new P5092FilePlayer(service, this, entries,
+        player = new P5092FilePlayer(service, this, entries, output,
             AudioConnection.FILE_PLAYER_BORDBOOK, IMediaFilePlayerSession.TYPE_BOARDBOOK);
     }
     public boolean isClosed() { return closed; }
@@ -168,9 +168,9 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
                 synchronized (lock) { if (closing && player.isClosed()) closed = true; }
                 return;
             }
-            if (!allowed()) player.permissionChanged();
+            player.refresh();
             if (playDeadline != 0 && (now >= playDeadline || now < playDeadline - CLOSE_TIMEOUT_MS)) {
-                if (!player.isBound()) { failedScope(); return; }
+                if (!player.isBound() || !player.isVideoContextConfirmed()) { failedScope(); return; }
                 playDeadline = 0;
             }
             if (pending != null && !current(pending)) { player.stop(); pending = null; }

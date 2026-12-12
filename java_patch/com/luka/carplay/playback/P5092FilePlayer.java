@@ -33,12 +33,22 @@ public final class P5092FilePlayer {
         void failed();
     }
 
+    /** Mandatory output dependency; all calls share the adapter's Media owner. */
+    public interface VideoOutput {
+        boolean configure(Object owner, IMediaFileSessionPlayer player);
+        boolean show(Object owner, int context);
+        boolean confirmed(Object owner);
+        boolean release(Object owner);
+    }
+
     private static final int MILLIS_PER_SECOND = 1000;
     private static final int MAX_SEEK_SECONDS = Integer.MAX_VALUE / MILLIS_PER_SECOND;
 
     private final IMediaFilePlayerService service;
     private final Permission permission;
     private final EntrySource entries;
+    private final VideoOutput output;
+    private Object outputOwner;
     private final int audioConnection;
     private final int sessionType;
     private String url;
@@ -47,13 +57,14 @@ public final class P5092FilePlayer {
     private int startMs;
 
     public P5092FilePlayer(IMediaFilePlayerService service, Permission permission, EntrySource entries,
-                    int audioConnection, int sessionType) {
+                    VideoOutput output, int audioConnection, int sessionType) {
         this.service = service;
         this.permission = permission;
         this.entries = entries;
+        this.output = output;
         this.audioConnection = audioConnection;
         this.sessionType = sessionType;
-        if (service == null || permission == null || entries == null)
+        if (service == null || permission == null || entries == null || output == null)
             throw new IllegalArgumentException("FilePlayer dependencies must be supplied");
     }
 
@@ -61,12 +72,41 @@ public final class P5092FilePlayer {
         return prepare(url, 0);
     }
     public boolean prepare(String url, int positionMs) {
-        if (session != null || url == null || url.length() == 0 || positionMs < 0) return false;
+        if (!isClosed() || url == null || url.length() == 0 || positionMs < 0) return false;
         this.url = url;
         startMs = positionMs;
         return true;
     }
-    public boolean isClosed() { return session == null; }
+    public boolean isClosed() { return session == null && outputOwner == null; }
+    public boolean isVideoContextConfirmed() {
+        return session != null && session.presentationRequested && !session.closing && output.confirmed(session);
+    }
+    private void releaseOutput() {
+        if (outputOwner != null) {
+            if (output.release(outputOwner)) outputOwner = null;
+        }
+    }
+    /** Actor tick: retry asynchronous extents and detect a preempting stock screen. */
+    public void refresh() {
+        try { refreshOwned(); }
+        catch (RuntimeException failure) { stop(); throw failure; }
+    }
+    private void refreshOwned() {
+        Session current = session;
+        if (!permission.allowed() || (current != null && current.closing)) { stop(); return; }
+        if (current == null) { releaseOutput(); return; }
+        current.startIfReady();
+        if (current.started && current.entry != null && (!current.entry.valid
+                || (current.entry.target != null && !entries.isCurrent(current.entry)))) { stop(); return; }
+        if (current.player != null && current.started && current.entry != null
+                && current.entry.target != null && entries.isCurrent(current.entry)
+                && (current.presentationRequested || current.state == IMediaPlayerSession.STATE_PLAYING)) {
+            if (current.videoContext < 0) return;
+            if (!output.show(current, current.videoContext)) { stop(); return; }
+            current.presentationRequested = true;
+            if (!permission.allowed()) stop();
+        }
+    }
     public boolean isBound() { return session != null && session.entry != null && session.entry.target != null; }
 
     /** Owner-thread snapshot of this exact native entry. No target-position prediction. */
@@ -148,8 +188,10 @@ public final class P5092FilePlayer {
         url = null;
         wantsPlay = false;
         Session ending = session;
-        if (ending == null) return;
-        ending.closing = true;
+        if (ending != null) ending.closing = true;
+        RuntimeException outputFailure = null;
+        try { releaseOutput(); } catch (RuntimeException failure) { outputFailure = failure; }
+        if (ending == null) { if (outputFailure != null) throw outputFailure; return; }
         ending.player = null;
         Entry entry = ending.entry;
         if (entry != null) entry.unavailable();
@@ -173,6 +215,7 @@ public final class P5092FilePlayer {
             }
         }
         if (cancelFailure != null) throw cancelFailure;
+        if (outputFailure != null) throw outputFailure;
     }
 
     private final class Entry implements EntryListener {
@@ -229,7 +272,8 @@ public final class P5092FilePlayer {
 
     private final class Session implements IMediaFilePlayerSession {
         private IMediaFileSessionPlayer player;
-        private boolean closing, closeSent, started;
+        private boolean closing, closeSent, started, configured, presentationRequested;
+        private int videoContext = -1;
         private Entry entry;
         private int state = IMediaPlayerSession.STATE_NOT_READY;
 
@@ -248,6 +292,11 @@ public final class P5092FilePlayer {
 
         void startIfReady() {
             if (player != null && wantsPlay && !started) {
+                if (!configured) {
+                    outputOwner = this;
+                    if (!output.configure(this, player)) return;
+                    configured = true;
+                }
                 started = true;
                 entry = new Entry(this, url);
                 entries.play(player, url, entry);
@@ -293,6 +342,7 @@ public final class P5092FilePlayer {
                 session = null;
                 url = null;
                 wantsPlay = false;
+                try { releaseOutput(); } catch (RuntimeException retryOnActorTick) { }
             }
         }
 
@@ -305,6 +355,11 @@ public final class P5092FilePlayer {
         }
         // Public position callbacks have no entry ID and cannot authorize a seek.
         public void updatePlayPosition(int position, int duration) {}
-        public void updateVideoContext(int context) {}
+        public void updateVideoContext(int context) {
+            if (session != this || closing) return;
+            if (!P5092VideoDisplay.validContext(context)
+                    || (videoContext >= 0 && videoContext != context)) { stop(); return; }
+            videoContext = context;
+        }
     }
 }

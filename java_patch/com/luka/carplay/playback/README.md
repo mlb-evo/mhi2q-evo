@@ -7,8 +7,8 @@ patch. `PlaybackModule` instantiates them through the stock Media dispatcher.
 The manager uses scoped CPHB requests with deferred acknowledgments for URL,
 play/pause, seek and stop. Park loss, lease expiry and connection replacement
 close the owned session. Acknowledgment means command admission, not decoding.
-The full profile packages the native Media preload. Display/audio validation,
-Asynchronous player notifications remain outstanding.
+The full profile packages the native Media preload. Live display/audio validation
+and asynchronous player notifications remain outstanding.
 Playback V2 request responses now use the event socket: playbackInfo, seek and
 property. Native position and duration are read on the Media dispatcher for the
 current entry; seek targets never substitute for native position. Buffer ranges,
@@ -20,6 +20,24 @@ CPHB player scope. Both /info and the negotiated event channel publish it;
 unknown gear, provider loss or HMI disconnect revoke it. Native Park value 1
 with validity 0x81 is present in the saved P5092 capture. Gear-change timing,
 actual decoding and audio/display routing still require validation in the car.
+
+`P5092VideoDisplay` connects the stock updateVideoContext callback to terminal 0.
+JobAttachSession selects context 25/26 (layers 43/44) before onActive. The adapter
+requests HMI displayable 16 extents, submits setVideoScaling before the URL, then
+waits for the native entry tuple and PLAYING before requesting the context.
+Only CarPlay context 78 ({16,59}) may be replaced. Pause retains the video;
+stop/EOF, source loss, Park/lease loss or module shutdown release it. A newer
+camera or stock context wins: the bridge closes its player without reclaiming
+that screen. IDisplayListener.activeContext must confirm the request before the startup
+deadline. Restore also waits for its own token-scoped native ACK. Failed or
+unconfirmed restoration remains owned and is retried after native close;
+a new URL cannot cross that cleanup boundary. Extents and context binding share
+the actor's bounded startup deadline.
+
+DisplayManager reports its requested context while DSI confirmation is pending.
+These checks establish DSI context confirmation and cleanup ordering, not physical scanout or
+aspect-ratio handling. No stock context table, framework configuration, boot file
+or terminal-1 cluster routing is changed by this output implementation.
 
 All adapter calls and lifecycle callbacks belong to the stock Media dispatcher.
 The stock service owns attach, audio acquisition, URL jobs, detach and restoration

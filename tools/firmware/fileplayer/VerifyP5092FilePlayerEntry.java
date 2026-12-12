@@ -42,6 +42,54 @@ public final class VerifyP5092FilePlayerEntry implements Opcodes {
         return method.owner.equals(owner) && method.name.equals(name) && method.desc.equals(desc);
     }
 
+    private static int constant(AbstractInsnNode insn) {
+        if (insn instanceof IntInsnNode) return ((IntInsnNode) insn).operand;
+        if (insn.getOpcode() >= ICONST_M1 && insn.getOpcode() <= ICONST_5)
+            return insn.getOpcode() - ICONST_0;
+        return Integer.MIN_VALUE;
+    }
+    private static void displayEvidence(JarFile jar) throws Exception {
+        List<AbstractInsnNode> attach = code(method(jar, CONTENT.replace("FilePlayerContent", "JobAttachSession"),
+                                                   "finishJob", "()V"));
+        int context = -1, active = -1;
+        for (int i = 0; i < attach.size(); i++) {
+            if (call(attach.get(i), "de/audi/atip/interapp/media/IMediaFilePlayerSession", "updateVideoContext", "(I)V")) context = i;
+            if (call(attach.get(i), MEDIA + "content/media/fileplayer/FilePlayerSession", "onActive",
+                     "(Lde/audi/atip/interapp/media/IMediaSessionPlayer;)V")) active = i;
+        }
+        check(context >= 6 && active > context && constant(attach.get(context - 1)) == 26
+              && constant(attach.get(context - 3)) == 25
+              && attach.get(context - 4).getOpcode() == IF_ICMPNE
+              && constant(attach.get(context - 5)) == 1,
+              "Reassess native player/context selection or attach callback order");
+        List<AbstractInsnNode> define = code(method(jar, "de/audi/tghu/fwhmi/DisplayManagerMIB2High",
+                                                   "defineContexts", "()V"));
+        int found = 0;
+        for (int i = 11; i < define.size(); i++) {
+            if (!call(define.get(i), "org/dsi/ifc/displaymanagement/DisplayContext", "<init>", "(I[I)V")) continue;
+            int id = constant(define.get(i - 11));
+            if (id != 25 && id != 26 && id != 78) continue;
+            int layer = id == 25 ? 43 : id == 26 ? 44 : 59;
+            check(constant(define.get(i - 10)) == 2 && define.get(i - 9).getOpcode() == NEWARRAY
+                  && constant(define.get(i - 6)) == 16 && constant(define.get(i - 2)) == layer,
+                  "Reassess native video/CarPlay context composition " + id);
+            found++;
+        }
+        check(found == 3, "Missing pinned video/CarPlay compositions");
+        List<AbstractInsnNode> extent = code(method(jar, "de/audi/tghu/fwhmi/DSIDisplayListener$1", "run", "()V"));
+        boolean width = false, height = false;
+        for (int i = 1; i + 1 < extent.size(); i++) {
+            if (!(extent.get(i) instanceof FieldInsnNode) || extent.get(i + 1).getOpcode() != IASTORE) continue;
+            String field = ((FieldInsnNode) extent.get(i)).name;
+            width |= "val$width".equals(field) && i >= 2 && constant(extent.get(i - 2)) == 0
+                && extent.get(i - 1).getOpcode() == ALOAD;
+            height |= "val$height".equals(field) && i >= 2 && constant(extent.get(i - 2)) == 1
+                && extent.get(i - 1).getOpcode() == ALOAD;
+        }
+        check(width && height, "Reassess HMI extents representation");
+        System.out.println("P5092 display: player contexts 25/26, layers 43/44, CarPlay 78/59, extents and attach order PASS");
+    }
+
     public static void main(String[] args) throws Exception {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(Paths.get(args[0])));
         StringBuilder hash = new StringBuilder();
@@ -49,6 +97,7 @@ public final class VerifyP5092FilePlayerEntry implements Opcodes {
         check(hash.toString().equals("2a275c1c7f089eec21183a783792f408ef251bdaf94f56c48ed0be3b12ca5cf8"),
               "Expected the saved stock P5092 JAR");
         try (JarFile jar = new JarFile(args[0])) {
+            displayEvidence(jar);
             List<AbstractInsnNode> position = code(method(jar, CONTENT + "$1", "updatePlayPosition", "(JII)V"));
             int[] opcodes = {ALOAD, GETFIELD, INVOKESTATIC, ILOAD, ILOAD, INVOKEVIRTUAL, RETURN};
             check(position.size() == opcodes.length, "Changed position forwarding shape");

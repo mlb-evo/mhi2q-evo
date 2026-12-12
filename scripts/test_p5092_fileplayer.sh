@@ -24,6 +24,10 @@ docker run --rm --network none -v "$PWD":/src:ro eclipse-temurin:8-jdk-jammy sh 
     java -cp "$classes" VerifyP5092FilePlayerEntry "$jar"
     javac -source 1.4 -target 1.4 -Xlint:-options -cp "$jar" -d "$classes" \
         /src/java_patch/com/luka/carplay/playback/P5092FilePlayer.java \
+        /src/java_patch/com/luka/carplay/playback/P5092VideoDisplay.java \
+        /src/java_patch/com/luka/carplay/framework/Log.java \
+        /src/tests/TestVideoOutput.java \
+        /src/tests/P5092VideoDisplayTest.java \
         /src/java_patch/com/luka/carplay/playback/NativeEntrySource.java \
         /src/tests/P5092FilePlayerLifecycleTest.java \
         /src/tests/P5092FilePlayerTest.java \
@@ -34,4 +38,5 @@ docker run --rm --network none -v "$PWD":/src:ro eclipse-temurin:8-jdk-jammy sh 
     java -Xverify:all -cp "$classes:$jar" P5092EntrySeamTest
     java -Xverify:all -cp "$classes:$jar" P5092FilePlayerLifecycleTest
     java -cp "$classes:$jar" P5092FilePlayerTest
+    java -Xverify:all -cp "$classes:$jar" P5092VideoDisplayTest
 '

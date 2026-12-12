@@ -76,7 +76,7 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         P5092FilePlayer adapter = new P5092FilePlayer(
             (IMediaFilePlayerService) proxy(new Class[] {IMediaFilePlayerService.class}),
             new P5092FilePlayer.Permission() { public boolean allowed() { return mayPlay; } },
-            source, AudioConnection.FILE_PLAYER_BORDBOOK, IMediaFilePlayerSession.TYPE_BOARDBOOK);
+            source, new TestVideoOutput(), AudioConnection.FILE_PLAYER_BORDBOOK, IMediaFilePlayerSession.TYPE_BOARDBOOK);
         check(adapter.prepare(URL) && adapter.setPlaying(true), "adapter open failed");
         opened.onActive(player);
         opened.updateState(IMediaPlayerSession.STATE_PLAYING);

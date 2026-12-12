@@ -198,6 +198,7 @@ def verify_package(stage_count=10):
                      'de/audi/app/combi/bap/app/phone/ServiceManagerPhone.class',
                      'com/luka/carplay/rgd/GuidanceScene.class',
                      'com/luka/carplay/playback/P5092FilePlayer.class',
+                     'com/luka/carplay/playback/P5092VideoDisplay.class',
                      'com/luka/carplay/playback/PlaybackEndpoint.class',
                      'com/luka/carplay/playback/PlaybackWire.class',
                      'com/luka/carplay/core/PlaybackModule.class',

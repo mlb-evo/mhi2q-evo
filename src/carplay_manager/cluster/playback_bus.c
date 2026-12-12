@@ -328,7 +328,10 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
     p->pending = ++p->serial;
     p->deadline = now + CPP_ACK_TIMEOUT_MS;
     p->done = 0;
-    if (!send_frame(p, op, value, url, n, p->pending)) {
+    /* Publish the latest Park decision before dispatch, including a command
+     * admitted between the provider update and the periodic heartbeat tick. */
+    if (!send_frame(p, CPP_PERMISSION, p->allowed, NULL, 0, 0) ||
+        !send_frame(p, op, value, url, n, p->pending)) {
         p->pending = 0;
         return AP_HTTP_RESPONSE_UNAVAILABLE;
     }

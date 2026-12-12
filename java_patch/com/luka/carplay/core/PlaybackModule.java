@@ -3,6 +3,9 @@ package com.luka.carplay.core;
 import com.luka.carplay.bus.CarplayBus;
 import com.luka.carplay.playback.NativeEntrySource;
 import com.luka.carplay.playback.PlaybackEndpoint;
+import com.luka.carplay.playback.P5092VideoDisplay;
+import de.audi.atip.hmi.view.IDisplayManager;
+import de.audi.atip.hmi.HMIService;
 import de.audi.atip.interapp.media.IMediaFilePlayerService;
 import de.esolutions.fw.util.commons.job.DispatcherBase;
 
@@ -24,9 +27,15 @@ final class PlaybackModule implements Module {
         }
         final DispatcherBase dispatcher = ((NativeEntrySource.MediaOwner) service).carplayDispatcher();
         if (dispatcher == null || dispatcher.getTimeSource() == null) { handle.release(); return false; }
+        final IDisplayManager display;
+        try {
+            HMIService hmi = framework.framework().getHMIService();
+            display = hmi == null ? null : hmi.getDisplayManager();
+        } catch (RuntimeException unavailable) { handle.release(); return false; }
+        if (display == null) { handle.release(); return false; }
         final CarplayBus bus = CarplayBus.getInstance();
         final PlaybackEndpoint actor = new PlaybackEndpoint((IMediaFilePlayerService) service,
-            dispatcher, new NativeEntrySource(), new PlaybackEndpoint.Peer() {
+            dispatcher, new NativeEntrySource(), new P5092VideoDisplay(display), new PlaybackEndpoint.Peer() {
                 public int generation() { return bus.currentGeneration(); }
                 public boolean reply(int generation, byte[] data) {
                     return bus.sendScoped(CarplayBus.CMD_PLAYBACK_REPLY, CarplayBus.FLAG_BINARY,

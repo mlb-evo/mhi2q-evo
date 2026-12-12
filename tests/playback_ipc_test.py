@@ -71,4 +71,5 @@ with tempfile.TemporaryDirectory() as folder:
         assert state['playbackState'] == 'loading'
         assert not {'position', 'duration', 'seekableTimeRanges'} & state.keys()
     print('Playback responses: real C/Java state, typed IDs/UUIDs, event envelopes, native times and stale-scope refusal PASS')
+    print('Playback presentation: context requests/restores and missing-display-ACK deadline revoke permission PASS')
     print('Playback CPHB: real manager/Java sockets, deferred ACK, native ID/ms seek, same-ID reopen, socket preemption and Park revoke PASS')

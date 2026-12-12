@@ -129,6 +129,21 @@ int main(int argc, char **argv) {
         pump(&b, &second);
     }
     assert(rpc(&b, &second, argv[4], AP_PLAYBACK_MESSAGE_STOP, key++) == 200);
+    /* Native URL binding and VideoContext arrive, but no display ACK comes on
+     * the third session. Revoke health/permission despite the requested context. */
+    playback_bus_park(&second, 1);
+    assert(rpc(&b, &second, argv[1], AP_PLAYBACK_MESSAGE_INSERT_ITEM, key++) == 200);
+    assert(rpc(&b, &second, argv[2], AP_PLAYBACK_MESSAGE_SET_RATE, key++) == 200);
+    end = airplay_clock_now_ms() + 3000;
+    do {
+        status = rpc(&b, &second, argv[3], AP_PLAYBACK_MESSAGE_SEEK, key++);
+    } while (status == 503 && airplay_clock_now_ms() < end);
+    assert(status == 200); // bound native ID alone cannot satisfy presentation readiness
+    end = airplay_clock_now_ms() + CPP_ACK_TIMEOUT_MS;
+    while (playback_bus_allowed(&second) && airplay_clock_now_ms() < end) {
+        pump(&b, &second);
+    }
+    assert(second.allowed && !playback_bus_allowed(&second) && !second.ready);
     playback_bus_reset(&second);
     cluster_bus_flush(&b);
     cluster_bus_close(&b);

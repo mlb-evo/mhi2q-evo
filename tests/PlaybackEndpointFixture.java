@@ -3,6 +3,8 @@ import com.luka.carplay.playback.*;
 import de.audi.atip.interapp.media.*;
 import de.esolutions.fw.util.commons.job.*;
 import org.dsi.ifc.media.DSIMediaPlayer;
+import de.audi.atip.hmi.view.IDisplayManager;
+import de.audi.atip.hmi.view.IDisplayListener;
 import java.lang.reflect.*;
 import java.util.concurrent.*;
 
@@ -37,6 +39,7 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
     volatile long entry;
     volatile String url;
     volatile int opens, closes, seeks, lastSeek;
+    int displayContext = 78, switches, scalings;
     volatile boolean scopeChecked;
     int firstGeneration = -1;
 
@@ -51,6 +54,7 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
         if ("open".equals(name)) {
             assertOwner();
             client = (IMediaFilePlayerSession) args[0]; active = true; entry = 0; opens++;
+            client.updateVideoContext(25);
             client.onActive(player); client.updateState(IMediaPlayerSession.STATE_PLAYING);
         } else if ("close".equals(name)) {
             assertOwner();
@@ -60,6 +64,30 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
                 if (client == ending) client = null;
                 ending.onClose();
             } }, 40);
+        } else if ("getExtends".equals(name)) {
+            assertOwner(); if (((Integer) args[0]).intValue() != 16) throw new AssertionError("wrong viewport layer");
+            return new int[] {1024, 480};
+        } else if ("getDisplayables".equals(name)) {
+            assertOwner(); int context = ((Integer) args[0]).intValue();
+            if (context == 78) return new int[] {16, 59};
+            if (context == 25) return new int[] {16, 43};
+            if (context == 26) return new int[] {16, 44};
+            throw new AssertionError("wrong display context");
+        } else if ("getCurrentContextID".equals(name)) {
+            assertOwner(); if (((Integer) args[0]).intValue() != 0) throw new AssertionError("not main terminal");
+            return new Integer(displayContext);
+        } else if ("switchContext".equals(name)) {
+            assertOwner(); if (((Integer) args[1]).intValue() != 0) throw new AssertionError("context/terminal swapped");
+            displayContext = ((Integer) args[0]).intValue(); switches++;
+            // Third session receives its VideoContext, but the display never ACKs the take.
+            // Its restore is still ACKed so shutdown can complete.
+            if (args[2] != null && (opens != 3 || displayContext == 78))
+                ((IDisplayListener) args[2]).activeContext(displayContext, 0);
+        } else if ("setVideoScaling".equals(name)) {
+            assertOwner(); if (((Integer) args[0]).intValue() != 0 || ((Integer) args[1]).intValue() != 0
+                || ((Integer) args[2]).intValue() != 1024 || ((Integer) args[3]).intValue() != 480)
+                throw new AssertionError("wrong viewport");
+            scalings++;
         } else if ("play".equals(name)) {
             assertOwner(); url = (String) args[0]; entry++;
             final long id = entry;
@@ -86,7 +114,8 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
     void run() throws Exception {
         final CarplayBus bus = CarplayBus.getInstance();
         final PlaybackEndpoint actor = new PlaybackEndpoint((IMediaFilePlayerService) proxy(IMediaFilePlayerService.class),
-            owner, new NativeEntrySource(), new PlaybackEndpoint.Peer() {
+            owner, new NativeEntrySource(), new P5092VideoDisplay((IDisplayManager) proxy(IDisplayManager.class)),
+            new PlaybackEndpoint.Peer() {
                 public int generation() { return bus.currentGeneration(); }
                 public boolean reply(int generation, byte[] payload) {
                     return bus.sendScoped(CarplayBus.CMD_PLAYBACK_REPLY, CarplayBus.FLAG_BINARY,
@@ -112,7 +141,7 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         while (!actor.isClosed() && System.nanoTime() < end) Thread.sleep(10);
         bus.stop(); nativeQueue.shutdownNow(); owner.thread.interrupt(); owner.thread.join(1000);
-        if (!actor.isClosed() || opens < 2 || closes < 2 || seeks < 4 || lastSeek != 90999 || !scopeChecked)
+        if (!actor.isClosed() || opens < 3 || closes < 3 || seeks < 4 || lastSeek != 90999 || !scopeChecked || switches < 4 || scalings < 2 || displayContext != 78)
             throw new AssertionError("incomplete actor/native/epoch checks " + opens + "/" + closes + "/" + seeks + "/" + lastSeek + "/" + scopeChecked);
         System.out.println("PLAYBACK_HMI_PASS");
     }
