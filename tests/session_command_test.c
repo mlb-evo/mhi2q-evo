@@ -108,7 +108,54 @@ static void test_playback(void) {
                                         "control") == 200 &&
            f.calls == 1 && f.stream_id == 4 && f.message == AP_PLAYBACK_MESSAGE_INSERT_ITEM);
 }
+static void test_parameters(void) {
+    struct bp_writer w;
+    struct bp_view v;
+    size_t n;
+    bp_init(&w);
+    unsigned items[] = {bp_bool(&w, 1), bp_bool(&w, 0), bp_real(&w, 1.25), bp_signed_int(&w, -7)};
+    unsigned keys[] = {bp_text(&w, "options"), bp_text(&w, "url"), bp_text(&w, "blob"),
+                       bp_text(&w, "sessionToken"), bp_text(&w, "bad\nsecret")};
+    unsigned array = bp_array(&w, items, 4), k = bp_text(&w, "values");
+    unsigned values[] = {bp_object(&w, &k, &array, 1), bp_text(&w, "https://secret.invalid"),
+                         bp_data(&w, "secret", 6), bp_int(&w, 987654321), bp_int(&w, 123456789)};
+    int root = bp_object(&w, keys, values, 5);
+    assert(root >= 0 && bp_finish(&w, root, &n) && bp_open(&v, w.bytes, n));
+    int fds[2];
+    assert(pipe(fds) == 0 && !cp_log_start(fds[1], "params"));
+    cp_playback_log_parameters(&v, v.root);
+    bp_init(&w);
+    k = bp_text(&w, "list");
+    unsigned repeated[25];
+    unsigned flag = bp_bool(&w, 1);
+    for (unsigned i = 0; i < 25; i++) {
+        repeated[i] = flag;
+    }
+    array = bp_array(&w, repeated, 25);
+    root = bp_object(&w, &k, &array, 1);
+    assert(root >= 0 && bp_finish(&w, root, &n) && bp_open(&v, w.bytes, n));
+    cp_playback_log_parameters(&v, v.root);
+    cp_log_stop();
+    close(fds[1]);
+    char log[8192] = {0};
+    size_t used = 0;
+    ssize_t got;
+    while ((got = read(fds[0], log + used, sizeof(log) - 1 - used)) > 0) {
+        used += (size_t)got;
+    }
+    close(fds[0]);
+    assert(!got && used < sizeof(log) - 1);
+    assert(strstr(log, "key=options type=dict") &&
+           strstr(log, "parent=1 index=0 key=values type=array"));
+    assert(strstr(log, "parent=6 index=0 key=[] type=bool size=0 value=true") &&
+           strstr(log, "value=false") && strstr(log, "value=1.25") && strstr(log, "value=-7"));
+    assert(strstr(log, "key=url type=string") && strstr(log, "key=blob type=data") &&
+           strstr(log, "key=<redacted>") && !strstr(log, "secret") && !strstr(log, "https") &&
+           !strstr(log, "987654321") && !strstr(log, "123456789"));
+    assert(strstr(log, "playback_parameters truncated=1") && !strstr(log, "id=25 "));
+}
 int main(void) {
+    test_parameters();
     assert(!cp_log_start(STDERR_FILENO, "session_command_test"));
     test_playback();
     static const unsigned char malformed[] = "bplist00bad";

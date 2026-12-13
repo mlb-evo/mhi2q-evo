@@ -302,6 +302,9 @@ int cp_session_command(struct cp_session *s, const struct cp_session_port *p,
             }
             cp_log_printf("playback_parameters present=%d fields=%u native_effect=none\n", present,
                           count);
+            if (present) {
+                cp_playback_log_parameters(v, params);
+            }
             return reply(p, AP_HTTP_RESPONSE_OK);
         }
         if (!p->player || !p->player->message) {

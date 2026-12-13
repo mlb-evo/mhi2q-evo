@@ -26,6 +26,7 @@ struct cp_playback_command {
     unsigned message_id_present;
     uint64_t message_id;
 };
+void cp_playback_log_parameters(const struct bp_view *, unsigned params);
 /* Recognized top-level playback control, outside the nested stream envelope. */
 int cp_playback_control_parse(const unsigned char *, size_t, struct cp_playback_command *);
 int cp_playback_command_parse(const unsigned char *, size_t, struct cp_playback_command *);

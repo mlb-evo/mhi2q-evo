@@ -5,6 +5,8 @@
 #include "../profile/info.h"
 #include "../../common/async_log.h"
 #include <string.h>
+#include <stdio.h>
+#include <math.h>
 static int equal(const unsigned char *text, size_t size, const char *name) {
     return size == strlen(name) && !memcmp(text, name, size);
 }
@@ -128,6 +130,124 @@ static const struct {
                          {AP_PLAYBACK_AUTHORIZE_ITEM, AP_PLAYBACK_MESSAGE_AUTHORIZE_ITEM},
                          {AP_PLAYBACK_REQUEST_UI, AP_PLAYBACK_MESSAGE_REQUEST_UI},
                          {AP_PLAYBACK_AUDIO_ONLY, AP_PLAYBACK_MESSAGE_AUDIO_ONLY}};
+/* Parameter names are protocol identifiers. Never copy free text, URLs or data.
+ * Use a bounded work list because plist container references can form a graph. */
+enum { PLAYBACK_FIELD_LIMIT = 24, PLAYBACK_VALUE_BYTES = 48 };
+static int field_name(const struct bp_view *v, unsigned key, char *out) {
+    const unsigned char *text;
+    size_t n;
+    if (!bp_bytes(v, key, BP_ASCII_STRING, &text, &n) || !n || n > CP_PARAMETER_LOG_NAME_BYTES) {
+        return 0;
+    }
+    cp_parameter_log_name(out, text, n);
+    return !strchr(out, '?') && !strchr(out, '.') &&
+           ((out[0] >= 'a' && out[0] <= 'z') || (out[0] >= 'A' && out[0] <= 'Z') || out[0] == '_');
+}
+static int private_field(const char *name) {
+    char lower[CP_PARAMETER_LOG_NAME_BYTES + 1];
+    static const char *const sensitive[] = {
+        "token",      "secret", "password", "auth",       "phone",  "account",
+        "identifier", "uuid",   "serial",   "credential", "cookie", "pin",
+        "key",        "url",    "address",  "deviceid",   "userid", "sessionid"};
+    unsigned i;
+    for (i = 0; name[i]; ++i) {
+        lower[i] = name[i] >= 'A' && name[i] <= 'Z' ? name[i] + ('a' - 'A') : name[i];
+    }
+    lower[i] = 0;
+    for (i = 0; i < sizeof(sensitive) / sizeof(*sensitive); ++i) {
+        if (strstr(lower, sensitive[i])) {
+            return 1;
+        }
+    }
+    return !strcmp(lower, "id");
+}
+static const char *field_type(const struct bp_view *v, unsigned obj, unsigned kind, char *value) {
+    uint64_t bit;
+    int64_t integer;
+    double real;
+    switch (kind) {
+    case BP_SIMPLE:
+        if (!bp_uint(v, obj, &bit)) {
+            return "null";
+        }
+        strcpy(value, bit ? "true" : "false");
+        return "bool";
+    case BP_INTEGER:
+        if (bp_sint(v, obj, &integer)) {
+            snprintf(value, PLAYBACK_VALUE_BYTES, "%lld", (long long)integer);
+        } else if (bp_uint(v, obj, &bit)) {
+            snprintf(value, PLAYBACK_VALUE_BYTES, "%llu", (unsigned long long)bit);
+        }
+        return "integer";
+    case BP_REAL:
+        if (bp_number(v, obj, &real) && isfinite(real)) {
+            snprintf(value, PLAYBACK_VALUE_BYTES, "%.17g", real);
+        }
+        return "real";
+    case BP_DICTIONARY:
+        return "dict";
+    case BP_ARRAY:
+        return "array";
+    case BP_DATA:
+        return "data";
+    case BP_ASCII_STRING:
+    case BP_UNICODE_STRING:
+        return "string";
+    default:
+        return "other";
+    }
+}
+void cp_playback_log_parameters(const struct bp_view *v, unsigned params) {
+    struct container {
+        unsigned obj, id, kind;
+        size_t count;
+    };
+    struct container queue[PLAYBACK_FIELD_LIMIT + 1];
+    unsigned used = 1, fields = 0;
+    queue[0] = (struct container){.obj = params};
+    if (!bp_object_info(v, params, &queue[0].kind, &queue[0].count) ||
+        queue[0].kind != BP_DICTIONARY) {
+        return;
+    }
+    for (unsigned head = 0; head < used; ++head) {
+        const struct container *parent = &queue[head];
+        for (unsigned i = 0; i < parent->count; ++i) {
+            if (fields == PLAYBACK_FIELD_LIMIT) {
+                cp_log_puts("playback_parameters truncated=1");
+                return;
+            }
+            unsigned key, obj, kind;
+            size_t count;
+            char name[CP_PARAMETER_LOG_NAME_BYTES + 1] = "[]", value[PLAYBACK_VALUE_BYTES] = "";
+            int hidden = 0;
+            if (parent->kind == BP_DICTIONARY) {
+                if (!bp_dict_at(v, parent->obj, i, &key, &obj)) {
+                    return;
+                }
+                if (!field_name(v, key, name)) {
+                    strcpy(name, "<redacted>");
+                    hidden = 1;
+                } else {
+                    hidden = private_field(name);
+                }
+            } else if (!bp_array_at(v, parent->obj, i, &obj)) {
+                return;
+            }
+            if (!bp_object_info(v, obj, &kind, &count)) {
+                return;
+            }
+            const char *type = field_type(v, obj, kind, value);
+            ++fields;
+            if (!hidden && (kind == BP_DICTIONARY || kind == BP_ARRAY)) {
+                queue[used++] = (struct container){obj, fields, kind, count};
+            }
+            cp_log_printf(
+                "playback_parameter id=%u parent=%u index=%u key=%s type=%s size=%lu%s%s\n", fields,
+                parent->id, i, name, type, (unsigned long)count,
+                !hidden && value[0] ? " value=" : "", hidden ? "" : value);
+        }
+    }
+}
 int cp_playback_control_parse(const unsigned char *body, size_t size,
                               struct cp_playback_command *c) {
     struct bp_view v;
