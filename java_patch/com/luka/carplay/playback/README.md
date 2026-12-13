@@ -157,3 +157,13 @@ with unknown normal mode, and verifies that stock JobPlayURL submits -1 and
 waits without setting the URL. A valid requested mode reaches setPlaybackURL
 only after the mode callback. This is a reproduced possible path, not proof
 that the saved car capture requested -1.
+
+The owned bridge now waits before submitting a URL when the stock active slot
+supports playmodes but its normal ID is still the unknown sentinel -1. It reads
+the actual stock cache on the Media dispatcher. A later known ID admits the
+original JobPlayURL exactly once, including its original mode request/ACK.
+Sources without playmode support proceed normally. Waiting does not renew the
+existing startup deadline; missing mode data times out, and Park/proxy/session
+loss still closes the owner. It does not replace stale known IDs or pretend
+that native mode negotiation succeeded. Tests exercise the pinned SessionPlayer
+getter, real FilePlayerState, capability/no-capability cases and a delayed list.

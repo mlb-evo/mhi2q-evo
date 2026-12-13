@@ -179,6 +179,11 @@ public final class PatchFilePlayerEntry implements Opcodes {
             m.instructions.add(inactive);
             m.instructions.add(new InsnNode(ICONST_0));
             m.instructions.add(new InsnNode(IRETURN));
+            MethodNode mode = getter(cls, "carplayModeReady", "Z");
+            mode.instructions.add(new FieldInsnNode(GETFIELD, CONTENT, "filePlayerState",
+                "L" + BASE + "content/media/fileplayer/content/FilePlayerStateImpl;"));
+            mode.instructions.add(new MethodInsnNode(INVOKESTATIC, HELPER, "modeReady", "(Ljava/lang/Object;)Z", false));
+            mode.instructions.add(new InsnNode(IRETURN));
             MethodNode cancel = new MethodNode(ACC_PUBLIC | ACC_SYNTHETIC, "carplayCancelURL",
                 "(Ljava/lang/Object;)V", null, null);
             cls.methods.add(cancel);
@@ -243,6 +248,10 @@ public final class PatchFilePlayerEntry implements Opcodes {
             active.instructions.add(new MethodInsnNode(INVOKEVIRTUAL, CONTENT,
                 "carplayActive", "(Ljava/lang/Object;)Z", false));
             active.instructions.add(new InsnNode(IRETURN));
+            MethodNode mode = getter(cls, "carplayModeReady", "Z");
+            outer(mode.instructions);
+            mode.instructions.add(new MethodInsnNode(INVOKEVIRTUAL, CONTENT, "carplayModeReady", "()Z", false));
+            mode.instructions.add(new InsnNode(IRETURN));
             MethodNode cancel = getter(cls, "carplayCancelURL", "V");
             outer(cancel.instructions);
             cancel.instructions.add(new VarInsnNode(ALOAD, 0));

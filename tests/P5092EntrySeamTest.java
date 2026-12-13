@@ -20,6 +20,7 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
     final NativeEntrySourceTest.Queue queue = new NativeEntrySourceTest.Queue();
     final NativeEntrySource source = new NativeEntrySource();
     MediaDSIPlayerControllerImpl controller;
+    de.audi.app.media.source.MediaCapabilities modeCapabilities = de.audi.app.media.source.MediaCapabilities.EMPTY_CAPABILITIES;
     final DSIMediaPlayer target = (DSIMediaPlayer) proxy(new Class[] {DSIMediaPlayer.class});
     long query;
     int play, bound, stockPosition, stockName;
@@ -36,12 +37,14 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
     Object proxy(Class[] types) { return Proxy.newProxyInstance(getClass().getClassLoader(), types, this); }
     public Object invoke(Object proxy, Method method, Object[] args) {
         String name = method.getName();
+        if ("getCapabilities".equals(name)) return modeCapabilities;
         if ("getLogChannel".equals(name)) return log;
         if ("getFramework".equals(name) || "getHMIService".equals(name))
             return proxy(new Class[] {method.getReturnType()});
         if ("getLogger".equals(name)) return proxy(new Class[] {IMediaLogger.class});
         if ("main".equals(name)) return log;
         if ("getDispatcher".equals(name)) return queue;
+        if ("carplayModeReady".equals(name)) return Boolean.TRUE;
         if ("carplayCancelURL".equals(name)) return null;
         if ("carplayController".equals(name)) return controller;
         if ("carplayTarget".equals(name)) return ((NativeEntrySource.Target) controller).carplayTarget();
@@ -97,6 +100,18 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
             new Object[] {content, session, content});
         FilePlayerStateImpl state = (FilePlayerStateImpl) content.getState();
         check(!physicalHandle.carplayActive(), "inactive stock session reported active");
+        check(!physicalHandle.carplayModeReady(), "absent slot treated as mode ready");
+        state.setActiveSlot((de.audi.app.media.source.ISourceSlot) proxy(
+            new Class[] {de.audi.app.media.source.ISourceSlot.class}));
+        check(physicalHandle.carplayModeReady(), "source without playmodes was blocked");
+        modeCapabilities = new de.audi.app.media.source.MediaCapabilities(true, true, true, true, true, true, true, true);
+        state.setPlaybackMode(7);
+        check(!physicalHandle.carplayModeReady(), "unknown normal mode admitted stock invalid request");
+        state.setPlaymodes(9, 10);
+        check(physicalHandle.carplayModeReady(), "known normal mode refused");
+        state.setPlaymodes(Integer.MIN_VALUE, 10);
+        check(physicalHandle.carplayModeReady(), "valid signed mode ID confused with unknown -1");
+        state.setPlaymodes(9, 10);
         state.setActiveSession(session);
         check(physicalHandle.carplayController() == controller
             && physicalHandle.carplayTarget() == target && physicalHandle.carplayDispatcher() == queue

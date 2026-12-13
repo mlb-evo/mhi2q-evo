@@ -54,6 +54,7 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
     Object proxy(Class type) { return Proxy.newProxyInstance(getClass().getClassLoader(), new Class[] {type}, this); }
     public Object invoke(Object proxy, Method method, Object[] args) {
         String name = method.getName();
+        if ("carplayModeReady".equals(name)) return Boolean.TRUE;
         if ("carplayCancelURL".equals(name)) return null;
         if ("carplayController".equals(name)) return controller;
         if ("carplayTarget".equals(name)) return target;

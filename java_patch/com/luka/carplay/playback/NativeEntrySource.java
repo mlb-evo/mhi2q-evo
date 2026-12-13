@@ -31,6 +31,7 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         DSIMediaPlayer carplayTarget();
         DispatcherBase carplayDispatcher();
         boolean carplayActive();
+        boolean carplayModeReady();
         void carplayCancelURL();
     }
 
@@ -51,7 +52,7 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         final P5092FilePlayer.EntryListener listener;
         final String url;
         final long challenge;
-        boolean active = true, fenceReady, submitted, paused, lookupPending, idConfirmed, bound;
+        boolean active = true, fenceReady, submitted, paused, modeWaiting, lookupPending, idConfirmed, bound;
         Object timeout;
         volatile boolean ingressFailed;
         long fence, entry;
@@ -73,7 +74,8 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         }
 
         String phase() {
-            return bound ? "bound" : !fenceReady ? "fence" : !submitted ? "paused"
+            return bound ? "bound" : !fenceReady ? "fence"
+                : !submitted ? (paused ? "paused" : modeWaiting ? "mode" : "submit")
                 : !lookupPending ? "position" : !idConfirmed ? "id" : "url";
         }
         void trace(String event) {
@@ -173,8 +175,15 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
             }
             boolean resumed = paused;
             paused = false;
-            if (!bound && (resumed || (fenceReady && !submitted))) armTimeout();
+            if (!bound && resumed) armTimeout();
             if (fenceReady && !submitted) {
+                if (!handle.carplayModeReady()) {
+                    if (!modeWaiting) { modeWaiting = true; trace("mode_pending"); }
+                    return;
+                }
+                if (modeWaiting) trace("mode_ready");
+                modeWaiting = false;
+                armTimeout();
                 // Publish submission and the fence together to raw DSI ingress.
                 synchronized (owners) { submitted = true; }
                 trace("url_submit");
@@ -279,6 +288,18 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         }
         return request != null && request.dispatcher.isDispatchThread()
             && request.current() && request.bound;
+    }
+
+    /** Stock -1 means unknown. Do not synthesize a mode or acknowledge it. */
+    public static boolean modeReady(Object value) {
+        final int UNKNOWN_MODE = -1;
+        de.audi.app.media.content.media.fileplayer.content.IFilePlayerState state =
+            (de.audi.app.media.content.media.fileplayer.content.IFilePlayerState) value;
+        de.audi.app.media.source.ISourceSlot slot = state.getActiveSlot();
+        if (slot == null) return false;
+        de.audi.app.media.source.MediaCapabilities capabilities = slot.getCapabilities();
+        return capabilities != null && (!capabilities.isPlaymodes()
+            || state.getNormalPlayMode() != UNKNOWN_MODE);
     }
 
     private static Request snapshot(Object controller) {

@@ -40,7 +40,7 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         new Class[] {IMediaFileSessionPlayer.class, NativeEntrySource.Handle.class});
     long lastQuery, boundID;
     int queries, plays, bindings, positions, failures, lastPosition, lastDuration;
-    boolean mayPlay = true, active = true;
+    boolean mayPlay = true, active = true, modeReady = true;
     IMediaFilePlayerSession opened;
     int closes, seeks;
     long seekID;
@@ -51,6 +51,7 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
     }
     public Object invoke(Object proxy, Method method, Object[] args) {
         String name = method.getName();
+        if ("carplayModeReady".equals(name)) return Boolean.valueOf(modeReady);
         if ("carplayCancelURL".equals(name)) return null;
         if ("carplayController".equals(name)) return controller;
         if ("carplayTarget".equals(name)) return currentTarget;
@@ -272,11 +273,25 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
         check(failures == 1 && !source.isCurrent(this), "two post-fence IDs lost ownership conflict");
     }
 
+    void runModeWait() {
+        modeReady = false;
+        start(); fence("0000000000000007");
+        for (int i = 0; i < 1000; i++) source.refresh(this);
+        check(plays == 0 && queue.delayed.size() == 1, "unknown mode submitted URL or renewed deadline");
+        modeReady = true;
+        source.refresh(this); source.refresh(this);
+        check(plays == 1 && failures == 0, "known mode did not submit exactly one URL");
+        source.cancel(this); queue.expire();
+        modeReady = false; start(); fence("0000000000000007"); queue.expire();
+        check(failures == 1 && plays == 1, "missing mode list did not time out");
+    }
+
     public static void main(String[] args) {
         NativeEntrySourceTest fixture = new NativeEntrySourceTest();
         fixture.run();
         fixture.runAdapter();
         new NativeEntrySourceTest().runFencedBursts();
+        new NativeEntrySourceTest().runModeWait();
         // Missing callbacks must revoke authority at each native handshake phase.
         for (int phase = 0; phase < 4; phase++) {
             NativeEntrySourceTest f = new NativeEntrySourceTest();
