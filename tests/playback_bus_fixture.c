@@ -40,7 +40,8 @@ static unsigned rpc(struct cluster_bus *b, struct playback_bus *p, const char *p
                     enum ap_playback_message type, uint64_t key) {
     unsigned char data[8192];
     struct cp_playback_command c = command(path, type, data);
-    unsigned status = playback_bus_command(p, key, 3, &c, airplay_clock_now_ms());
+    unsigned status = playback_bus_command(p, key, type == AP_PLAYBACK_MESSAGE_AUDIO_ONLY ? 0 : 3,
+                                           &c, airplay_clock_now_ms());
     uint64_t end = airplay_clock_now_ms() + 8000;
     while (!status && airplay_clock_now_ms() < end) {
         pump(b, p);
@@ -182,6 +183,11 @@ int main(int argc, char **argv) {
         pump(&b, &second);
     }
     assert(rpc(&b, &second, argv[4], AP_PLAYBACK_MESSAGE_STOP, key++) == 200);
+    assert(rpc(&b, &second, argv[4], AP_PLAYBACK_MESSAGE_AUDIO_ONLY, key++) == 200);
+    assert(rpc(&b, &second, argv[1], AP_PLAYBACK_MESSAGE_INSERT_ITEM, key++) == 200);
+    assert(second.item_serial);
+    assert(rpc(&b, &second, argv[4], AP_PLAYBACK_MESSAGE_AUDIO_ONLY, key++) == 200);
+    assert(!second.item_serial && !second.stream);
     /* An explicit native failure is reported once, without inventing a network cause. */
     playback_bus_park(&second, 1);
     assert(rpc(&b, &second, argv[1], AP_PLAYBACK_MESSAGE_INSERT_ITEM, key++) == 200);

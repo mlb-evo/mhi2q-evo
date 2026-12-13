@@ -6,6 +6,8 @@ import de.audi.atip.interapp.media.IMediaPlayerSession;
 public final class PlaybackEndpointTest {
     static final class Peer implements PlaybackEndpoint.Peer {
         int errors, health, replies, status;
+        boolean call;
+        public boolean callActive() { return call; }
         public int generation() { return 1; }
         public boolean reply(int generation, byte[] frame) {
             if (PlaybackWire.get64(frame, PlaybackWire.SERIAL) == 0) health++;
@@ -25,8 +27,12 @@ public final class PlaybackEndpointTest {
     final NativeEntrySourceTest.Queue owner = new NativeEntrySourceTest.Queue();
     final Peer peer = new Peer();
     final Clock clock = new Clock();
-    final PlaybackEndpoint endpoint = new PlaybackEndpoint(nativeIO, owner, nativeIO,
-        nativeIO.output, nativeIO.audio, peer, clock);
+    final PlaybackEndpoint endpoint;
+    PlaybackEndpointTest() { this(false); }
+    PlaybackEndpointTest(boolean stock) {
+        endpoint = new PlaybackEndpoint(nativeIO, owner, nativeIO, nativeIO.output,
+            stock ? (P5092FilePlayer.AudioOwnership)P5092PlaybackAudio.INSTANCE : nativeIO.audio, peer, clock);
+    }
     long serial;
 
     void send(int opcode, String url) throws Exception {
@@ -81,7 +87,36 @@ public final class PlaybackEndpointTest {
         check(peer.health == 1 && peer.errors == 1 && nativeIO.closes == 1,
             "resume without binding/display lost fresh deadline");
     }
+    void radio(boolean call) throws Exception {
+        NativeEntrySourceTest.Queue tm = new NativeEntrySourceTest.Queue();
+        final int[] requests = new int[1];
+        Object provider = new Object();
+        P5092PlaybackAudio.Replay callback = new P5092PlaybackAudio.Replay() {
+            public void playbackReplay() { throw new AssertionError("unexpected replay"); }
+            public void playbackRequestFocus() { requests[0]++; }
+        };
+        P5092PlaybackAudio.resolve(false, 0, 1, callback, tm, provider);
+        send(PlaybackWire.OPEN, null);
+        send(PlaybackWire.PREPARE, P5092VideoDisplayTest.URL);
+        send(PlaybackWire.PLAY, null);
+        check(peer.replies == 2 && nativeIO.client == null, "PLAY acknowledged before focus");
+        peer.call = call;
+        tm.drain();
+        if (call) {
+            tick(100);
+            check(requests[0] == 0 && peer.status == PlaybackWire.FORBIDDEN, "call did not cancel PLAY");
+        } else {
+            for (int time = 100; time <= 5600; time += 100) { tick(time); tm.drain(); }
+            check(requests[0] == 1 && peer.status == PlaybackWire.UNAVAILABLE, "focus timeout/retry");
+        }
+        peer.call = false;
+        P5092PlaybackAudio.resolve(true, 0, 48, callback, tm, provider);
+        tick(5700);
+        check(nativeIO.client == null && peer.replies == 3, "late focus resurrected PLAY");
+    }
     public static void main(String[] args) throws Exception {
+        new PlaybackEndpointTest(true).radio(true);
+        new PlaybackEndpointTest(true).radio(false);
         new PlaybackEndpointTest().pausedLoad();
         new PlaybackEndpointTest().resumedDeadline();
         System.out.println("Playback endpoint: pause during load, resumed presentation and fresh failure deadline PASS");

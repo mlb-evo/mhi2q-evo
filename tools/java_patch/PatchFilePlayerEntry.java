@@ -126,6 +126,13 @@ public final class PatchFilePlayerEntry implements Opcodes {
             replay.instructions.add(new VarInsnNode(ALOAD, 0));
             replay.instructions.add(new MethodInsnNode(INVOKEVIRTUAL, FOCUS, "run", "()V", false));
             replay.instructions.add(new InsnNode(RETURN)); cls.methods.add(replay);
+            MethodNode request = new MethodNode(ACC_PUBLIC | ACC_SYNTHETIC, "playbackRequestFocus", "()V", null, null);
+            request.instructions.add(new VarInsnNode(ALOAD, 0));
+            request.instructions.add(new FieldInsnNode(GETFIELD, FOCUS, "this$1", "L" + FOCUS_CLIENT + ";"));
+            request.instructions.add(new MethodInsnNode(INVOKESTATIC, FOCUS_CLIENT, "access$2200",
+                "(L" + FOCUS_CLIENT + ";)L" + AUDIO_MANAGER + ";", false));
+            request.instructions.add(new MethodInsnNode(INVOKEVIRTUAL, AUDIO_MANAGER, "requestAudioFocus", "()V", false));
+            request.instructions.add(new InsnNode(RETURN)); cls.methods.add(request);
             MethodNode run = method(cls, "run", "()V");
             int matches = 0;
             for (AbstractInsnNode n : run.instructions.toArray())

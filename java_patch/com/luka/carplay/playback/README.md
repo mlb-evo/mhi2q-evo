@@ -104,7 +104,13 @@ exercise deferred control/event requests through the actual transport.
 The native AC201 route remains the stock FilePlayer audio route. The P5092
 AudioFocusClient callback additionally treats Media focus as logical CarPlay
 focus only for the exact leased client marked by the stock JobSessionOpen.
-The lease requires an existing physical CarPlay focus grant, current Park and
+When PLAY arrives with a prepared URL and Radio on terminal 0, the receiver
+posts one stock AudioManager.requestAudioFocus() on the TM dispatcher. PLAY
+waits up to 5.5 seconds for a physical grant from that provider. A call reported
+by GatedPhoneService blocks playback. A new source or revoked permission cancels
+the pending request. SEEK during startup waits for a seekable bound entry within
+the command deadline. Neither command reports an inferred position.
+The lease requires a physical CarPlay focus grant, current Park and
 CPHB permission, and the same focus-provider instance. This prevents the
 receiver's internal decode operation from asking the phone to yield audio.
 Other native FilePlayer clients, Radio and other non-Media focus events keep

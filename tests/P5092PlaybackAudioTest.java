@@ -34,6 +34,7 @@ public final class P5092PlaybackAudioTest implements P5092FilePlayer.Permission 
         boolean run() {
             return result = P5092PlaybackAudio.resolve(app == 43, 0, app, this, queue, source);
         }
+        public void playbackRequestFocus() { throw new AssertionError("unexpected request"); }
         public void playbackReplay() { replays++; run(); }
     }
     Callback focus(int app) { Callback c = new Callback(app, client); c.run(); return c; }
@@ -168,6 +169,7 @@ public final class P5092PlaybackAudioTest implements P5092FilePlayer.Permission 
         try { rawFocus(rawClient, app).run(); throw new AssertionError("did not reach stock focus sink"); }
         catch (AtFocusSink reached) { check(stockValue.booleanValue() == expected, "wrong value at REAL stock focus sink"); }
     }
+    int requests;
     void runStockCallback() throws Exception {
         Object manager = blank(Class.forName("de.audi.app.terminalmode.audio.AudioManager"));
         field(manager, "logger", LOG); field(manager, "audioContextMutex", new Object());
@@ -177,6 +179,30 @@ public final class P5092PlaybackAudioTest implements P5092FilePlayer.Permission 
         Class clientType = Class.forName("de.audi.app.terminalmode.audio.AudioManager$AudioFocusClient");
         Object rawClient = blank(clientType); field(rawClient, "this$0", manager);
         Object owner = new Object();
+        Class focusManager = Class.forName("de.audi.atip.audio.IAudioFocusManager");
+        field(manager, "audioFocusManager", proxy(focusManager, new InvocationHandler() {
+            public Object invoke(Object o, Method m, Object[] a) {
+                check("setActiveAudioApp".equals(m.getName()) && ((Integer)a[0]).intValue() == 0
+                    && ((Integer)a[1]).intValue() == 48, "wrong stock focus request");
+                requests++; return null;
+            }
+        }));
+        stockFocus(rawClient, 1, false);
+        P5092PlaybackAudio.Ticket ticket = audio.requestFromRadio(this);
+        ticket.cancel(); queue.drain();
+        check(requests == 0, "cancelled request executed");
+        ticket = audio.requestFromRadio(this);
+        permitted = false; queue.drain(); permitted = true;
+        check(requests == 0, "revoked request executed"); ticket.cancel();
+        ticket = audio.requestFromRadio(this);
+        stockFocus(rawClient, 2, false); queue.drain();
+        check(requests == 0 && !ticket.granted() && !ticket.waiting(), "foreign focus lost");
+        check(audio.requestFromRadio(this) == null, "requested over Media");
+        stockFocus(rawClient, 1, false);
+        ticket = audio.requestFromRadio(this); queue.drain();
+        check(requests == 1 && ticket.waiting() && !audio.begin(owner, this), "request fabricated grant");
+        stockFocus(rawClient, 48, true);
+        check(ticket.granted() && !ticket.waiting(), "missing stock grant");
         stockFocus(rawClient, 43, true);
         check(audio.begin(owner, this), "stock phone grant not seen"); P5092PlaybackAudio.activating(owner);
         stockFocus(rawClient, 2, true); check(audio.current(owner), "stock callback revoked native decoder");

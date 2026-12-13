@@ -46,6 +46,7 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
     int sharedFocus;
     boolean focus(final int app) {
         P5092PlaybackAudio.Replay callback = new P5092PlaybackAudio.Replay() {
+            public void playbackRequestFocus() { focus(43); }
             public void playbackReplay() { focus(app); }
         };
         return P5092PlaybackAudio.resolve(app == 43, 0, app, callback, owner, focusClient);
@@ -131,10 +132,11 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
     void assertOwner() { if (!owner.isDispatchThread()) throw new AssertionError("off-owner FilePlayer call"); }
     void run() throws Exception {
         final CarplayBus bus = CarplayBus.getInstance();
-        focus(43);
+        focus(1);
         final PlaybackEndpoint actor = new PlaybackEndpoint((IMediaFilePlayerService) proxy(IMediaFilePlayerService.class),
             owner, new NativeEntrySource(), new P5092VideoDisplay((IDisplayManager) proxy(IDisplayManager.class)), P5092PlaybackAudio.INSTANCE,
             new PlaybackEndpoint.Peer() {
+                public boolean callActive() { return false; }
                 public int generation() { return bus.currentGeneration(); }
                 public boolean event(int generation, byte[] data) {
                     return bus.sendScoped(CarplayBus.CMD_PLAYBACK_EVENT, CarplayBus.FLAG_BINARY,

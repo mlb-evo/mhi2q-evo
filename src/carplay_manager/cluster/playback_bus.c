@@ -309,6 +309,15 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
     if (!p->ready || !p->bus->connected || !p->scope || p->serial == UINT64_MAX) {
         return AP_HTTP_RESPONSE_UNAVAILABLE;
     }
+    if (c->message == AP_PLAYBACK_MESSAGE_AUDIO_ONLY) {
+        /* No stream header on the session-wide command. Retire only our URL player. */
+        if (!stream) {
+            stream = p->stream;
+        }
+        if (!p->item_serial) {
+            return AP_HTTP_RESPONSE_OK;
+        }
+    }
     if (p->stream && p->stream != stream && c->message != AP_PLAYBACK_MESSAGE_REQUEST_UI) {
         return AP_HTTP_RESPONSE_UNAVAILABLE;
     }
@@ -379,6 +388,7 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
             stream = p->stream;
         }
         break;
+    case AP_PLAYBACK_MESSAGE_AUDIO_ONLY:
     case AP_PLAYBACK_MESSAGE_STOP:
     case AP_PLAYBACK_MESSAGE_REMOVE_ITEM:
         op = CPP_STOP;

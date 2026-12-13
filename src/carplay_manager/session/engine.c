@@ -283,18 +283,36 @@ int cp_session_command(struct cp_session *s, const struct cp_session_port *p,
                       p->channel, AP_HTTP_RESPONSE_BAD_REQUEST);
         return reply(p, AP_HTTP_RESPONSE_BAD_REQUEST);
     }
-    struct cp_playback_command ui;
-    if (cp_playback_ui_parse(body, q->body, &ui)) {
-        if (!s->playback.negotiated || !p->player || !p->player->message) {
+    struct cp_playback_command control;
+    if (cp_playback_control_parse(body, q->body, &control)) {
+        if (!s->playback.negotiated) {
             return reply(p, AP_HTTP_RESPONSE_UNAVAILABLE);
         }
         if (q->stream_id_state == AP_HTTP_STREAM_ID_VALID &&
             cp_playback_find(&s->playback, q->stream_id) < 0) {
             return reply(p, AP_HTTP_RESPONSE_NOT_FOUND);
         }
+        if (control.message == AP_PLAYBACK_MESSAGE_PARAMETERS) {
+            /* The field meanings are unconfirmed. Never override Park, routing or display. */
+            unsigned params, count = 0;
+            const struct bp_view *v = &control.inner;
+            int present = bp_dict(v, v->root, AP_PLAYBACK_FIELD_PARAMS, &params);
+            if (present && (!bp_dict_valid(v, params) || !bp_dict_count(v, params, &count))) {
+                return reply(p, AP_HTTP_RESPONSE_BAD_REQUEST);
+            }
+            cp_log_printf("playback_parameters present=%d fields=%u native_effect=none\n", present,
+                          count);
+            return reply(p, AP_HTTP_RESPONSE_OK);
+        }
+        if (!p->player || !p->player->message) {
+            return reply(p, AP_HTTP_RESPONSE_UNAVAILABLE);
+        }
+        if (control.message == AP_PLAYBACK_MESSAGE_AUDIO_ONLY) {
+            cp_log_puts("playback_audio_only action=release_video");
+        }
         unsigned status = p->player->message(
             p->player->context, q->stream_id_state == AP_HTTP_STREAM_ID_VALID ? q->stream_id : 0,
-            &ui);
+            &control);
         return status ? reply(p, status) : 1;
     }
     if (s->playback.negotiated && q->stream_id_state == AP_HTTP_STREAM_ID_VALID &&

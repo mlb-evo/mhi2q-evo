@@ -72,6 +72,7 @@ enum { AP_PLAYBACK_TIME_VALID = 1, AP_PLAYBACK_TIME_TIMESCALE = 1000 };
 #define AP_PLAYBACK_STREAMING_KEY "streamingKey"
 #define AP_PLAYBACK_AUTHORIZE_ITEM "authorizeItem"
 #define AP_PLAYBACK_REQUEST_UI "requestUI"
+#define AP_PLAYBACK_PARAMETERS "setVideoPlaybackParameters"
 #define AP_PLAYBACK_AUDIO_ONLY "changeVideoPlaybackToAudioOnly"
 
 /* Internal selectors, not wire values. */
@@ -89,6 +90,7 @@ enum ap_playback_message {
     AP_PLAYBACK_MESSAGE_STREAMING_KEY,
     AP_PLAYBACK_MESSAGE_AUTHORIZE_ITEM,
     AP_PLAYBACK_MESSAGE_REQUEST_UI,
+    AP_PLAYBACK_MESSAGE_PARAMETERS,
     AP_PLAYBACK_MESSAGE_AUDIO_ONLY
 };
 #endif

@@ -88,6 +88,11 @@ public final class P5092FilePlayer {
         startMs = positionMs;
         return true;
     }
+    public boolean canOpen() { return url != null && session == null && !wantsPlay; }
+    public boolean starting() {
+        return wantsPlay && session != null && !session.closing && !failed
+            && (!isBound() || !session.seekableState());
+    }
     public boolean hasFailed() { return failed; }
     public boolean requestUI() {
         Session current = session;

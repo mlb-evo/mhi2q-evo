@@ -11,7 +11,53 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
     // Pinned P5092 AudioFocusClient.run: terminal 0, TM apps 43/48; Media app 2.
     private static final int MAIN_TERMINAL = 0, MEDIA_APP = 2;
     private static final Object LOCK = new Object();
-    public interface Replay { void playbackReplay(); }
+    public interface Replay {
+        void playbackReplay();
+        void playbackRequestFocus();
+    }
+    private static final int RADIO_APP = 1;
+    /** One outstanding PLAY, polled on Media. Only the stock TM dispatcher can request focus. */
+    public static final class Ticket implements Runnable {
+        private final Focus source;
+        private final P5092FilePlayer.Permission permission;
+        private volatile boolean cancelled;
+        private Ticket(Focus source, P5092FilePlayer.Permission permission) {
+            this.source = source; this.permission = permission;
+        }
+        public void cancel() { cancelled = true; }
+        public boolean waiting() {
+            synchronized (LOCK) { return !cancelled && focus == source && lease == null; }
+        }
+        public boolean granted() {
+            synchronized (LOCK) {
+                return !cancelled && lease == null && focus != null && focus.client == source.client
+                    && focus.physical;
+            }
+        }
+        public void run() {
+            try {
+                if (!permission.allowed()) { cancel(); return; }
+                if (!waiting()) return;
+                Log.w("PlaybackAudio", "focus_request source=Radio");
+                source.callback.playbackRequestFocus();
+            } catch (RuntimeException unavailable) {
+                cancel();
+                Log.w("PlaybackAudio", "focus_request failed");
+            }
+        }
+    }
+    public Ticket requestFromRadio(P5092FilePlayer.Permission permission) {
+        if (!permission.allowed()) return null;
+        final Ticket ticket;
+        synchronized (LOCK) {
+            if (lease != null || focus == null || focus.physical || focus.app != RADIO_APP
+                    || focus.client == null || focus.dispatcher == null || focus.callback == null) return null;
+            ticket = new Ticket(focus, permission);
+        }
+        try { ticket.source.dispatcher.execute(ticket); }
+        catch (RuntimeException unavailable) { ticket.cancel(); }
+        return ticket;
+    }
     private static final class Focus {
         Object client;
         Replay callback;

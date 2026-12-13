@@ -39,6 +39,7 @@ final class PlaybackModule implements Module {
             dispatcher, new NativeEntrySource(), new P5092VideoDisplay(display, new P5092VideoDisplay.Clock() {
                 public long now() { return dispatcher.getTimeSource().getCurrentTime(); }
             }), P5092PlaybackAudio.INSTANCE, new PlaybackEndpoint.Peer() {
+                public boolean callActive() { return com.luka.carplay.telephony.GatedPhoneService.hasActiveCalls(); }
                 public int generation() { return bus.currentGeneration(); }
                 public boolean event(int generation, byte[] data) {
                     return bus.sendScoped(CarplayBus.CMD_PLAYBACK_EVENT, CarplayBus.FLAG_BINARY,

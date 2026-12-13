@@ -11,6 +11,7 @@ import de.esolutions.fw.util.commons.job.DispatcherBase;
 public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092FilePlayer.Permission {
     public interface Peer {
         int generation();
+        boolean callActive();
         boolean reply(int generation, byte[] payload);
         boolean event(int generation, byte[] payload);
     }
@@ -22,6 +23,11 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
     private final Peer peer;
     private final Clock clock;
     private final P5092FilePlayer player;
+    private final P5092FilePlayer.AudioOwnership audio;
+    private P5092PlaybackAudio.Ticket ticket;
+    private void cancelFocus() {
+        if (ticket != null) { ticket.cancel(); ticket = null; }
+    }
     private final Request[] queue = new Request[QUEUE_LIMIT];
     private int count, generation = -1, playerGeneration = -1;
     private long scope, playerScope, heartbeat, lastSerial, playDeadline;
@@ -39,6 +45,7 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
 
     public PlaybackEndpoint(IMediaFilePlayerService service, DispatcherBase dispatcher,
                             P5092FilePlayer.EntrySource entries, P5092FilePlayer.VideoOutput output, P5092FilePlayer.AudioOwnership audio, Peer peer, Clock clock) {
+        this.audio = audio;
         this.dispatcher = dispatcher; this.peer = peer; this.clock = clock;
         player = new P5092FilePlayer(service, this, entries, output, audio,
             AudioConnection.FILE_PLAYER_BORDBOOK, IMediaFilePlayerSession.TYPE_BOARDBOOK);
@@ -46,6 +53,7 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
     public boolean isClosed() { return closed; }
     public boolean isClosing() { synchronized (lock) { return closing; } }
     public boolean allowed() {
+        if (peer.callActive()) return false;
         synchronized (lock) {
             long now = clock.now();
             return !closing && permitted && scope != 0 && playerScope == scope
@@ -179,7 +187,7 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
             for (int i = 0; i < count; i++) queue[i] = null;
             count = 0;
         }
-        pending = null; playDeadline = 0;
+        cancelFocus(); pending = null; playDeadline = 0;
         try { player.stop(); } catch (RuntimeException retryOnOwnerTick) { }
     }
     private void step() {
@@ -195,6 +203,7 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
                 synchronized (lock) { if (closing && player.isClosed()) closed = true; }
                 return;
             }
+            if (!allowed()) playDeadline = 0;
             player.refresh();
             observeItem();
             if (playDeadline != 0 && (now >= playDeadline || now < playDeadline - CLOSE_TIMEOUT_MS)) {
@@ -205,7 +214,7 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
                 }
                 playDeadline = 0;
             }
-            if (pending != null && !current(pending)) { player.stop(); pending = null; }
+            if (pending != null && !current(pending)) { cancelFocus(); player.stop(); pending = null; }
             if (pending == null) {
                 synchronized (lock) {
                     if (count != 0) {
@@ -246,12 +255,32 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
                 }
             } else if (request.opcode == PlaybackWire.PLAY || request.opcode == PlaybackWire.PAUSE) {
                 boolean play = request.opcode == PlaybackWire.PLAY;
-                if (!player.setPlaying(play)) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
+                if (play && ticket == null && audio == P5092PlaybackAudio.INSTANCE && player.canOpen()) {
+                    final long deadline = pendingDeadline;
+                    final Request command = request;
+                    ticket = P5092PlaybackAudio.INSTANCE.requestFromRadio(new P5092FilePlayer.Permission() {
+                        public boolean allowed() {
+                            return clock.now() < deadline && current(command) && PlaybackEndpoint.this.allowed();
+                        }
+                    });
+                }
+                if (ticket != null) {
+                    if (allowed() && now < pendingDeadline && ticket.waiting()) return;
+                    boolean granted = now < pendingDeadline && allowed() && ticket.granted();
+                    cancelFocus();
+                    Log.w("PlaybackAudio", "focus_complete granted=" + granted + " timeout=" + (now >= pendingDeadline));
+                    if (!granted) status = PlaybackWire.UNAVAILABLE;
+                }
+                if (status != PlaybackWire.OK || !player.setPlaying(play))
+                    status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
                 else playDeadline = play ? now + CLOSE_TIMEOUT_MS : 0;
             } else if (request.opcode == PlaybackWire.REQUEST_UI) {
                 if (!player.requestUI()) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
                 else if (!player.isVideoContextConfirmed()) playDeadline = now + CLOSE_TIMEOUT_MS;
             } else if (request.opcode == PlaybackWire.SEEK) {
+                // iOS sends SEEK directly after PLAY. Keep its RPC pending until the exact
+                // native entry is seekable. Never acknowledge a predicted position.
+                if (allowed() && player.starting() && now < pendingDeadline) return;
                 if (!player.seekToMillis(request.value)) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
             }
             lastSerial = request.serial;
