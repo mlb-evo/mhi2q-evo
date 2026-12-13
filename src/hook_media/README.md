@@ -96,3 +96,14 @@ state/context callbacks and close, while the endpoint distinguishes presentation
 and close deadlines. These messages locate the next hardware failure; they do
 not establish that native decoding succeeded. Optional `setProperty` hints are
 accepted without native changes, matching DiPlay.
+
+The saved Media playback-mode path can be checked independently with
+`python3 -m tools.firmware.inspect_p5092_fileplayer_mode build/p5092-media-hook/media.input`.
+The inspector pins the Media SHA-256, 16 ARM words, five calls and all ten CFP
+state vtables. Every state uses the same mode handler, including Initial.
+The requested ID must be in the current native mode list. Accepted requests
+broadcast updatePlaybackMode; missing lists/IDs instead send asyncException
+(errorCode 0, requestType 1000, "invalid playback mode") and complete the request
+without that mode callback. This is static behavior, not evidence that a specific
+car attempt requested an invalid ID. It does not justify fabricating an ACK or
+skipping the stock mode negotiation.
