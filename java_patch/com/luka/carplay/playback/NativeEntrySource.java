@@ -31,6 +31,7 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         DSIMediaPlayer carplayTarget();
         DispatcherBase carplayDispatcher();
         boolean carplayActive();
+        void carplayCancelURL();
     }
 
     /** Implemented on the pinned physical DSI controller by the same patch. */
@@ -116,7 +117,10 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
                 for (int i = 0; i < owners.length; i++)
                     if (owners[i] == this) owners[i] = null;
             }
-            if (notify) listener.failed();
+            if (notify) {
+                try { handle.carplayCancelURL(); }
+                finally { listener.failed(); }
+            }
         }
 
         void response(long id, String value) {
@@ -263,6 +267,7 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
                 throw new IllegalStateException("FilePlayer cancel requires the Media dispatcher");
             ending.trace("cancel");
             ending.retire(false);
+            ending.handle.carplayCancelURL();
         }
     }
 

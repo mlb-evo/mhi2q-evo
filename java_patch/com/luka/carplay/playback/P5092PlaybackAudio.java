@@ -83,6 +83,9 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
         boolean permitted = false;
         try { permitted = value != null && value.permission.allowed(); }
         catch (RuntimeException unavailable) { /* Preserve the original native focus callback. */ }
+        if (value != null) Log.w("PlaybackAudio", "raw focus app=" + app + " physical=" + physical
+            + " activated=" + value.activated + " revoked=" + value.revoked
+            + " sameClient=" + (value.client == client) + " permitted=" + permitted);
         boolean shared;
         synchronized (LOCK) {
             shared = lease == value && value != null && !value.revoked && value.activated

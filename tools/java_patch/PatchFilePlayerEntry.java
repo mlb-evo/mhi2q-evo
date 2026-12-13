@@ -149,6 +149,32 @@ public final class PatchFilePlayerEntry implements Opcodes {
             m.instructions.add(inactive);
             m.instructions.add(new InsnNode(ICONST_0));
             m.instructions.add(new InsnNode(IRETURN));
+            MethodNode cancel = new MethodNode(ACC_PUBLIC | ACC_SYNTHETIC, "carplayCancelURL",
+                "(Ljava/lang/Object;)V", null, null);
+            cls.methods.add(cancel);
+            InsnList c = cancel.instructions;
+            LabelNode done = new LabelNode();
+            c.add(new VarInsnNode(ALOAD, 0)); c.add(new VarInsnNode(ALOAD, 1));
+            c.add(new MethodInsnNode(INVOKEVIRTUAL, CONTENT, "carplayActive", "(Ljava/lang/Object;)Z", false));
+            c.add(new JumpInsnNode(IFEQ, done));
+            String queue = BASE + "queue/Queue";
+            String job = BASE + "queue/IQueueJob";
+            c.add(new VarInsnNode(ALOAD, 0));
+            c.add(new FieldInsnNode(GETFIELD, CONTENT, "filePlayerContentQueue", "L" + queue + ";"));
+            c.add(new VarInsnNode(ASTORE, 2));
+            c.add(new VarInsnNode(ALOAD, 2));
+            c.add(new MethodInsnNode(INVOKEVIRTUAL, queue, "getRunningJob", "()L" + job + ";", false));
+            c.add(new VarInsnNode(ASTORE, 3));
+            c.add(new VarInsnNode(ALOAD, 3));
+            c.add(new TypeInsnNode(INSTANCEOF, BASE + "content/media/fileplayer/content/JobPlayURL"));
+            c.add(new JumpInsnNode(IFEQ, done));
+            c.add(new VarInsnNode(ALOAD, 2));
+            c.add(new InsnNode(ICONST_1)); c.add(new TypeInsnNode(ANEWARRAY, "java/lang/Class"));
+            c.add(new InsnNode(DUP)); c.add(new InsnNode(ICONST_0)); c.add(new VarInsnNode(ALOAD, 3));
+            c.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/Object", "getClass", "()Ljava/lang/Class;", false));
+            c.add(new InsnNode(AASTORE));
+            c.add(new MethodInsnNode(INVOKEVIRTUAL, queue, "abort", "([Ljava/lang/Class;)V", false));
+            c.add(done); c.add(new InsnNode(RETURN));
         } else if (CONTROLLER.equals(cls.name)) {
             cls.interfaces.add(HELPER + "$Target");
             MethodNode m = getter(cls, "carplayTarget", DSI);
@@ -183,6 +209,14 @@ public final class PatchFilePlayerEntry implements Opcodes {
             active.instructions.add(new MethodInsnNode(INVOKEVIRTUAL, CONTENT,
                 "carplayActive", "(Ljava/lang/Object;)Z", false));
             active.instructions.add(new InsnNode(IRETURN));
+            MethodNode cancel = getter(cls, "carplayCancelURL", "V");
+            outer(cancel.instructions);
+            cancel.instructions.add(new VarInsnNode(ALOAD, 0));
+            cancel.instructions.add(new FieldInsnNode(GETFIELD, SESSION, "session",
+                "L" + BASE + "content/media/fileplayer/FilePlayerSession;"));
+            cancel.instructions.add(new MethodInsnNode(INVOKEVIRTUAL, CONTENT,
+                "carplayCancelURL", "(Ljava/lang/Object;)V", false));
+            cancel.instructions.add(new InsnNode(RETURN));
         } else {
             MethodNode response = method(cls, "responseFullyQualifiedName", "(JLjava/lang/String;)V");
             InsnList code = new InsnList();

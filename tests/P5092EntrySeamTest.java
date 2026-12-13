@@ -42,6 +42,7 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
         if ("getLogger".equals(name)) return proxy(new Class[] {IMediaLogger.class});
         if ("main".equals(name)) return log;
         if ("getDispatcher".equals(name)) return queue;
+        if ("carplayCancelURL".equals(name)) return null;
         if ("carplayController".equals(name)) return controller;
         if ("carplayTarget".equals(name)) return ((NativeEntrySource.Target) controller).carplayTarget();
         if ("carplayDispatcher".equals(name)) return queue;
@@ -102,6 +103,27 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
             && physicalHandle.carplayActive(), "stock SessionPlayer handle getters failed");
         state.setActiveSession(null);
         check(!physicalHandle.carplayActive(), "stock active session replacement hidden");
+        // Real stock queue: a waiting URL job must not hold detach behind it.
+        Field pendingField = content.getClass().getDeclaredField("filePlayerContentQueue");
+        pendingField.setAccessible(true);
+        de.audi.app.media.queue.Queue pending = (de.audi.app.media.queue.Queue) pendingField.get(content);
+        Field running = pending.getClass().getDeclaredField("currentRunningJob");
+        running.setAccessible(true);
+        de.audi.app.media.content.media.fileplayer.content.JobPlayURL loading =
+            new de.audi.app.media.content.media.fileplayer.content.JobPlayURL(log, content, NativeEntrySourceTest.URL, false);
+        running.set(pending, loading);
+        physicalHandle.carplayCancelURL();
+        check(pending.getRunningJob() == loading, "inactive client aborted another session's URL");
+        state.setActiveSession(session);
+        physicalHandle.carplayCancelURL();
+        check(pending.getRunningJob() == null, "owned waiting URL still blocks detach");
+        de.audi.app.media.queue.IQueueJob other = (de.audi.app.media.queue.IQueueJob) proxy(
+            new Class[] {de.audi.app.media.queue.IQueueJob.class});
+        running.set(pending, other);
+        physicalHandle.carplayCancelURL();
+        check(pending.getRunningJob() == other, "cancel aborted a non-URL stock job");
+        running.set(pending, null);
+        state.setActiveSession(null);
         IMediaPlayerListener stock = (IMediaPlayerListener) proxy(new Class[] {IMediaPlayerListener.class});
         controller.setPlayerListener(stock);
         Field ingress = controller.getClass().getDeclaredField("dsiListener");

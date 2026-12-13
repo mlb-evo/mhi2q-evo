@@ -128,3 +128,11 @@ if CarPlay is already the requested context; native close proceeds independently
 This handles the stock per-terminal listener being replaced or an already
 confirmed context generating no callback. Cleanup never counts as a video ACK:
 every later presentation still requires its own context confirmation.
+
+When the owned URL is canceled or its handshake fails, the pinned SessionPlayer
+seam checks the exact active FilePlayerSession and aborts a running JobPlayURL
+through stock Queue.abort(Class[]). Other job classes and other active sessions
+are preserved. This prevents a waiting URL job from holding stock detach behind
+it; native stop, detach, audio release and close acknowledgment still use the
+stock lifecycle. Raw focus callbacks during a playback lease report app ID,
+physical focus and lease checks, without URLs or peer identifiers.

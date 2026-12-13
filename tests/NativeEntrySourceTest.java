@@ -51,6 +51,7 @@ public final class NativeEntrySourceTest implements InvocationHandler, P5092File
     }
     public Object invoke(Object proxy, Method method, Object[] args) {
         String name = method.getName();
+        if ("carplayCancelURL".equals(name)) return null;
         if ("carplayController".equals(name)) return controller;
         if ("carplayTarget".equals(name)) return currentTarget;
         if ("carplayDispatcher".equals(name)) return queue;
