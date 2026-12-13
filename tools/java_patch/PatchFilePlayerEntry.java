@@ -16,6 +16,10 @@ public final class PatchFilePlayerEntry implements Opcodes {
     static final String LISTENER = BASE + "dsi/media/MediaDSIPlayerListener";
     static final String SERVICE = BASE + "content/media/fileplayer/FilePlayerController";
     static final String OPEN = BASE + "content/media/fileplayer/JobSessionOpen";
+    static final String URL_JOB = BASE + "content/media/fileplayer/content/JobPlayURL";
+    static final String CLOSE = BASE + "content/media/fileplayer/JobSessionClose";
+    static final String EXTERNAL = "de/audi/app/terminalmode/ExternalEventsListener";
+    static final String TRACE = "com/luka/carplay/playback/PlaybackTrace";
     static final String FOCUS = "de/audi/app/terminalmode/audio/AudioManager$AudioFocusClient$1";
     static final String FOCUS_CLIENT = "de/audi/app/terminalmode/audio/AudioManager$AudioFocusClient";
     static final String AUDIO_MANAGER = "de/audi/app/terminalmode/audio/AudioManager";
@@ -23,7 +27,7 @@ public final class PatchFilePlayerEntry implements Opcodes {
     static final String HELPER = "com/luka/carplay/playback/NativeEntrySource";
     static final String DSI = "Lorg/dsi/ifc/media/DSIMediaPlayer;";
     static final String DISPATCHER = "Lde/esolutions/fw/util/commons/job/DispatcherBase;";
-    static final String[] OWNERS = {CONTENT, SESSION, CONTROLLER, LISTENER, SERVICE, OPEN, FOCUS};
+    static final String[] OWNERS = {CONTENT, SESSION, CONTROLLER, LISTENER, SERVICE, OPEN, FOCUS, URL_JOB, CLOSE, EXTERNAL};
     static final String[] HASHES = {
         "367b3a965fafcdeb8ba080f7de277d4df77167b19a745f51b1bf60224b60cad1",
         "400f10ccdb1ffc4f3d67766334c547193923e9cdff13b7149949b4fae81e1ccf",
@@ -31,7 +35,10 @@ public final class PatchFilePlayerEntry implements Opcodes {
         "a3fc515e6aef4ca287842ee0757a114f7c1e1cdf180a68a9bd6f154392df67b6",
         "8c992d569fa3ef1f3a5de3590b04e2b51ab69ec8ef324a01da61600c5265cc44",
         "9a45ef7cbe629cc3a5590c6ba4d37ce12a63ee3310127ef8a99371c6b21296fc",
-        "629f6c9a2458295606e484a5745445be25ac8a0494c2f829c338d294389390d0"
+        "629f6c9a2458295606e484a5745445be25ac8a0494c2f829c338d294389390d0",
+        "e8444587bece2bbf4ade3655a576f76864204587be10fdbe139a856ba20d6251",
+        "54864697a378961076b01debdfb41416b9ce50c472c9ba0f7915969d2f9f28fd",
+        "38f4ce0f3d8cd8245ae2e4c9258512edd4ec80ca1d122a3c952e01b6a3b6c8d6"
     };
 
     static MethodNode method(ClassNode cls, String name, String desc) {
@@ -52,6 +59,15 @@ public final class PatchFilePlayerEntry implements Opcodes {
         code.add(new FieldInsnNode(GETFIELD, SESSION, "this$0", "L" + CONTENT + ";"));
     }
 
+    static InsnList trace(String event, boolean value) {
+        InsnList code = new InsnList();
+        code.add(new VarInsnNode(ALOAD, 0));
+        code.add(new LdcInsnNode(event));
+        code.add(value ? new VarInsnNode(ILOAD, 1) : new InsnNode(ICONST_0));
+        code.add(new MethodInsnNode(INVOKESTATIC, TRACE, "event", "(Ljava/lang/Object;Ljava/lang/String;I)V", false));
+        return code;
+    }
+
     public static byte[] patch(byte[] original) throws Exception {
         ClassNode cls = new ClassNode(ASM5);
         new ClassReader(original).accept(cls, ClassReader.SKIP_FRAMES);
@@ -62,7 +78,14 @@ public final class PatchFilePlayerEntry implements Opcodes {
             hash.append(String.format("%02x", b & 255));
         if (!HASHES[index].equals(hash.toString()))
             throw new IllegalArgumentException("Unreviewed P5092 class " + cls.name);
-        if (OPEN.equals(cls.name)) {
+        if (URL_JOB.equals(cls.name)) {
+            method(cls, "setState", "(I)V").instructions.insert(trace("url_phase", true));
+        } else if (CLOSE.equals(cls.name)) {
+            method(cls, "start", "()V").instructions.insert(trace("close_job_start", false));
+            method(cls, "onActiveSessionDetached", "()V").instructions.insert(trace("detach_completed", false));
+        } else if (EXTERNAL.equals(cls.name)) {
+            method(cls, "audioFocusChanged", "(Z)V").instructions.insert(trace("focus_notification", true));
+        } else if (OPEN.equals(cls.name)) {
             cls.fields.add(new FieldNode(ACC_PRIVATE | ACC_FINAL | ACC_SYNTHETIC,
                 "carplayClient", "Ljava/lang/Object;", null, null));
             MethodNode ctor = method(cls, "<init>", "(Lde/audi/atip/log/LogChannel;L" + BASE
@@ -174,6 +197,9 @@ public final class PatchFilePlayerEntry implements Opcodes {
             c.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/Object", "getClass", "()Ljava/lang/Class;", false));
             c.add(new InsnNode(AASTORE));
             c.add(new MethodInsnNode(INVOKEVIRTUAL, queue, "abort", "([Ljava/lang/Class;)V", false));
+            c.add(new VarInsnNode(ALOAD, 3)); c.add(new LdcInsnNode("url_abort_completed"));
+            c.add(new InsnNode(ICONST_0));
+            c.add(new MethodInsnNode(INVOKESTATIC, TRACE, "event", "(Ljava/lang/Object;Ljava/lang/String;I)V", false));
             c.add(done); c.add(new InsnNode(RETURN));
         } else if (CONTROLLER.equals(cls.name)) {
             cls.interfaces.add(HELPER + "$Target");

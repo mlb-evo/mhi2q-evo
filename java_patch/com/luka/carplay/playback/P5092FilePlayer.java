@@ -312,7 +312,7 @@ public final class P5092FilePlayer {
         private boolean closing, closeSent, started, configured, presentationRequested;
         private int videoContext = -1;
         private void trace(String event) {
-            Log.w("PlaybackNative", "event=" + event + " state=" + state + " started=" + started
+            Log.w("PlaybackNative", "wall_ms=" + System.currentTimeMillis() + " event=" + event + " state=" + state + " started=" + started
                 + " closing=" + closing + " closeSent=" + closeSent + " context=" + videoContext);
         }
         private Entry entry;

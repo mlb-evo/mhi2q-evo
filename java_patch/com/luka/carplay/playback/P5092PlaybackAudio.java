@@ -76,6 +76,8 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
     /** Pinned callback seam; called on the stock terminal-mode dispatcher. */
     public static boolean resolve(boolean physical, int terminal, int app, Replay callback,
                                   DispatcherBase dispatcher, Object client) {
+        PlaybackTrace.event(client, "focus_app", app);
+        PlaybackTrace.event(client, "focus_terminal", terminal);
         if (terminal != MAIN_TERMINAL) return physical;
         Lease value;
         synchronized (LOCK) { value = lease; }
@@ -83,7 +85,7 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
         boolean permitted = false;
         try { permitted = value != null && value.permission.allowed(); }
         catch (RuntimeException unavailable) { /* Preserve the original native focus callback. */ }
-        if (value != null) Log.w("PlaybackAudio", "raw focus app=" + app + " physical=" + physical
+        if (value != null) Log.w("PlaybackAudio", "wall_ms=" + System.currentTimeMillis() + " raw focus app=" + app + " physical=" + physical
             + " activated=" + value.activated + " revoked=" + value.revoked
             + " sameClient=" + (value.client == client) + " permitted=" + permitted);
         boolean shared;

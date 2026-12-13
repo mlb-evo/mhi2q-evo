@@ -77,7 +77,7 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
                 : !lookupPending ? "position" : !idConfirmed ? "id" : "url";
         }
         void trace(String event) {
-            Log.w("PlaybackEntry", "event=" + event + " nonce=" + (challenge & NONCE_MASK)
+            Log.w("PlaybackEntry", "wall_ms=" + System.currentTimeMillis() + " event=" + event + " nonce=" + (challenge & NONCE_MASK)
                 + " phase=" + phase() + " entry=" + entry + " fence=" + fence);
         }
         void fail(String reason) {

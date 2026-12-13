@@ -136,3 +136,15 @@ are preserved. This prevents a waiting URL job from holding stock detach behind
 it; native stop, detach, audio release and close acknowledgment still use the
 stock lifecycle. Raw focus callbacks during a playback lease report app ID,
 physical focus and lease checks, without URLs or peer identifiers.
+
+PlaybackTrace adds a shared sequence, Java wall-clock milliseconds and an object
+identity hash (never job.toString) to fixed-label events. The pinned JobPlayURL
+phase values are: 1 stop player, 2 wait for stop, 3 player stopped, 4 set URL,
+5 wait for URL, 6 received URL, 7 wait for ready, 8 wait for playmode,
+9 playmode set, 10 wait for playing, 11 finish. url_abort_completed identifies
+the canceled job after stock Queue.abort returns. close_job_start and
+detach_completed follow stock JobSessionClose; the adapter's closed event
+follows its client acknowledgment. focus_app/focus_terminal identify the raw
+AudioFocusClient callback; focus_notification records the later ExternalEventsListener
+boolean before it dispatches the stock state-machine command. These are passive
+observations and preserve the original methods, arguments and routing.

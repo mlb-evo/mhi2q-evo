@@ -24,6 +24,7 @@ docker run --rm --network none -v "$PWD":/src:ro eclipse-temurin:8-jdk-jammy sh 
     java -cp "$classes" VerifyP5092FilePlayerEntry "$jar"
     javac -source 1.4 -target 1.4 -Xlint:-options -cp "$jar" -d "$classes" \
         /src/java_patch/com/luka/carplay/playback/P5092FilePlayer.java \
+        /src/java_patch/com/luka/carplay/playback/PlaybackTrace.java \
         /src/java_patch/com/luka/carplay/playback/PlaybackEndpoint.java \
         /src/java_patch/com/luka/carplay/playback/PlaybackWire.java \
         /src/java_patch/com/luka/carplay/bus/CarplayBus.java \
