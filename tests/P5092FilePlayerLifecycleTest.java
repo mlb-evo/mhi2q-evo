@@ -53,6 +53,8 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
     private int audioState = AUDIO_IDLE;
     private int playback = DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY;
     private FilePlayerSession active;
+    private MediaCapabilities capabilities = MediaCapabilities.EMPTY_CAPABILITIES;
+    private int currentMode, normalMode, repeatMode;
 
     private Object proxy(Class type) {
         return Proxy.newProxyInstance(type.getClassLoader(), new Class[] {type}, this);
@@ -70,7 +72,11 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
         if ("getPlaybackState".equals(name)) return new Integer(playback);
         if ("getActiveSession".equals(name)) return active;
         if ("getActiveSlot".equals(name)) return slot;
-        if ("getCapabilities".equals(name)) return MediaCapabilities.EMPTY_CAPABILITIES;
+        if ("getCapabilities".equals(name)) return capabilities;
+        if ("getPlaybackMode".equals(name)) return new Integer(currentMode);
+        if ("getNormalPlayMode".equals(name)) return new Integer(normalMode);
+        if ("getRepeatPlayMode".equals(name)) return new Integer(repeatMode);
+        if ("setPlaybackMode".equals(name)) { calls.append("mode=").append(args[0]).append(' '); return null; }
         if ("getVideoScaling".equals(name)) return null;
         if ("isActiveSession".equals(name)) return Boolean.valueOf(active != null);
         if ("removeHighPrioSessionFromPendingList".equals(name)) return null;
@@ -233,10 +239,36 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
         expect("entry=4294967303 position=150 jobFinished ");
     }
 
+    private void runModeAdmission() {
+        de.audi.app.media.content.media.fileplayer.content.FilePlayerStateImpl initial =
+            new de.audi.app.media.content.media.fileplayer.content.FilePlayerStateImpl();
+        check(initial.getNormalPlayMode() == -1 && initial.getPlaybackMode() == -1,
+            "stock unknown mode sentinel changed");
+        capabilities = new MediaCapabilities(true, true, true, true, true, true, true, true);
+        playback = DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY;
+        playback = DSIMediaPlayer.PLAYBACKSTATE_STOPPED;
+        normalMode = initial.getNormalPlayMode(); currentMode = 7;
+        IFilePlayer player = (IFilePlayer) proxy(IFilePlayer.class);
+        IQueueExecutionContext queue = (IQueueExecutionContext) proxy(IQueueExecutionContext.class);
+        JobPlayURL missing = new JobPlayURL(LOG, player, URL, false);
+        missing.start(queue);
+        expect("mode=-1 ");
+        check(calls.length() == 0, "URL submitted without mode ACK");
+        // A real native rejection has no mode callback. Do not invent one.
+        missing.abort(true);
+        expect("");
+        normalMode = 9;
+        JobPlayURL valid = new JobPlayURL(LOG, player, URL, false);
+        valid.start(queue); expect("mode=9 ");
+        currentMode = normalMode;
+        valid.onPlaybackModeChanged(); expect("setPlaybackURL ");
+    }
+
     public static void main(String[] args) throws Exception {
         P5092FilePlayerLifecycleTest test = new P5092FilePlayerLifecycleTest();
         test.run();
         test.runAbsoluteSeek();
+        test.runModeAdmission();
         System.out.println("P5092 stock FilePlayer attach, URL, pause/resume, seek and release PASS");
     }
 }

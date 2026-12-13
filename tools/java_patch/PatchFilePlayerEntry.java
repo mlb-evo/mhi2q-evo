@@ -79,7 +79,14 @@ public final class PatchFilePlayerEntry implements Opcodes {
         if (!HASHES[index].equals(hash.toString()))
             throw new IllegalArgumentException("Unreviewed P5092 class " + cls.name);
         if (URL_JOB.equals(cls.name)) {
-            method(cls, "setState", "(I)V").instructions.insert(trace("url_phase", true));
+            InsnList phase = new InsnList();
+            phase.add(new VarInsnNode(ALOAD, 0)); phase.add(new VarInsnNode(ALOAD, 0));
+            phase.add(new MethodInsnNode(INVOKEVIRTUAL, URL_JOB, "getPlayer",
+                "()L" + BASE + "content/media/fileplayer/content/IFilePlayer;", false));
+            phase.add(new VarInsnNode(ILOAD, 1));
+            phase.add(new MethodInsnNode(INVOKESTATIC, TRACE, "urlPhase",
+                "(Ljava/lang/Object;L" + BASE + "content/media/fileplayer/content/IFilePlayer;I)V", false));
+            method(cls, "setState", "(I)V").instructions.insert(phase);
         } else if (CLOSE.equals(cls.name)) {
             method(cls, "start", "()V").instructions.insert(trace("close_job_start", false));
             method(cls, "onActiveSessionDetached", "()V").instructions.insert(trace("detach_completed", false));
@@ -202,6 +209,7 @@ public final class PatchFilePlayerEntry implements Opcodes {
             c.add(new MethodInsnNode(INVOKESTATIC, TRACE, "event", "(Ljava/lang/Object;Ljava/lang/String;I)V", false));
             c.add(done); c.add(new InsnNode(RETURN));
         } else if (CONTROLLER.equals(cls.name)) {
+            method(cls, "setPlaybackMode", "(I)Z").instructions.insert(trace("mode_request", true));
             cls.interfaces.add(HELPER + "$Target");
             MethodNode m = getter(cls, "carplayTarget", DSI);
             m.instructions.add(new FieldInsnNode(GETFIELD, CONTROLLER, "dsiMediaPlayer", DSI));
@@ -244,6 +252,12 @@ public final class PatchFilePlayerEntry implements Opcodes {
                 "carplayCancelURL", "(Ljava/lang/Object;)V", false));
             cancel.instructions.add(new InsnNode(RETURN));
         } else {
+            method(cls, "updatePlaybackMode", "(II)V").instructions.insert(trace("mode_callback", true));
+            InsnList error = trace("dsi_error_code", true);
+            error.add(new VarInsnNode(ALOAD, 0)); error.add(new LdcInsnNode("dsi_error_request"));
+            error.add(new VarInsnNode(ILOAD, 3));
+            error.add(new MethodInsnNode(INVOKESTATIC, TRACE, "event", "(Ljava/lang/Object;Ljava/lang/String;I)V", false));
+            method(cls, "asyncException", "(ILjava/lang/String;I)V").instructions.insert(error);
             MethodNode response = method(cls, "responseFullyQualifiedName", "(JLjava/lang/String;)V");
             InsnList code = new InsnList();
             code.add(new VarInsnNode(ALOAD, 0));

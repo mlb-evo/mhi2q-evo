@@ -148,3 +148,12 @@ follows its client acknowledgment. focus_app/focus_terminal identify the raw
 AudioFocusClient callback; focus_notification records the later ExternalEventsListener
 boolean before it dispatches the stock state-machine command. These are passive
 observations and preserve the original methods, arguments and routing.
+
+Mode diagnostics additionally report the stock current/normal/repeat cache at
+URL phase 3, the actual controller mode request, raw mode callbacks and numeric
+asyncException code/request type. Exception text is not copied. The stock cache
+uses -1 for unknown IDs; the lifecycle fixture exercises a known current mode
+with unknown normal mode, and verifies that stock JobPlayURL submits -1 and
+waits without setting the URL. A valid requested mode reaches setPlaybackURL
+only after the mode callback. This is a reproduced possible path, not proof
+that the saved car capture requested -1.

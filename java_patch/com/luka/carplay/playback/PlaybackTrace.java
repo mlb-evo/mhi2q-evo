@@ -1,11 +1,23 @@
 package com.luka.carplay.playback;
 
 import com.luka.carplay.framework.Log;
+import de.audi.app.media.content.media.fileplayer.content.IFilePlayer;
+import de.audi.app.media.content.media.fileplayer.content.IFilePlayerState;
 
 /** Fixed-label diagnostics only. Never stringify a stock job or its URL. */
 public final class PlaybackTrace {
     private static long sequence;
+    private static final int URL_PLAYER_STOPPED = 3;
     private PlaybackTrace() {}
+    public static void urlPhase(Object job, IFilePlayer player, int phase) {
+        event(job, "url_phase", phase);
+        if (phase == URL_PLAYER_STOPPED) {
+            IFilePlayerState state = player.getState();
+            event(job, "mode_current", state.getPlaybackMode());
+            event(job, "mode_normal", state.getNormalPlayMode());
+            event(job, "mode_repeat", state.getRepeatPlayMode());
+        }
+    }
     public static void event(Object owner, String event, int value) {
         long serial;
         synchronized (PlaybackTrace.class) { serial = ++sequence; }
