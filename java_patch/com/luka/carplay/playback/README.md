@@ -192,7 +192,7 @@ means the proxy call returned. Confirmation still requires a valid DSI update.
 
 For an owned non-repeat URL job, the listener observes DSI state before stock
 dispatch. If a valid READY after the URL response is followed by a valid
-STOPPED_WITH_ERROR before Java acts on READY, the job stays in phase 7 for
+STOPPED_WITH_ERROR before Java acts on READY or during video scaling, the job stays in phase 7 for
 the queued stock error. This avoids submitting video scaling and resume to
 an already failed player. The guard does not change listener delivery.
 The trace records DSI state and validity, player error, URL response match

@@ -23,6 +23,7 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
     FilePlayerStateImpl modeState;
     int modeRequests, urlRequests, resumes;
     boolean mayPlay;
+    MediaDSIPlayerListener failDuringScaling;
     de.audi.app.media.source.MediaCapabilities modeCapabilities = de.audi.app.media.source.MediaCapabilities.EMPTY_CAPABILITIES;
     final DSIMediaPlayer target = (DSIMediaPlayer) proxy(new Class[] {DSIMediaPlayer.class});
     long query;
@@ -42,6 +43,10 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
         String name = method.getName();
         if ("carplayMayPlay".equals(name)) return Boolean.valueOf(mayPlay);
         if ("resumeAudio".equals(name)) throw new AssertionError("borrowed resume touched Media audio");
+        if ("setVideoScaling".equals(name) && failDuringScaling != null) {
+            failDuringScaling.updatePlaybackState(DSIMediaPlayer.PLAYBACKSTATE_STOPPED_WITH_ERROR, 1);
+            failDuringScaling = null;
+        }
         if ("resume".equals(name)) resumes++;
         if ("getState".equals(name)) return modeState;
         if ("setPlaybackURL".equals(name)) urlRequests++;
@@ -203,6 +208,12 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
         int beforeResume = resumes;
         job.onPlaybackStateChanged();
         check(resumes == beforeResume && phase.getInt(job) == 7, "stale READY advanced the job");
+        listener.updatePlaybackState(DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY, 1);
+        state.setVideoScaling(new VideoScaling(0, 0, 1024, 480));
+        failDuringScaling = listener;
+        job.onPlaybackStateChanged();
+        check(failDuringScaling == null && resumes == beforeResume && phase.getInt(job) == 7,
+            "error during scaling advanced the job");
         state.setPlaybackState(DSIMediaPlayer.PLAYBACKSTATE_STOPPED_WITH_ERROR);
         job.onPlaybackStateChanged();
         check(phase.getInt(job) == 11, "stock terminal callback did not finish job");

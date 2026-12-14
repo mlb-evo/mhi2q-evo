@@ -102,6 +102,21 @@ public final class PatchFilePlayerEntry implements Opcodes {
         return code;
     }
 
+    static InsnList guardReady() {
+        InsnList guard = player(URL_JOB);
+        guard.add(new VarInsnNode(ALOAD, 0));
+        guard.add(new FieldInsnNode(GETFIELD, URL_JOB, "url", "Ljava/lang/String;"));
+        guard.add(new VarInsnNode(ALOAD, 0));
+        guard.add(new FieldInsnNode(GETFIELD, URL_JOB, "repeat", "Z"));
+        guard.add(new MethodInsnNode(INVOKESTATIC, HELPER, "staleReady",
+            "(Ljava/lang/Object;Ljava/lang/String;Z)Z", false));
+        LabelNode proceed = new LabelNode();
+        guard.add(new JumpInsnNode(IFEQ, proceed));
+        guard.add(new InsnNode(RETURN));
+        guard.add(proceed);
+        return guard;
+    }
+
     static MethodInsnNode borrowed() {
         return new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "borrowed", "(Ljava/lang/Object;)Z", false);
     }
@@ -166,19 +181,11 @@ public final class PatchFilePlayerEntry implements Opcodes {
             AbstractInsnNode ready = call(playback, "setVideoScaling").getPrevious();
             if (ready.getOpcode() != ALOAD || ((VarInsnNode) ready).var != 0)
                 throw new IllegalArgumentException("Unreviewed READY branch");
-            InsnList guard = player(URL_JOB);
-            guard.add(new VarInsnNode(ALOAD, 0));
-            guard.add(new FieldInsnNode(GETFIELD, URL_JOB, "url", "Ljava/lang/String;"));
-            guard.add(new VarInsnNode(ALOAD, 0));
-            guard.add(new FieldInsnNode(GETFIELD, URL_JOB, "repeat", "Z"));
-            guard.add(new MethodInsnNode(INVOKESTATIC, HELPER, "staleReady",
-                "(Ljava/lang/Object;Ljava/lang/String;Z)Z", false));
-            LabelNode proceed = new LabelNode();
-            guard.add(new JumpInsnNode(IFEQ, proceed));
-            guard.add(new InsnNode(RETURN));
-            guard.add(proceed);
+            InsnList guard = guardReady();
             guard.add(trace("url_ready", false));
             playback.instructions.insertBefore(ready, guard);
+            // The scaling call can overlap a terminal DSI notification.
+            playback.instructions.insert(call(playback, "setVideoScaling"), guardReady());
             playback.instructions.insertBefore(call(playback, "resume"), trace("url_resume", false));
             InsnList audible = player(URL_JOB);
             audible.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "audible", "(Z" + PLAYER + ")Z", false));
