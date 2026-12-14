@@ -13,6 +13,11 @@
 enum {
     FP_IMPL_PLAY_SLOT = 0x6cc008,
     FP_IMPL_PLAY = 0x268b28,
+    FP_NOTIFY_ERROR_SLOT = 0x6cc0ac,
+    FP_NOTIFY_ERROR_THUNK = 0x265a14,
+    /* The secondary listener is at +0x24, the active service at +0x68. */
+    FP_LISTENER_SERVICE = 0x68 - 0x24,
+    FP_ERROR_REPORT_LIMIT = 64,
     FP_FQN_EMPTY = 0x33061c,
     FP_STRING_CREATE = 0x15f7f0,
     FP_STRING_CREATE_ASCII = 0x15f400,
@@ -76,6 +81,27 @@ static uint32_t play(void *implementation, const void *descriptor, int start) {
     }
     return result;
 }
+/* NotifyPlayError enters through the secondary interface. Pass the original
+ * listener to the stock adjusting thunk exactly once, even without a logger.
+ * Read the service match before forwarding, never dereference it afterwards. */
+static void notify_play_error(const void *listener, uint32_t service, uint32_t error) {
+    static pthread_mutex_t report_mutex = PTHREAD_MUTEX_INITIALIZER;
+    static unsigned reports;
+    void (*original)(const void *, uint32_t, uint32_t) =
+        (void (*)(const void *, uint32_t, uint32_t))FP_NOTIFY_ERROR_THUNK;
+    uint32_t active;
+    memcpy(&active, (const unsigned char *)listener + FP_LISTENER_SERVICE, sizeof(active));
+    original(listener, service, error);
+    if (report_fd >= 0 && pthread_mutex_trylock(&report_mutex) == 0) {
+        unsigned seq = reports < FP_ERROR_REPORT_LIMIT ? ++reports : 0;
+        pthread_mutex_unlock(&report_mutex);
+        if (seq) {
+            cp_log_printf("[media-entry] NotifyPlayError seq=%u code=%u service_match=%u\n", seq,
+                          (unsigned)error, (unsigned)(active == service));
+        }
+    }
+}
+
 static void reply_fully_qualified_name(const void *state, int client) {
     struct reply_snapshot reply = {0};
     void (*send)(void *, int, uint64_t, const struct fp_native_string *) =
@@ -162,6 +188,10 @@ __attribute__((constructor)) static void initialize(void) {
             goto done;
         }
     }
+    if (*(const uintptr_t *)FP_NOTIFY_ERROR_SLOT != FP_NOTIFY_ERROR_THUNK) {
+        cp_log_puts("[media-entry] refused: NotifyPlayError vtable");
+        goto done;
+    }
     if (*(const uintptr_t *)FP_IMPL_PLAY_SLOT != FP_IMPL_PLAY) {
         cp_log_puts("[media-entry] refused: play vtable");
         goto done;
@@ -174,6 +204,7 @@ __attribute__((constructor)) static void initialize(void) {
     }
     /* All gates precede every store. Constructor-time installation only;
      * there is no supported dlopen/dlclose or runtime unpatch operation. */
+    *(volatile uintptr_t *)FP_NOTIFY_ERROR_SLOT = (uintptr_t)notify_play_error;
     *(volatile uintptr_t *)FP_IMPL_PLAY_SLOT = (uintptr_t)play;
     for (i = 0; i < sizeof(fp_fqn_slots) / sizeof(fp_fqn_slots[0]); i++) {
         *(volatile uintptr_t *)fp_fqn_slots[i] = (uintptr_t)fully_qualified_name;

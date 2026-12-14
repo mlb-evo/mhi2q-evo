@@ -9,11 +9,27 @@ startup. The installed `framework.json`, boot scripts and Media ELF are unchange
 
 `media_preload.c` checks process symbols, the canonical Media file, selected
 in-memory method bodies and every original vtable slot before any pointer store.
-It replaces the Cinemo track implementation's play slot and the ten FilePlayer
-fully-qualified-name slots in writable data. No text patch, executable trampoline
+It replaces the Cinemo track play slot, its secondary NotifyPlayError listener
+slot and the ten FilePlayer fully-qualified-name slots in writable data. No text patch, executable trampoline
 or rewritten Media image is required. Preparation rejects non-writable or RELRO
 slots. Installation is intended only during preload construction before Media
 initializes its source objects; dynamic loading/unloading is unsupported.
+
+The P5092 NotifyPlayError dispatcher at 0x1da6a0 passes the raw code from
+event +0x20 through the secondary listener slot at 0x6cc0ac. The hook forwards
+the original listener, service and code once to 0x265a14. This preserves the
+stock object adjustment, service filter and error handling at 0x265a1c.
+After forwarding, the private boot log records up to 64 events with a separate
+sequence, the original unsigned code and service_match. A mismatch means
+the stock handler ignored that service. The sequence is independent of play
+submissions. No service identifier, pointer or URL is logged. Missing log
+output or a busy diagnostic lock never prevents stock delivery.
+
+The stock error mapping at 0x1d9114 uses 0 for none, 1 for missing file,
+2 for open failure, 3 for DRM, 4 for unsupported content, 5 for timeout,
+6 for network disconnected, 7 for DNS, 8 for connection failure, 9 for
+connection refused, 10 for redirect, 11 for buffer underflow and 12 for
+undefined. The stock history maps higher values to 12.
 
 The play hook captures the submitted descriptor's native ID and URL before
 forwarding the same arguments to the original function at 0x268b28. The lookup
@@ -83,7 +99,9 @@ The adapter emulator joins the compiled QNX adapter/kernel to the saved stock
 FQN dispatcher and reply helper. The preload emulator executes the actual compiled
 constructor and callback bodies, checks all-or-nothing refusal on wrong process,
 file result, code or vtable, and checks original play forwarding and reply
-retention outside the mutex. It doubles the file-check result, libc/locks/logger,
+retention outside the mutex. It also dispatches NotifyPlayError through the
+saved event vtable and checks native history with an unknown raw code, a
+foreign service, a busy logger and no private log. It doubles the file-check result, libc/locks/logger,
 native string operations and final DSI listener. Real QNX file IO, loader behavior,
 thread scheduling, native string lifetime and Java delivery remain unverified.
 

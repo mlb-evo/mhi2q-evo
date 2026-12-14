@@ -39,10 +39,11 @@ def emulate(media_path, preload_path):
     native_states = [s['value'] for s in DynamicELF(media).symbols
                      if s['name'].startswith('_ZTVN5media') and 'CFP' in s['name']
                      and 'Factory' not in s['name']]
-    slots = [0x6cc008] + [value + 8 + 0x64 for value in native_states]
+    slots = [0x6cc008, 0x6cc0ac] + [value + 8 + 0x64 for value in native_states]
     base, pool = 0x6000000, 0x5000000
     reports = []
-    for mode in ('accepted', 'log-unavailable', 'log-setter-failed', 'wrong-process', 'wrong-file', 'wrong-code', 'wrong-vtable'):
+    for mode in ('accepted', 'log-unavailable', 'log-setter-failed', 'wrong-process', 'wrong-file', 'wrong-code', 'wrong-vtable',
+                 'wrong-notify-slot', 'wrong-notify-code'):
         u = Uc(UC_ARCH_ARM, UC_MODE_ARM)
 
         def map_elf(elf, bias):
@@ -110,6 +111,10 @@ def emulate(media_path, preload_path):
         released, modes, submissions, drains = [], [], [], []
         queue, mode_event = pool + 0x5000, pool + 0x5100
 
+        error_log, forwarded = [], []
+        busy = [False]
+        track, notification, history = pool + 0x5800, pool + 0x5c00, pool + 0x5d00
+
         def guard(uc, address, size, unused):
             a, b, c = (uc.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
             value = 0
@@ -126,7 +131,11 @@ def emulate(media_path, preload_path):
             elif address == base + syms['cp_log_stop']:
                 drains.append(True)
             elif address == base + syms['cp_log_printf']:
-                if 'cinemo_play' in cstring(a):
+                if 'NotifyPlayError' in cstring(a):
+                    if drains or held[0] or not forwarded or forwarded[-1][2] != c:
+                        raise ValueError('Error log before forwarding or under lock')
+                    error_log.append((b, c, uc.reg_read(UC_ARM_REG_R3)))
+                elif 'cinemo_play' in cstring(a):
                     if drains or held[0]:
                         raise ValueError('Submission logged under lock or after shutdown')
                     submissions.append((b, c, uc.reg_read(UC_ARM_REG_R3)))
@@ -154,7 +163,9 @@ def emulate(media_path, preload_path):
             elif name == 'memset':
                 uc.mem_write(a, bytes([b & 255]) * c)
                 value = a
-            elif name == 'pthread_mutex_lock':
+            elif name == 'pthread_mutex_trylock' and busy[0]:
+                value = 16
+            elif name in ('pthread_mutex_lock', 'pthread_mutex_trylock'):
                 if held[0]:
                     raise ValueError('Recursive hook mutex acquisition')
                 held[0] = True
@@ -162,6 +173,18 @@ def emulate(media_path, preload_path):
                 if not held[0]:
                     raise ValueError('Unlock without hook mutex')
                 held[0] = False
+            elif name == 'memcpy' or address == 0x15f238:
+                uc.mem_write(a, bytes(uc.mem_read(b, c)))
+                value = a
+            elif address == 0x1db334:
+                value = track + 8  # event target, secondary listener at +0x1c
+            elif address == 0x265a1c:
+                if held[0]:
+                    raise ValueError('NotifyPlayError forwarded under mutex')
+                forwarded.append((a, b, c))
+                return
+            elif address == 0x5a2470:
+                value = 0  # no internal command pending
             elif address == 0x15f7f0:
                 if not held[0]:
                     raise ValueError('Capture outside mutex')
@@ -218,6 +241,10 @@ def emulate(media_path, preload_path):
                     raise ValueError('Reply must own a string reference outside mutex')
                 observed.append((a, c | uc.reg_read(UC_ARM_REG_R3) << 32, url))
             elif (module_first <= address < module_last
+                  or 0x1da6a0 <= address <= 0x1da764  # NotifyPlayError dispatch
+                  or 0x265a14 <= address <= 0x265b38  # stock thunk and handler
+                  or 0x26447c <= address <= 0x2644b0  # read previous error
+                  or 0x26591c <= address <= 0x2659c8  # append to native history
                   or 0x2765c4 <= address <= 0x2765dc
                   or 0x324a70 <= address <= 0x324bd0  # queue pump
                   or 0x3247b4 <= address <= 0x324818
@@ -254,6 +281,10 @@ def emulate(media_path, preload_path):
 
         if mode == 'wrong-code':
             put(0x2765c4, 0)
+        elif mode == 'wrong-notify-slot':
+            put(slots[1], 0x265a1c)
+        elif mode == 'wrong-notify-code':
+            put(0x265a14, 0)
         elif mode == 'wrong-vtable':
             put(slots[-1], 0x330620)
         before = [word(slot) for slot in slots]
@@ -267,8 +298,8 @@ def emulate(media_path, preload_path):
             reports.append(mode)
             continue
         reports.append('constructor-log-' + mode)
-        if after[0] != base + syms['play'] or any(
-                value != base + syms['fully_qualified_name'] for value in after[1:]):
+        if (after[0] != base + syms['play'] or after[1] != base + syms['notify_play_error']
+                or any(value != base + syms['fully_qualified_name'] for value in after[2:])):
             raise ValueError('Preload did not install all data slots')
         identity = 0x8000000100000007
         put(state, 0x6d3bf8)
@@ -373,12 +404,31 @@ def emulate(media_path, preload_path):
             if word(source + 0x384) != other or observed:
                 raise ValueError('Stale lookup disturbed unrelated request')
         reports.append('private-ticket-id-url-echo-replay-and-string-release')
+        # Dispatch via the saved event vtable, including the stock -0x24 thunk.
+        put(track + 0x24, 0x6cc088)
+        put(track + 0x68, 23)
+        put(track + 0x280, 0, history, 8)
+        put(0x6edab0, pool + 0x5200)
+        put(notification + 0x10, 1, 0)
+        samples = [(23, 4), (23, 0x80000007), (24, 6), (23, 7)]
+        for index, (service, code) in enumerate(samples):
+            busy[0] = index == 3
+            put(notification + 0x1c, service, code)
+            call(word(0x6c6910), notification)
+        if forwarded != [(track, service, code) for service, code in samples]:
+            raise ValueError('NotifyPlayError changed arguments or delivery count')
+        if word(track + 0x280) != 3 or [word(history + i * 4) for i in range(3)] != [4, 12, 7]:
+            raise ValueError('Stock error history, service filter or normalization changed')
+        expected = [(1, 4, 1), (2, 0x80000007, 1), (3, 6, 0)]
+        if error_log != (expected if mode == 'accepted' else []):
+            raise ValueError('Unexpected raw error reporting')
+        reports.append('notify-play-error-raw-code-original-history-service-filter')
         call(base + syms['shutdown_report'])
         if len(drains) != 1 or submissions != ([(1, 1, 1), (2, 1, 1)] if mode == 'accepted' else []):
             raise ValueError('Wrong Cinemo submission flags or log shutdown')
     return {'status': 'PASS', 'preload_sha256': preload.sha256, 'cases': reports,
-            'executed': 'compiled preload constructor/hot paths plus stock wrapper, queue, DSI dispatch/reply and completion',
-            'doubles': 'file identity result, libc/locks/logger, native string operations and DSI listener, timer, diagnostics and event release',
+            'executed': 'compiled preload constructor/hot paths plus stock NotifyPlayError, wrapper, queue, DSI dispatch/reply and completion',
+            'doubles': 'file identity result, libc/locks/logger, native string operations and DSI listener, timer, diagnostics, event release, recipient lookup, memcpy and command status',
             'not_verified': 'real loader, disk SHA-512 execution, thread scheduling, native string lifetime or Java delivery'}
 
 
