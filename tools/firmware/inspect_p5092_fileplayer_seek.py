@@ -38,6 +38,16 @@ WORDS = {
     0x328014: 0xed838b04,  # requested ID retained in event
     0x323e30: 0xedc00b28,  # requested ID -> pending +0xa0
     0x323e48: 0xe5933064,  # requestFullyQualifiedName state slot
+    0x36f364: 0xeaffff9b,  # stock reply cleanup -> request completion
+    0x36f1dc: 0xe3a01005,  # FQN event kind
+    0x33145c: 0xe590300c,  # state -> context
+    0x331460: 0xe593000c,  # context -> player
+    0x331464: 0xeaffd019,  # complete matching request
+    0x323bac: 0xe5900384,  # active event pointer
+    0x323bb4: 0x15900008,  # event kind
+    0x3254ec: 0xe1500008,  # compare active kind
+    0x325570: 0xeaffff24,  # release current event
+    0x3252c8: 0xe5853384,  # clear active pointer
     0x33061c: 0xe12fff1e,  # FilePlayer states use an empty handler
     0x3329d8: 0xe590c008,  # responseFullyQualifiedName: listener count
     0x3329fc: 0xe1510003,  # select listener by request client ID
@@ -81,6 +91,7 @@ CALLS = {
     0x30426c: 0x263f00,  # descriptor combines native ID and URL
     0x30427c: 0x2765c4,  # descriptor submitted to track wrapper
     0x32c404: 0x327fd8,
+    0x36f1e0: 0x33145c,  # stock FQN completion
     0x36f340: 0x3329d8,  # stock fully-qualified-name reply path
     0x32c2e4: 0x327f78,
     0x303c68: 0x276618,

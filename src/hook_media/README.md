@@ -24,7 +24,11 @@ keeps at most eight retained native strings and retires a tuple on failed captur
 
 The fully-qualified-name hook takes a local shared-string reference under the
 cache mutex, then releases the mutex before calling stock reply helper 0x3329d8.
-It drops the local reference after the call. The bounded cache lasts for the
+After dropping the local reference it calls the stock completion helper
+0x33145c for event 5, including on silent lookup misses. Before and after the
+lookup the active event pointer, kind, client and full request ID must match.
+Leaving the event active blocks the next queue dispatch, including mode setup.
+The bounded cache lasts for the
 process lifetime; there is no attempt to call firmware destructors during loader
 teardown. Startup diagnostics use the async logger and are drained before the
 constructor returns. The first constructor writes `/tmp/carplay_media_hook.log`

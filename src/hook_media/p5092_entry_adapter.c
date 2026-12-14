@@ -7,6 +7,10 @@ enum {
     FP_CONTEXT_BUS = 0x08,
     FP_CONTEXT_PLAYER = 0x0c,
     FP_PENDING_FQN_ID = 0x20,
+    FP_PLAYER_ACTIVE_REQUEST = 0x384,
+    FP_EVENT_KIND = 8,
+    FP_EVENT_CLIENT = 12,
+    FP_EVENT_ID = 16,
     FP_PLAYER_SELECTED_ID = 0x578,
     FP_PLAYER_CURRENT_ID = 0x588,
     FP_PLAYER_WRAPPER = 0x590,
@@ -38,6 +42,26 @@ static int fileplayer_state(const void *state) {
         }
     }
     return 0;
+}
+
+const void *fp_p5092_active_fqn(const void *state, int client, uint64_t *id) {
+    const void *context, *player, *pending, *event;
+    if (!state || !fileplayer_state(state)) {
+        return NULL;
+    }
+    context = pointer(state, FP_STATE_CONTEXT);
+    if (!context) {
+        return NULL;
+    }
+    player = pointer(context, FP_CONTEXT_PLAYER);
+    pending = pointer(context, FP_CONTEXT_PENDING);
+    event = player ? pointer(player, FP_PLAYER_ACTIVE_REQUEST) : NULL;
+    if (!event || !pending || word(event, FP_EVENT_KIND) != FP_REQUEST_FQN ||
+        word(event, FP_EVENT_CLIENT) != (uint32_t)client) {
+        return NULL;
+    }
+    *id = entry_id(event, FP_EVENT_ID);
+    return *id == entry_id(pending, FP_PENDING_FQN_ID) ? event : NULL;
 }
 
 int fp_p5092_capture(struct fp_entry_lookup *lookup, const struct fp_lookup_ops *ops,

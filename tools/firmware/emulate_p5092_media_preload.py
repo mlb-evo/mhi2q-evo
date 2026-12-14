@@ -107,6 +107,9 @@ def emulate(media_path, preload_path):
 
         held, allocations, observed, originals = [False], {}, [], []
 
+        released, modes = [], []
+        queue, mode_event = pool + 0x5000, pool + 0x5100
+
         def guard(uc, address, size, unused):
             a, b, c = (uc.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
             value = 0
@@ -188,6 +191,16 @@ def emulate(media_path, preload_path):
                     raise ValueError('Stock play invoked under hook mutex')
                 originals.append((a, b, c))
                 value = 0x11223344
+            elif address == 0x5818c0:
+                if held[0] or b != word(source + 0x384) or b not in (event, mode_event):
+                    raise ValueError('Wrong event release or mutex still held')
+                if sum(ref[0] for ref in allocations.values()) != 1:
+                    raise ValueError('Event completed before reply string cleanup')
+                released.append(b)
+            elif address in (0x59eca4, 0x3248d0):
+                pass  # Timer cancellation and queue diagnostics.
+            elif address == callback + 4:
+                modes.append((a, b, c))
             elif address == callback:
                 string = word(uc.reg_read(UC_ARM_REG_SP))
                 token, url = word(string), word(string + 4)
@@ -199,6 +212,18 @@ def emulate(media_path, preload_path):
                 observed.append((a, c | uc.reg_read(UC_ARM_REG_R3) << 32, url))
             elif (module_first <= address < module_last
                   or 0x2765c4 <= address <= 0x2765dc
+                  or 0x324a70 <= address <= 0x324bd0  # queue pump
+                  or 0x3247b4 <= address <= 0x324818
+                  or 0x32431c <= address <= 0x324340
+                  or 0x323bac <= address <= 0x323c20
+                  or 0x33145c <= address <= 0x331464  # request completion
+                  or 0x3254d0 <= address <= 0x325570
+                  or 0x325208 <= address <= 0x325388
+                  or 0x323d30 <= address <= 0x323d64  # setPlaybackMode
+                  or 0x304008 <= address <= 0x304084
+                  or 0x326070 <= address <= 0x326080
+                  or 0x325f68 <= address <= 0x325fe4
+                  or 0x33295c <= address <= 0x3329d4
                   or 0x323e1c <= address <= 0x323e50
                   or 0x3329d8 <= address <= 0x332a58):
                 return
@@ -253,12 +278,41 @@ def emulate(media_path, preload_path):
         put(record, 123, listener)
         put(listener, vtable)
         put(vtable + 0x54, callback)
-        put(event + 12, 123)
+        put(0x6ebca0, pool + 0x5200)
+        put(pool + 0x5238, 9)
+        put(event + 8, 5, 123)
+        put(mode_event + 8, 1, 123, 0)
+        put(vtable + 0x1c, callback + 4)
+        put(source + 0x400, 1, pool + 0x5300)
+        put(pool + 0x5300, 1, pool + 0x5400)
+        put(pool + 0x5404, pool + 0x5500)
+        put(pool + 0x5500, 0)
+
+        def dispatch(request, kind):
+            if word(source + 0x384) or word(source + 0x378):
+                raise ValueError('Previous request blocked the queue')
+            put(queue, request)
+            put(source + 0x378, 1, queue)
+            count = len(released)
+            call(0x324a70, source, 2)
+            if (released[count:] != [request] or word(source + 0x394) != kind
+                    or word(source + 0x384) or word(source + 0x378)):
+                raise ValueError('Media did not retire request %d exactly once' % kind)
+
+        # Control: an outstanding FQN prevents the stock pump taking mode 0.
+        put(source + 0x384, event)
+        put(queue, mode_event)
+        put(source + 0x378, 1, queue)
+        call(0x324a70, source, 2)
+        if modes or released or word(source + 0x378) != 1:
+            raise ValueError('Queue unexpectedly advanced with a pending FQN')
+        put(source + 0x384, 0)
+        put(source + 0x378, 0)
         if call(0x2765c4, wrapper, descriptor, 1) != 0x11223344:
             raise ValueError('Play hook did not preserve the original result')
         if originals != [(implementation, descriptor, 1)]:
             raise ValueError('Play hook changed original arguments')
-        call(0x323e1c, source, event)
+        dispatch(event, 5)
         if observed != [(listener, identity, descriptor + 16)] or held[0]:
             raise ValueError('Preload lookup/reply chain failed')
         if [value[0] for value in allocations.values()] != [1]:
@@ -269,12 +323,16 @@ def emulate(media_path, preload_path):
         u.mem_write(event + 16, struct.pack('<Q', 0x4350465000000009))
         put(source + 0x590, 0)
         observed.clear()
-        call(0x323e1c, source, event)
+        dispatch(event, 5)
         if observed != [(listener, 0x4350465000000009, pool + 0xa000)]:
             raise ValueError('Private counter-fence reply failed')
         if [value[0] for value in allocations.values()] != [1, 0]:
             raise ValueError('Counter-fence reply leaked its temporary native string')
         reports.append('counter-fence-before-wrapper-request-echo-string-release')
+        dispatch(mode_event, 1)
+        if modes != [(listener, 0, 1)]:
+            raise ValueError('Missing valid stock playback mode after fence')
+        reports.append('queue-fence-completion-then-valid-normal-mode')
         # A private ID ticket and URL redemption keep correlation separate
         # from a native entry ID that the Initial state can reuse.
         put(source + 0x590, wrapper)
@@ -283,22 +341,32 @@ def emulate(media_path, preload_path):
         call(0x2765c4, wrapper, descriptor, 1)
         observed.clear()
         u.mem_write(event + 16, struct.pack('<Q', 0x435046510000000a))
-        call(0x323e1c, source, event)
+        dispatch(event, 5)
         if observed != [(listener, 0x435046510000000a, pool + 0xa000)]:
             raise ValueError('Private ID ticket reply failed')
         observed.clear()
         u.mem_write(event + 16, struct.pack('<Q', 0x435046520000000a))
-        call(0x323e1c, source, event)
+        dispatch(event, 5)
         if observed != [(listener, 0x435046520000000a, descriptor + 16)]:
             raise ValueError('Private URL ticket reply failed')
         observed.clear()
-        call(0x323e1c, source, event)
+        dispatch(event, 5)
         if observed or held[0] or sum(value[0] for value in allocations.values()) != 1:
             raise ValueError('Consumed ticket replay or native reference leak')
+        # A stale dispatch must not complete a different request, even
+        # when only the client or the high word of the ID differs.
+        other = pool + 0x5600
+        for kind, client, high in ((1, 123, 0x43504652), (5, 124, 0x43504652),
+                                   (5, 123, 0x43504651)):
+            put(other + 8, kind, client, 10, high)
+            put(source + 0x384, other)
+            call(0x323e1c, source, event)
+            if word(source + 0x384) != other or observed:
+                raise ValueError('Stale lookup disturbed unrelated request')
         reports.append('private-ticket-id-url-echo-replay-and-string-release')
     return {'status': 'PASS', 'preload_sha256': preload.sha256, 'cases': reports,
-            'executed': 'compiled preload constructor/hot paths plus stock wrapper, DSI dispatch/reply',
-            'doubles': 'file identity result, libc/locks/logger, native string operations and DSI listener',
+            'executed': 'compiled preload constructor/hot paths plus stock wrapper, queue, DSI dispatch/reply and completion',
+            'doubles': 'file identity result, libc/locks/logger, native string operations and DSI listener, timer, diagnostics and event release',
             'not_verified': 'real loader, disk SHA-512 execution, thread scheduling, native string lifetime or Java delivery'}
 
 

@@ -42,6 +42,7 @@ def prepare(path):
         if len(writable) != 1 or relro:
             raise ValueError('Hook slot is not writable non-executable data')
     ranges = [(0x2765c4, 0x1c), (0x268b28, 0xdc), (0x323e1c, 0x38),
+              (0x33145c, 0xc), (0x323bac, 0x20), (0x3254d0, 0xa4), (0x325208, 0x184),
               (0x3329d8, 0x84), (0x3304b8, 0x40), (0x303b24, 0x180),
               (0x304188, 0x248), (0x2305bc, 0xc)]
     lines = ['/* Generated from the hash-pinned P5092 image; never installed separately. */',

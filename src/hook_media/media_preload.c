@@ -19,7 +19,8 @@ enum {
     FP_STRING_ENCODING = 3,
     FP_STRING_COPY = 0x15f8b0,
     FP_STRING_DROP = 0x15f700,
-    FP_FQN_REPLY = 0x3329d8
+    FP_FQN_REPLY = 0x3329d8,
+    FP_COMPLETE_REQUEST = 0x33145c
 };
 static struct fp_entry_lookup lookup;
 static pthread_mutex_t lookup_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -61,7 +62,7 @@ static uint32_t play(void *implementation, const void *descriptor, int start) {
     }
     return original(implementation, descriptor, start);
 }
-static void fully_qualified_name(const void *state, int client) {
+static void reply_fully_qualified_name(const void *state, int client) {
     struct reply_snapshot reply = {0};
     void (*send)(void *, int, uint64_t, const struct fp_native_string *) =
         (void (*)(void *, int, uint64_t, const struct fp_native_string *))FP_FQN_REPLY;
@@ -94,6 +95,19 @@ static void fully_qualified_name(const void *state, int client) {
     }
     if (reply.url.storage || reply.url.value) {
         ops.drop_string(&reply.url);
+    }
+}
+
+static void fully_qualified_name(const void *state, int client) {
+    uint64_t id, current_id;
+    const void *event = fp_p5092_active_fqn(state, client, &id);
+    void (*complete)(const void *, unsigned) =
+        (void (*)(const void *, unsigned))FP_COMPLETE_REQUEST;
+    reply_fully_qualified_name(state, client);
+    /* As in the stock FQN handler, retire even a silent miss. A synchronous
+     * listener may have advanced the queue while the cache was unlocked. */
+    if (event && fp_p5092_active_fqn(state, client, &current_id) == event && current_id == id) {
+        complete(state, FP_REQUEST_FQN);
     }
 }
 
