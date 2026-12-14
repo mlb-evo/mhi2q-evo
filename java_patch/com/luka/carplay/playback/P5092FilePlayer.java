@@ -200,6 +200,13 @@ public final class P5092FilePlayer {
     public boolean seekToSeconds(int seconds) {
         return seekToMillis(seconds >= 0 && seconds <= MAX_SEEK_SECONDS ? seconds * MILLIS_PER_SECOND : -1);
     }
+    /** SEEK can precede PLAY on the serialized control channel. Replace the
+     * prepared start offset without opening a session or predicting position. */
+    public boolean seekPrepared(int positionMs) {
+        if (!canOpen() || !permission.allowed() || positionMs < 0) return false;
+        startMs = positionMs;
+        return true;
+    }
     public boolean seekToMillis(int positionMs) {
         if (!permission.allowed() || (session != null && !audio.current(session))) {
             stop();
@@ -332,7 +339,7 @@ public final class P5092FilePlayer {
             if (startMs > 0 && seekableState() && entry != null && entry.target != null) {
                 int position = startMs;
                 startMs = 0;
-                if (!seekToMillis(position)) stop();
+                if (!seekToMillis(position)) { failed = true; stop(); }
             }
         }
 

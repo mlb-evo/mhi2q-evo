@@ -86,7 +86,24 @@ public final class PatchFilePlayerEntry implements Opcodes {
             phase.add(new VarInsnNode(ILOAD, 1));
             phase.add(new MethodInsnNode(INVOKESTATIC, TRACE, "urlPhase",
                 "(Ljava/lang/Object;L" + BASE + "content/media/fileplayer/content/IFilePlayer;I)V", false));
-            method(cls, "setState", "(I)V").instructions.insert(phase);
+            MethodNode state = method(cls, "setState", "(I)V");
+            state.instructions.insert(phase);
+            int reads = 0;
+            for (AbstractInsnNode n : state.instructions.toArray()) {
+                if (!(n instanceof MethodInsnNode) || !"getPlaybackMode".equals(((MethodInsnNode)n).name)) continue;
+                InsnList read = new InsnList();
+                read.add(new VarInsnNode(ALOAD, 0));
+                read.add(new MethodInsnNode(INVOKEVIRTUAL, URL_JOB, "getPlayer",
+                    "()L" + BASE + "content/media/fileplayer/content/IFilePlayer;", false));
+                read.add(new VarInsnNode(ALOAD, 0));
+                read.add(new FieldInsnNode(GETFIELD, URL_JOB, "url", "Ljava/lang/String;"));
+                read.add(new VarInsnNode(ALOAD, 0));
+                read.add(new FieldInsnNode(GETFIELD, URL_JOB, "repeat", "Z"));
+                read.add(new MethodInsnNode(INVOKESTATIC, HELPER, "jobMode",
+                    "(ILjava/lang/Object;Ljava/lang/String;Z)I", false));
+                state.instructions.insert(n, read); reads++;
+            }
+            if (reads != 1) throw new IllegalArgumentException("Unreviewed mode read");
         } else if (CLOSE.equals(cls.name)) {
             method(cls, "start", "()V").instructions.insert(trace("close_job_start", false));
             method(cls, "onActiveSessionDetached", "()V").instructions.insert(trace("detach_completed", false));
@@ -166,6 +183,7 @@ public final class PatchFilePlayerEntry implements Opcodes {
             m.instructions.add(new FieldInsnNode(GETFIELD, SERVICE, "mediaDispatcher", DISPATCHER));
             m.instructions.add(new InsnNode(ARETURN));
         } else if (CONTENT.equals(cls.name)) {
+            cls.interfaces.add(HELPER + "$Content");
             MethodNode m = getter(cls, "carplayController", "Ljava/lang/Object;");
             m.instructions.add(new FieldInsnNode(GETFIELD, CONTENT, "dsiPlayer",
                 "L" + BASE + "dsi/media/IMediaDSIPlayerController;"));
@@ -223,6 +241,19 @@ public final class PatchFilePlayerEntry implements Opcodes {
         } else if (CONTROLLER.equals(cls.name)) {
             method(cls, "setPlaybackMode", "(I)Z").instructions.insert(trace("mode_request", true));
             cls.interfaces.add(HELPER + "$Target");
+            cls.fields.add(new FieldNode(ACC_VOLATILE | ACC_SYNTHETIC, "carplayConfirmedMode",
+                "Ljava/lang/Object;", null, null));
+            MethodNode mode = getter(cls, "carplayMode", "Ljava/lang/Object;");
+            mode.instructions.add(new FieldInsnNode(GETFIELD, CONTROLLER, "carplayConfirmedMode", "Ljava/lang/Object;"));
+            mode.instructions.add(new InsnNode(ARETURN));
+            for (MethodNode change : new MethodNode[] {method(cls, "setPlaybackMode", "(I)Z"),
+                    method(cls, "addDSIService", "(Lorg/dsi/ifc/base/DSIBase;)V"),
+                    method(cls, "removeDSIService", "()V"), method(cls, "deinit", "()V")}) {
+                InsnList clear = new InsnList();
+                clear.add(new VarInsnNode(ALOAD, 0)); clear.add(new InsnNode(ACONST_NULL));
+                clear.add(new FieldInsnNode(PUTFIELD, CONTROLLER, "carplayConfirmedMode", "Ljava/lang/Object;"));
+                change.instructions.insert(clear);
+            }
             MethodNode m = getter(cls, "carplayTarget", DSI);
             m.instructions.add(new FieldInsnNode(GETFIELD, CONTROLLER, "dsiMediaPlayer", DSI));
             m.instructions.add(new InsnNode(ARETURN));
@@ -268,7 +299,15 @@ public final class PatchFilePlayerEntry implements Opcodes {
                 "carplayCancelURL", "(Ljava/lang/Object;)V", false));
             cancel.instructions.add(new InsnNode(RETURN));
         } else {
-            method(cls, "updatePlaybackMode", "(II)V").instructions.insert(trace("mode_callback", true));
+            InsnList observe = trace("mode_callback", true);
+            observe.add(new VarInsnNode(ALOAD, 0));
+            observe.add(new FieldInsnNode(GETFIELD, LISTENER, "controller", "L" + CONTROLLER + ";"));
+            observe.add(new InsnNode(DUP));
+            observe.add(new VarInsnNode(ILOAD, 1)); observe.add(new VarInsnNode(ILOAD, 2));
+            observe.add(new MethodInsnNode(INVOKESTATIC, HELPER, "observedMode",
+                "(L" + HELPER + "$Target;II)Ljava/lang/Object;", false));
+            observe.add(new FieldInsnNode(PUTFIELD, CONTROLLER, "carplayConfirmedMode", "Ljava/lang/Object;"));
+            method(cls, "updatePlaybackMode", "(II)V").instructions.insert(observe);
             InsnList error = trace("dsi_error_code", true);
             error.add(new VarInsnNode(ALOAD, 0)); error.add(new LdcInsnNode("dsi_error_request"));
             error.add(new VarInsnNode(ILOAD, 3));

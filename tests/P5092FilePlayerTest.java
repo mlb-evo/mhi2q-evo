@@ -166,6 +166,26 @@ public final class P5092FilePlayerTest
         expect("open play ");
     }
 
+    private void earlySeek() {
+        check(!adapter.seekPrepared(250), "seek without item");
+        check(adapter.prepare(URL, 800) && adapter.seekPrepared(1000) && adapter.seekPrepared(250),
+            "early seek rejected");
+        expect("");
+        check(adapter.setPlaying(true), "early play failed");
+        opened.onActive(player);
+        opened.updateState(IMediaPlayerSession.STATE_PLAYING);
+        expect("open play ");
+        entry.bound(URL, 42, nativePlayer);
+        opened.updateState(IMediaPlayerSession.STATE_PLAYING);
+        expect("entry=42 ms=250 ");
+        check(!adapter.state().positionKnown, "predicted start position");
+        adapter.stop(); opened.onClose(); expect("close ");
+        check(adapter.prepare(URL, 500) && adapter.seekPrepared(0), "zero seek");
+        check(adapter.setPlaying(true), "play after zero failed");
+        opened.onActive(player); entry.bound(URL, 43, nativePlayer);
+        opened.updateState(IMediaPlayerSession.STATE_PLAYING);
+        expect("open play ");
+    }
     private void runSeek() {
         check(!adapter.seekToSeconds(5), "seek before open");
         start(URL);
@@ -323,6 +343,7 @@ public final class P5092FilePlayerTest
 
     public static void main(String[] args) {
         new P5092FilePlayerTest().run();
+        new P5092FilePlayerTest().earlySeek();
         new P5092FilePlayerTest().runSeek();
         System.out.println("P5092 FilePlayer adapter: deferred play, pause/resume and revocation PASS");
         System.out.println("P5092 FilePlayer seek: entry ownership, stale callbacks, state, range and failure cleanup PASS");

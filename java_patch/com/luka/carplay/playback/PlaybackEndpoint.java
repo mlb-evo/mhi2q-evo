@@ -281,7 +281,10 @@ public final class PlaybackEndpoint implements CarplayBus.ScopedListener, P5092F
                 // iOS sends SEEK directly after PLAY. Keep its RPC pending until the exact
                 // native entry is seekable. Never acknowledge a predicted position.
                 if (allowed() && player.starting() && now < pendingDeadline) return;
-                if (!player.seekToMillis(request.value)) status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
+                if (itemSerial != 0 && player.seekPrepared(request.value)) {
+                    Log.w("Playback", "seek_prepared item=" + itemSerial);
+                } else if (!player.seekToMillis(request.value))
+                    status = allowed() ? PlaybackWire.UNAVAILABLE : PlaybackWire.FORBIDDEN;
             }
             lastSerial = request.serial;
             answer(request, status);

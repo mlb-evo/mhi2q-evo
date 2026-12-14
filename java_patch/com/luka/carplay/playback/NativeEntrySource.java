@@ -36,7 +36,9 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
     }
 
     /** Implemented on the pinned physical DSI controller by the same patch. */
+    public interface Content { Object carplayController(); }
     public interface Target {
+        Object carplayMode();
         DSIMediaPlayer carplayTarget();
     }
     public interface MediaOwner {
@@ -290,9 +292,42 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
             && request.current() && request.bound;
     }
 
+    private static final int UNKNOWN_MODE = -1;
+    private static final class Mode {
+        final DSIMediaPlayer proxy;
+        final int id;
+        Mode(DSIMediaPlayer proxy, int id) { this.proxy = proxy; this.id = id; }
+    }
+
+    /** Stored on this physical controller across FilePlayerContent.activate/reset. */
+    public static Object observedMode(Target controller, int id, int validity) {
+        DSIMediaPlayer proxy = controller.carplayTarget();
+        PlaybackTrace.event(controller, "mode_validity", validity);
+        if (proxy == null || id == UNKNOWN_MODE
+                || (validity != VALIDITY_VALID && validity != VALIDITY_INITIAL)) return null;
+        return new Mode(proxy, id);
+    }
+
+    /** Only substitute a missing read inside our exact non-repeat JobPlayURL. */
+    public static int jobMode(int current, Object player, String url, boolean repeat) {
+        if (current != UNKNOWN_MODE || repeat || !(player instanceof Content)) return current;
+        Object controller = ((Content) player).carplayController();
+        if (!(controller instanceof Target)) return current;
+        Request r = snapshot(controller);
+        if (r == null || r.url != url || !r.dispatcher.isDispatchThread() || !r.active
+                || !r.submitted || r.ingressFailed || !r.handle.carplayActive()
+                || r.handle.carplayController() != controller || r.handle.carplayTarget() != r.target
+                || !r.listener.mayPlay()) return current;
+        Mode mode = (Mode) ((Target) controller).carplayMode();
+        if (mode == null || mode.proxy != r.target || mode.id !=
+                ((de.audi.app.media.content.media.fileplayer.content.IFilePlayer)player).getState().getNormalPlayMode())
+            return current;
+        PlaybackTrace.event(controller, "mode_restored", mode.id);
+        return mode.id;
+    }
+
     /** Stock -1 means unknown. Do not synthesize a mode or acknowledge it. */
     public static boolean modeReady(Object value) {
-        final int UNKNOWN_MODE = -1;
         de.audi.app.media.content.media.fileplayer.content.IFilePlayerState state =
             (de.audi.app.media.content.media.fileplayer.content.IFilePlayerState) value;
         de.audi.app.media.source.ISourceSlot slot = state.getActiveSlot();

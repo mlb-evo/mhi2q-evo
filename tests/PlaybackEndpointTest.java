@@ -60,6 +60,16 @@ public final class PlaybackEndpointTest {
         nativeIO.client.onActive(nativeIO.player);
     }
     static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
+    void seekFirst() throws Exception {
+        send(PlaybackWire.OPEN, null);
+        send(PlaybackWire.PREPARE, P5092VideoDisplayTest.URL);
+        send(PlaybackWire.SEEK, null);
+        check(peer.replies == 3 && nativeIO.client == null, "early seek blocked PLAY or opened player");
+        send(PlaybackWire.PLAY, null);
+        check(peer.replies == 4 && nativeIO.client != null, "early seek lost prepared item");
+        send(PlaybackWire.STOP, null);
+        nativeIO.closeNative();
+    }
     void pausedLoad() throws Exception {
         open();
         send(PlaybackWire.PAUSE, null);
@@ -117,6 +127,7 @@ public final class PlaybackEndpointTest {
     public static void main(String[] args) throws Exception {
         new PlaybackEndpointTest(true).radio(true);
         new PlaybackEndpointTest(true).radio(false);
+        new PlaybackEndpointTest().seekFirst();
         new PlaybackEndpointTest().pausedLoad();
         new PlaybackEndpointTest().resumedDeadline();
         System.out.println("Playback endpoint: pause during load, resumed presentation and fresh failure deadline PASS");

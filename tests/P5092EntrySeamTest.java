@@ -20,6 +20,8 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
     final NativeEntrySourceTest.Queue queue = new NativeEntrySourceTest.Queue();
     final NativeEntrySource source = new NativeEntrySource();
     MediaDSIPlayerControllerImpl controller;
+    FilePlayerStateImpl modeState;
+    int modeRequests, urlRequests;
     de.audi.app.media.source.MediaCapabilities modeCapabilities = de.audi.app.media.source.MediaCapabilities.EMPTY_CAPABILITIES;
     final DSIMediaPlayer target = (DSIMediaPlayer) proxy(new Class[] {DSIMediaPlayer.class});
     long query;
@@ -37,6 +39,9 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
     Object proxy(Class[] types) { return Proxy.newProxyInstance(getClass().getClassLoader(), types, this); }
     public Object invoke(Object proxy, Method method, Object[] args) {
         String name = method.getName();
+        if ("getState".equals(name)) return modeState;
+        if ("setPlaybackURL".equals(name)) urlRequests++;
+        if ("setPlaybackMode".equals(name)) modeRequests++;
         if ("getCapabilities".equals(name)) return modeCapabilities;
         if ("getLogChannel".equals(name)) return log;
         if ("getFramework".equals(name) || "getHMIService".equals(name))
@@ -146,10 +151,40 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
         MediaDSIPlayerListener listener = (MediaDSIPlayerListener) ingress.get(controller);
         IMediaFileSessionPlayer handle = (IMediaFileSessionPlayer) proxy(
             new Class[] {IMediaFileSessionPlayer.class, NativeEntrySource.Handle.class});
+        listener.updatePlaybackMode(0, 129);
+        queue.drain();
+        modeState = state;
+        state.reset();
+        state.setActiveSlot((de.audi.app.media.source.ISourceSlot) proxy(
+            new Class[] {de.audi.app.media.source.ISourceSlot.class}));
+        state.setPlaymodes(0, 1);
+        state.setPlaybackState(DSIMediaPlayer.PLAYBACKSTATE_STOPPED);
         source.play(handle, NativeEntrySourceTest.URL, this);
         listener.responseFullyQualifiedName(query, "0000000000000007");
         queue.drain();
         check(play == 1 && stockName == 0, "private fence leaked to stock listener");
+        IFilePlayer jobPlayer = (IFilePlayer) proxy(new Class[] {IFilePlayer.class, NativeEntrySource.Content.class});
+        de.audi.app.media.queue.IQueueExecutionContext execution = (de.audi.app.media.queue.IQueueExecutionContext)
+            proxy(new Class[] {de.audi.app.media.queue.IQueueExecutionContext.class});
+        String uri = NativeEntrySourceTest.URL;
+        check(NativeEntrySource.jobMode(-1, content, new String(uri), false) == -1, "foreign job");
+        check(NativeEntrySource.jobMode(-1, content, uri, true) == -1, "repeat changed");
+        check(NativeEntrySource.jobMode(7, content, uri, false) == 7, "known mode changed");
+        new JobPlayURL(log, jobPlayer, uri, false).start(execution);
+        check(urlRequests == 1 && modeRequests == 0 && state.getPlaybackMode() == -1,
+            "confirmed initial mode failed to advance the stock URL job after reset");
+        listener.updatePlaybackMode(1, 1); queue.drain();
+        new JobPlayURL(log, jobPlayer, uri, false).start(execution);
+        check(modeRequests == 1 && urlRequests == 1, "different mode skipped negotiation");
+        listener.updatePlaybackMode(0, 2); queue.drain();
+        check(NativeEntrySource.jobMode(-1, content, uri, false) == -1, "invalid mode reused");
+        listener.updatePlaybackMode(0, 1); queue.drain();
+        check(NativeEntrySource.jobMode(-1, content, uri, false) == 0, "valid mode unavailable");
+        physical.set(controller, proxy(new Class[] {DSIMediaPlayer.class}));
+        check(NativeEntrySource.jobMode(-1, content, uri, false) == -1, "changed proxy reused mode");
+        physical.set(controller, target);
+        controller.setPlaybackMode(1);
+        check(NativeEntrySource.jobMode(-1, content, uri, false) == -1, "pending mode reused");
         listener.updatePlayPosition(8, 12003, 150001, 1);
         queue.drain();
         check((query & NativeEntrySource.FENCE_MASK) == NativeEntrySource.ID_TAG

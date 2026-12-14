@@ -109,7 +109,10 @@ posts one stock AudioManager.requestAudioFocus() on the TM dispatcher. PLAY
 waits up to 5.5 seconds for a physical grant from that provider. A call reported
 by GatedPhoneService blocks playback. A new source or revoked permission cancels
 the pending request. SEEK during startup waits for a seekable bound entry within
-the command deadline. Neither command reports an inferred position.
+the command deadline. A SEEK before PLAY replaces the prepared start offset,
+including zero. Its reply acknowledges the queued offset. A nonzero offset is
+submitted once after binding and reaching a seekable state. Position reports
+still require native observations.
 The lease requires a physical CarPlay focus grant, current Park and
 CPHB permission, and the same focus-provider instance. This prevents the
 receiver's internal decode operation from asking the phone to yield audio.
@@ -155,21 +158,18 @@ AudioFocusClient callback; focus_notification records the later ExternalEventsLi
 boolean before it dispatches the stock state-machine command. These are passive
 observations and preserve the original methods, arguments and routing.
 
-Mode diagnostics additionally report the stock current/normal/repeat cache at
-URL phase 3, the actual controller mode request, raw mode callbacks and numeric
-asyncException code/request type. Exception text is not copied. The stock cache
-uses -1 for unknown IDs; the lifecycle fixture exercises a known current mode
-with unknown normal mode, and verifies that stock JobPlayURL submits -1 and
-waits without setting the URL. A valid requested mode reaches setPlaybackURL
-only after the mode callback. This is a reproduced possible path, not proof
-that the saved car capture requested -1.
+On P5092, FilePlayerContent.activate installs its listener and resets the
+FilePlayer state. This can leave the current mode unknown (-1) even when a
+valid DSI mode notification preceded activation. The physical controller
+retains the last valid or initial mode with its proxy identity. Invalid
+notifications, new mode requests and service changes clear that observation.
 
-The owned bridge now waits before submitting a URL when the stock active slot
-supports playmodes but its normal ID is still the unknown sentinel -1. It reads
-the actual stock cache on the Media dispatcher. A later known ID admits the
-original JobPlayURL exactly once, including its original mode request/ACK.
-Sources without playmode support proceed normally. Waiting does not renew the
-existing startup deadline; missing mode data times out, and Park/proxy/session
-loss still closes the owner. It does not replace stale known IDs or pretend
-that native mode negotiation succeeded. Tests exercise the pinned SessionPlayer
-getter, real FilePlayerState, capability/no-capability cases and a delayed list.
+The Media dispatcher waits for the active slot and, on sources supporting
+playmodes, a known normal ID before submitting the URL. This wait shares the
+startup deadline. At phase 3, only an owned non-repeat JobPlayURL with the
+same URL object, controller, proxy and active session may use an observed
+mode matching the normal ID for an unknown current-mode read. The job then
+makes its stock comparison. Known modes, mismatches and missing observations
+keep the stock behavior. The bridge never writes the shared FilePlayer state
+or synthesizes a callback. Diagnostics include mode_validity, mode_restored,
+mode_request, mode_callback and numeric DSI errors.
