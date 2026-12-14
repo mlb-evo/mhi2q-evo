@@ -101,7 +101,7 @@ checks the Playback V2 event envelopes, typed correlation and UUIDs, CMTime,
 unknown property omission and new-scope metadata reset. USB socket tests also
 exercise deferred control/event requests through the actual transport.
 
-Stock Boardbook sessions retain AC201. CarPlay sessions observe IOS_MEDIA
+Stock Boardbook sessions retain AC201. CarPlay sessions identify IOS_MEDIA
 (AC162) without asking the Media audio manager to acquire it. The P5092
 AudioFocusClient callback additionally treats Media focus as logical CarPlay
 focus only for the exact leased client marked by the stock JobSessionOpen.
@@ -127,13 +127,13 @@ resume and both release calls for that client. The normal player stop, queue
 completion, next session and previous source restoration remain in place.
 AudibleStateSyncer now runs unmodified.
 
-The focus provider exposes AudioContext.getState(IOS_MEDIA) under the stock
-audio mutex. Only STARTED admits a URL or resumes the decoder. Route loss
-pauses the decoder and route recovery respects manual pause, calls and Park.
-The log events attach_borrowed, route_wait, route_started, route_pause and
-route_resume describe the decision. This does not redirect Cinemo PCM to the
-CarPlay device. Physical sound and AC162 availability during URL playback
-need a car run.
+The phone can close its Type 102 audio stream during the URL handoff or
+send subsequent items without opening another stream. The local decoder uses
+the active session, PLAY intent, Park, call status and the activated focus
+lease for URL submission and resume. AC162 state changes do not pause or
+resume this player. The attach_borrowed and url_start events precede the
+native entry fence. This change does not redirect Cinemo PCM. Physical sound
+still needs vehicle validation.
 
 Lease retirement replays the last physical focus callback on its own stock
 dispatcher. A newer event or provider generation cancels that replay. Replay

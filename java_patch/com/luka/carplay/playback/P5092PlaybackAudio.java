@@ -5,14 +5,13 @@ import de.audi.app.media.content.media.fileplayer.content.IFilePlayer;
 import de.audi.app.media.audio.IAudioManager;
 import de.esolutions.fw.util.commons.job.DispatcherBase;
 
-/** CarPlay retains physical ownership of AC162. FilePlayer only observes it. */
+/** CarPlay owns audio focus. URL playback can outlive the phone media stream. */
 public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership {
     public static final P5092PlaybackAudio INSTANCE = new P5092PlaybackAudio();
     // Pinned P5092 AudioFocusClient.run: terminal 0, TM apps 43/48; Media app 2.
     private static final int MAIN_TERMINAL = 0, MEDIA_APP = 2;
     private static final Object LOCK = new Object();
     public interface Replay {
-        boolean playbackMediaStarted();
         void playbackReplay();
         void playbackRequestFocus();
     }
@@ -85,7 +84,7 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
             value.owner = owner; value.permission = permission; value.client = focus.client;
             lease = value;
         }
-        Log.w("PlaybackAudio", "lease acquired physical=CarPlay route=162");
+        Log.w("PlaybackAudio", "lease acquired physical=CarPlay");
         return true;
     }
     public boolean current(Object owner) {
@@ -105,10 +104,10 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
             if (lease != value || value.revoked) return;
             value.activated = true;
         }
-        Log.w("PlaybackAudio", "native activation authorized route=162");
+        Log.w("PlaybackAudio", "native activation authorized source=CarPlay");
     }
     /** Marker remains available to delayed detach/close even after lease retirement. */
-    public interface Client { boolean carplayAudible(); }
+    public interface Client { boolean carplayMayPlay(); }
     public interface Wrapped { Object carplayRouteOwner(); }
 
     private static Client client(Object wrapper) {
@@ -122,30 +121,18 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
     }
     public static boolean audible(boolean stock, IFilePlayer player) {
         Client owner = client(player.getState().getActiveSession());
-        return owner == null ? stock : owner.carplayAudible();
+        return owner == null ? stock : owner.carplayMayPlay();
     }
     public static boolean canResume(Object wrapper) {
         Client owner = client(wrapper);
-        return owner != null && owner.carplayAudible();
+        return owner != null && owner.carplayMayPlay();
     }
-    /** AudioContext.getState reads the exact connection under the stock mutex.
-     * The generic MEDIA property is shared with other phone types. */
-    public static boolean iosMediaStarted(de.audi.app.terminalmode.audio.AudioContext context) {
-        return context != null && context.getState(de.audi.atip.audio.AudioConnection.IOS_MEDIA)
-            == de.audi.app.terminalmode.audio.AudioState.STARTED;
-    }
-    public static boolean mediaStarted(Object owner) {
-        Focus source;
-        Lease value;
+    /** Type 102 may end as the phone hands the URL to the local player. */
+    public static boolean ownsFocus(Object owner) {
         synchronized (LOCK) {
-            source = focus; value = lease;
-            if (value == null || value.owner != owner || !value.activated || value.revoked
-                    || source == null || !source.logical || source.client != value.client) return false;
+            return lease != null && lease.owner == owner && lease.activated && !lease.revoked
+                && focus != null && focus.logical && focus.client == lease.client;
         }
-        try {
-            if (!value.permission.allowed() || !source.callback.playbackMediaStarted()) return false;
-        } catch (RuntimeException unavailable) { return false; }
-        synchronized (LOCK) { return lease == value && !value.revoked && focus == source; }
     }
 
     /** The stock volume locks belong to a route opened by Media. */
@@ -196,7 +183,7 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
             next.app = app; next.physical = physical; next.logical = physical || shared;
             focus = next;
         }
-        if (shared) Log.w("PlaybackAudio", "focus shared physical=Media logical=CarPlay route=162");
+        if (shared) Log.w("PlaybackAudio", "focus shared physical=Media logical=CarPlay");
         return physical || shared;
     }
     public void end(Object owner) {

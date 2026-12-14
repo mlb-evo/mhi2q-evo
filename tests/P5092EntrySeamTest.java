@@ -22,7 +22,7 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
     MediaDSIPlayerControllerImpl controller;
     FilePlayerStateImpl modeState;
     int modeRequests, urlRequests, resumes;
-    boolean routeStarted;
+    boolean mayPlay;
     de.audi.app.media.source.MediaCapabilities modeCapabilities = de.audi.app.media.source.MediaCapabilities.EMPTY_CAPABILITIES;
     final DSIMediaPlayer target = (DSIMediaPlayer) proxy(new Class[] {DSIMediaPlayer.class});
     long query;
@@ -40,7 +40,7 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
     Object proxy(Class[] types) { return Proxy.newProxyInstance(getClass().getClassLoader(), types, this); }
     public Object invoke(Object proxy, Method method, Object[] args) {
         String name = method.getName();
-        if ("carplayAudible".equals(name)) return Boolean.valueOf(routeStarted);
+        if ("carplayMayPlay".equals(name)) return Boolean.valueOf(mayPlay);
         if ("resumeAudio".equals(name)) throw new AssertionError("borrowed resume touched Media audio");
         if ("resume".equals(name)) resumes++;
         if ("getState".equals(name)) return modeState;
@@ -154,8 +154,8 @@ public final class P5092EntrySeamTest implements InvocationHandler, P5092FilePla
         state.setActiveSession(owned);
         state.setPlaybackState(DSIMediaPlayer.PLAYBACKSTATE_PAUSED);
         resumeHandle.resume(); queue.drain();
-        check(resumes == 0 && pending.getRunningJob() == null, "inactive AC162 resumed");
-        routeStarted = true;
+        check(resumes == 0 && pending.getRunningJob() == null, "disallowed player resumed");
+        mayPlay = true;
         resumeHandle.resume(); queue.drain();
         check(resumes == 1 && pending.getRunningJob() instanceof JobResume, "owned resume did not enqueue JobResume");
         pending.abort(new Class[] {JobResume.class});

@@ -49,7 +49,7 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
     private final IFilePlayerState state = (IFilePlayerState) proxy(IFilePlayerState.class);
     private final ISourceSlot slot = (ISourceSlot) proxy(ISourceSlot.class);
     private final OnlinePlayerState online = new OnlinePlayerState();
-    private boolean borrowed, audible;
+    private boolean borrowed, mayPlay;
     private int connection = AudioConnection.UNDEFINED;
     private int audioState = AUDIO_IDLE;
     private int playback = DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY;
@@ -63,7 +63,7 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
 
     public Object invoke(Object proxy, Method method, Object[] args) {
         String name = method.getName();
-        if ("carplayAudible".equals(name)) return Boolean.valueOf(audible);
+        if ("carplayMayPlay".equals(name)) return Boolean.valueOf(mayPlay);
         if ("getState".equals(name)) return proxy instanceof IOnlinePlayer ? (Object) online : state;
         if ("getAudioManager".equals(name)) return audio;
         if ("getAudioState".equals(name)) return new AudioState(connection, audioState);
@@ -207,7 +207,7 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
             blocked.onResponsePlaybackURL();
             playback = DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY;
             blocked.onPlaybackStateChanged(); expect("pause ");
-            audible = true;
+            mayPlay = true;
             audioState = AUDIO_IDLE;
         }
         runUrl(player, queue);

@@ -1,5 +1,3 @@
-import de.audi.app.terminalmode.audio.AudioConnectionState;
-import de.audi.app.terminalmode.audio.AudioContext;
 import com.luka.carplay.playback.P5092PlaybackAudio;
 import com.luka.carplay.playback.P5092FilePlayer;
 import de.audi.app.media.content.media.fileplayer.JobSessionOpen;
@@ -37,7 +35,6 @@ public final class P5092PlaybackAudioTest implements P5092FilePlayer.Permission 
             return result = P5092PlaybackAudio.resolve(app == 43, 0, app, this, queue, source);
         }
         public void playbackRequestFocus() { throw new AssertionError("unexpected request"); }
-        public boolean playbackMediaStarted() { return true; }
         public void playbackReplay() { replays++; run(); }
     }
     Callback focus(int app) { Callback c = new Callback(app, client); c.run(); return c; }
@@ -184,17 +181,6 @@ public final class P5092PlaybackAudioTest implements P5092FilePlayer.Permission 
         field(manager, "audioFocusOnFront", inert(Class.forName("de.audi.atip.utils.reactive.properties.Property")));
         Class clientType = Class.forName("de.audi.app.terminalmode.audio.AudioManager$AudioFocusClient");
         Object rawClient = blank(clientType); field(rawClient, "this$0", manager);
-        Class notifier = Class.forName("de.audi.app.terminalmode.audio.IAudioContextStateNotifier");
-        AudioContext context = (AudioContext) AudioContext.class.getConstructors()[0].newInstance(new Object[] {inert(notifier), LOG});
-        field(manager, "activeAudioContext", context);
-        P5092PlaybackAudio.Replay route = (P5092PlaybackAudio.Replay)rawFocus(rawClient, 48);
-        check(!route.playbackMediaStarted(), "missing AC162 accepted");
-        context.setAudioConnectionState(new AudioConnectionState(156, de.audi.app.terminalmode.audio.AudioState.STARTED));
-        check(!route.playbackMediaStarted(), "other phone route accepted");
-        context.setAudioConnectionState(new AudioConnectionState(162, de.audi.app.terminalmode.audio.AudioState.STARTED));
-        check(route.playbackMediaStarted(), "AC162 start missing");
-        context.setAudioConnectionState(new AudioConnectionState(162, de.audi.app.terminalmode.audio.AudioState.PAUSED));
-        check(!route.playbackMediaStarted(), "paused AC162 accepted");
         Object owner = new Object();
         Class focusManager = Class.forName("de.audi.atip.audio.IAudioFocusManager");
         field(manager, "audioFocusManager", proxy(focusManager, new InvocationHandler() {
@@ -233,6 +219,6 @@ public final class P5092PlaybackAudioTest implements P5092FilePlayer.Permission 
         P5092PlaybackAudioTest test = new P5092PlaybackAudioTest();
         test.run(); test.runStockCallback();
         test.routeStates();
-        System.out.println("Playback audio: real stock activation, AC162 observation, foreign client/radio/Park/provider preemption and ordered focus replay PASS");
+        System.out.println("Playback audio: real stock activation, independent URL playback, foreign client/radio/Park/provider preemption and ordered focus replay PASS");
     }
 }

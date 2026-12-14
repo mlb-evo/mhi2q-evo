@@ -47,7 +47,6 @@ public final class PlaybackEndpointFixture implements InvocationHandler {
     boolean focus(final int app) {
         P5092PlaybackAudio.Replay callback = new P5092PlaybackAudio.Replay() {
             public void playbackRequestFocus() { focus(43); }
-            public boolean playbackMediaStarted() { return true; }
             public void playbackReplay() { focus(app); }
         };
         return P5092PlaybackAudio.resolve(app == 43, 0, app, callback, owner, focusClient);

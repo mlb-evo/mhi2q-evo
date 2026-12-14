@@ -266,16 +266,6 @@ public final class PatchFilePlayerEntry implements Opcodes {
             after.add(new JumpInsnNode(IFEQ, done)); after.add(new InsnNode(RETURN)); after.add(done);
             run.instructions.insert(call(run, "enqueue"), after);
         } else if (FOCUS.equals(cls.name)) {
-            MethodNode media = getter(cls, "playbackMediaStarted", "Z");
-            media.instructions.add(new FieldInsnNode(GETFIELD, FOCUS, "this$1", "L" + FOCUS_CLIENT + ";"));
-            media.instructions.add(new MethodInsnNode(INVOKESTATIC, FOCUS_CLIENT, "access$2200",
-                "(L" + FOCUS_CLIENT + ";)L" + AUDIO_MANAGER + ";", false));
-            String context = "Lde/audi/app/terminalmode/audio/AudioContext;";
-            media.instructions.add(new MethodInsnNode(INVOKESTATIC, AUDIO_MANAGER, "access$1700",
-                "(L" + AUDIO_MANAGER + ";)" + context, false));
-            media.instructions.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER,
-                "iosMediaStarted", "(" + context + ")Z", false));
-            media.instructions.add(new InsnNode(IRETURN));
             cls.interfaces.add(AUDIO_HELPER + "$Replay");
             MethodNode replay = new MethodNode(ACC_PUBLIC | ACC_SYNTHETIC, "playbackReplay", "()V", null, null);
             replay.instructions.add(new VarInsnNode(ALOAD, 0));

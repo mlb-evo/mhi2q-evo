@@ -98,9 +98,7 @@ public final class PlaybackEndpointTest {
             "resume without binding/display lost fresh deadline");
     }
     void borrowedRoute() throws Exception {
-        final boolean[] started = new boolean[1];
         P5092PlaybackAudio.Replay callback = new P5092PlaybackAudio.Replay() {
-            public boolean playbackMediaStarted() { return started[0]; }
             public void playbackReplay() { throw new AssertionError("unexpected replay"); }
             public void playbackRequestFocus() { throw new AssertionError("unexpected request"); }
         };
@@ -109,26 +107,24 @@ public final class PlaybackEndpointTest {
         send(PlaybackWire.PREPARE, P5092VideoDisplayTest.URL);
         send(PlaybackWire.PLAY, null);
         check(nativeIO.client.getAudioConnection() == 162, "wrong CarPlay audio connection");
-        P5092PlaybackAudio.activating(nativeIO.client);
         nativeIO.client.updateVideoContext(25);
         nativeIO.client.onActive(nativeIO.player);
         tick(100);
-        check(nativeIO.plays == 0, "started without AC162");
-        started[0] = true; tick(200);
-        check(nativeIO.plays == 1, "did not start on AC162");
+        check(nativeIO.plays == 0, "started before owned activation");
+        P5092PlaybackAudio.activating(nativeIO.client);
+        tick(200);
+        check(nativeIO.plays == 1, "URL blocked without a phone media stream");
         nativeIO.client.updateState(IMediaPlayerSession.STATE_PLAYING);
-        nativeIO.bind(); tick(300);
-        started[0] = false; tick(400); tick(500);
-        check(nativeIO.pauses == 1, "missing or repeated pause on route loss");
-        started[0] = true; tick(550);
-        nativeIO.client.updateState(IMediaPlayerSession.STATE_PAUSED);
-        tick(600); tick(700);
-        check(nativeIO.resumes == 1, "missing or repeated resume");
-        nativeIO.client.updateState(IMediaPlayerSession.STATE_PLAYING);
+        nativeIO.bind(); tick(300); tick(400);
+        check(nativeIO.pauses == 0 && nativeIO.current == 25, "missing AC162 paused the local player");
         send(PlaybackWire.PAUSE, null);
         nativeIO.client.updateState(IMediaPlayerSession.STATE_PAUSED);
-        started[0] = false; tick(800); started[0] = true; tick(900);
-        check(nativeIO.resumes == 1, "route overrode user pause");
+        tick(500); tick(600);
+        check(nativeIO.pauses == 1 && nativeIO.resumes == 0, "manual pause lost");
+        send(PlaybackWire.PLAY, null);
+        nativeIO.client.updateState(IMediaPlayerSession.STATE_PLAYING);
+        tick(800);
+        check(nativeIO.resumes == 1 && nativeIO.plays == 1, "resume reopened or required AC162");
         peer.call = true; tick(1000);
         check(nativeIO.closes == 1, "call did not close player");
         nativeIO.closeNative();
@@ -138,7 +134,6 @@ public final class PlaybackEndpointTest {
         final int[] requests = new int[1];
         Object provider = new Object();
         P5092PlaybackAudio.Replay callback = new P5092PlaybackAudio.Replay() {
-            public boolean playbackMediaStarted() { return true; }
             public void playbackReplay() { throw new AssertionError("unexpected replay"); }
             public void playbackRequestFocus() { requests[0]++; }
         };
