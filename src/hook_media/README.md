@@ -30,8 +30,11 @@ lookup the active event pointer, kind, client and full request ID must match.
 Leaving the event active blocks the next queue dispatch, including mode setup.
 The bounded cache lasts for the
 process lifetime; there is no attempt to call firmware destructors during loader
-teardown. Startup diagnostics use the async logger and are drained before the
-constructor returns. The first constructor writes `/tmp/carplay_media_hook.log`
+teardown. Rejected installations and stderr fallbacks drain the async logger
+before the constructor returns. With a private file, an installed hook keeps
+the logger until process shutdown. It reports at most 32 captured Cinemo play
+calls with sequence, start flag and non-null submission result. The result at
+0x268bc8 indicates command submission only. It cannot confirm decoding. The first constructor writes `/tmp/carplay_media_hook.log`
 with exclusive creation (stderr fallback); host and M.I.B. collection include
 this report. It records process/file/code/vtable gate failures without URLs. IDs and URLs are not logged.
 

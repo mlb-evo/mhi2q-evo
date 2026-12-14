@@ -107,7 +107,7 @@ def emulate(media_path, preload_path):
 
         held, allocations, observed, originals = [False], {}, [], []
 
-        released, modes = [], []
+        released, modes, submissions, drains = [], [], [], []
         queue, mode_event = pool + 0x5000, pool + 0x5100
 
         def guard(uc, address, size, unused):
@@ -123,7 +123,14 @@ def emulate(media_path, preload_path):
                 expected = 2 if mode in ('log-unavailable', 'log-setter-failed') else 40
                 if a != expected:
                     raise ValueError('Wrong constructor log sink')
-            elif address in [base + syms[n] for n in ('cp_log_stop', 'cp_log_puts', 'cp_log_printf')]:
+            elif address == base + syms['cp_log_stop']:
+                drains.append(True)
+            elif address == base + syms['cp_log_printf']:
+                if 'cinemo_play' in cstring(a):
+                    if drains or held[0]:
+                        raise ValueError('Submission logged under lock or after shutdown')
+                    submissions.append((b, c, uc.reg_read(UC_ARM_REG_R3)))
+            elif address == base + syms['cp_log_puts']:
                 pass
             elif name == 'open':
                 if cstring(a) != '/tmp/carplay_media_hook.log':
@@ -252,6 +259,8 @@ def emulate(media_path, preload_path):
         before = [word(slot) for slot in slots]
         call(base + syms['initialize'])
         after = [word(slot) for slot in slots]
+        if len(drains) != int(mode != 'accepted'):
+            raise ValueError('Unexpected constructor log lifetime')
         if mode not in ('accepted', 'log-unavailable', 'log-setter-failed'):
             if before != after:
                 raise ValueError('Rejected image was partially patched')
@@ -364,6 +373,9 @@ def emulate(media_path, preload_path):
             if word(source + 0x384) != other or observed:
                 raise ValueError('Stale lookup disturbed unrelated request')
         reports.append('private-ticket-id-url-echo-replay-and-string-release')
+        call(base + syms['shutdown_report'])
+        if len(drains) != 1 or submissions != ([(1, 1, 1), (2, 1, 1)] if mode == 'accepted' else []):
+            raise ValueError('Wrong Cinemo submission flags or log shutdown')
     return {'status': 'PASS', 'preload_sha256': preload.sha256, 'cases': reports,
             'executed': 'compiled preload constructor/hot paths plus stock wrapper, queue, DSI dispatch/reply and completion',
             'doubles': 'file identity result, libc/locks/logger, native string operations and DSI listener, timer, diagnostics and event release',

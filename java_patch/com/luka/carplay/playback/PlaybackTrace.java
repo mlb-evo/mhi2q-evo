@@ -9,6 +9,16 @@ public final class PlaybackTrace {
     private static long sequence;
     private static final int URL_PLAYER_STOPPED = 3;
     private PlaybackTrace() {}
+    /** Format hints only. Do not copy the path, query, credentials or host into logs. */
+    public static void source(Object owner, String url) {
+        int end = url.length();
+        int query = url.indexOf('?'), fragment = url.indexOf('#');
+        if (query >= 0) end = query;
+        if (fragment >= 0 && fragment < end) end = fragment;
+        event(owner, "url_https", url.startsWith("https://") ? 1 : 0);
+        event(owner, "url_ipv6_literal", url.startsWith("http://[") || url.startsWith("https://[") ? 1 : 0);
+        event(owner, "url_hls_suffix", url.regionMatches(true, end - 5, ".m3u8", 0, 5) ? 1 : 0);
+    }
     public static void urlPhase(Object job, IFilePlayer player, int phase) {
         event(job, "url_phase", phase);
         if (phase == URL_PLAYER_STOPPED) {

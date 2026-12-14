@@ -160,6 +160,26 @@ public final class PatchFilePlayerEntry implements Opcodes {
             }
             if (reads != 1) throw new IllegalArgumentException("Unreviewed mode read");
             MethodNode playback = method(cls, "onPlaybackStateChanged", "()V");
+            method(cls, "onPlayerError", "(I)V").instructions.insert(trace("url_player_error", true));
+            // The READY branch starts with aload_0; setVideoScaling(). Preserve
+            // both stock paths unless a newer terminal callback is queued.
+            AbstractInsnNode ready = call(playback, "setVideoScaling").getPrevious();
+            if (ready.getOpcode() != ALOAD || ((VarInsnNode) ready).var != 0)
+                throw new IllegalArgumentException("Unreviewed READY branch");
+            InsnList guard = player(URL_JOB);
+            guard.add(new VarInsnNode(ALOAD, 0));
+            guard.add(new FieldInsnNode(GETFIELD, URL_JOB, "url", "Ljava/lang/String;"));
+            guard.add(new VarInsnNode(ALOAD, 0));
+            guard.add(new FieldInsnNode(GETFIELD, URL_JOB, "repeat", "Z"));
+            guard.add(new MethodInsnNode(INVOKESTATIC, HELPER, "staleReady",
+                "(Ljava/lang/Object;Ljava/lang/String;Z)Z", false));
+            LabelNode proceed = new LabelNode();
+            guard.add(new JumpInsnNode(IFEQ, proceed));
+            guard.add(new InsnNode(RETURN));
+            guard.add(proceed);
+            guard.add(trace("url_ready", false));
+            playback.instructions.insertBefore(ready, guard);
+            playback.instructions.insertBefore(call(playback, "resume"), trace("url_resume", false));
             InsnList audible = player(URL_JOB);
             audible.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "audible", "(Z" + PLAYER + ")Z", false));
             playback.instructions.insert(call(playback, "isAudible"), audible);
@@ -444,6 +464,21 @@ public final class PatchFilePlayerEntry implements Opcodes {
                 "carplayCancelURL", "(Ljava/lang/Object;)V", false));
             cancel.instructions.add(new InsnNode(RETURN));
         } else {
+            InsnList incoming = new InsnList();
+            incoming.add(new VarInsnNode(ALOAD, 0));
+            incoming.add(new FieldInsnNode(GETFIELD, LISTENER, "controller", "L" + CONTROLLER + ";"));
+            incoming.add(new VarInsnNode(ILOAD, 1));
+            incoming.add(new VarInsnNode(ILOAD, 2));
+            incoming.add(new MethodInsnNode(INVOKESTATIC, HELPER, "playbackState",
+                "(L" + HELPER + "$Target;II)V", false));
+            method(cls, "updatePlaybackState", "(II)V").instructions.insert(incoming);
+            InsnList url = new InsnList();
+            url.add(new VarInsnNode(ALOAD, 0));
+            url.add(new FieldInsnNode(GETFIELD, LISTENER, "controller", "L" + CONTROLLER + ";"));
+            url.add(new VarInsnNode(ALOAD, 1));
+            url.add(new MethodInsnNode(INVOKESTATIC, HELPER, "urlResponse",
+                "(L" + HELPER + "$Target;Ljava/lang/String;)V", false));
+            method(cls, "responseSetPlaybackURL", "(Ljava/lang/String;)V").instructions.insert(url);
             InsnList observe = trace("mode_callback", true);
             observe.add(new VarInsnNode(ALOAD, 0));
             observe.add(new FieldInsnNode(GETFIELD, LISTENER, "controller", "L" + CONTROLLER + ";"));

@@ -57,6 +57,9 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         boolean active = true, fenceReady, submitted, paused, modeWaiting, lookupPending, idConfirmed, bound;
         Object timeout;
         volatile boolean ingressFailed;
+        // DSI callbacks arrive before the Media dispatcher processes them.
+        boolean urlAcknowledged, readySeen;
+        volatile boolean readySuperseded;
         long fence, entry;
         int positionMs, durationMs;
         boolean positionQueued;
@@ -188,6 +191,7 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
                 armTimeout();
                 // Publish submission and the fence together to raw DSI ingress.
                 synchronized (owners) { submitted = true; }
+                PlaybackTrace.source(controller, url);
                 trace("url_submit");
                 player.play(url, false);
                 trace("url_submitted");
@@ -308,16 +312,62 @@ public final class NativeEntrySource implements P5092FilePlayer.EntrySource {
         return new Mode(proxy, id);
     }
 
-    /** Only substitute a missing read inside our exact non-repeat JobPlayURL. */
-    public static int jobMode(int current, Object player, String url, boolean repeat) {
-        if (current != UNKNOWN_MODE || repeat || !(player instanceof Content)) return current;
+    /** Observe only this request's response window. Never retain the returned URL. */
+    public static void urlResponse(Target controller, String returned) {
+        Request r = snapshot(controller);
+        if (r == null || controller.carplayTarget() != r.target) return;
+        synchronized (owners) {
+            if (!r.active || !r.submitted) return;
+            r.urlAcknowledged = true;
+        }
+        PlaybackTrace.event(controller, "url_response_match",
+            returned == null || returned.length() == 0 ? -1 : r.url.equals(returned) ? 1 : 0);
+    }
+
+    public static void playbackState(Target controller, int state, int validity) {
+        Request r = snapshot(controller);
+        if (r == null || controller.carplayTarget() != r.target) return;
+        synchronized (owners) {
+            if (!r.active || !r.submitted) return;
+            if (r.urlAcknowledged && validity == VALIDITY_VALID) {
+                if (state == DSIMediaPlayer.PLAYBACKSTATE_STOPPED_WITH_ERROR) {
+                    if (r.readySeen) r.readySuperseded = true;
+                } else {
+                    r.readySuperseded = false;
+                    r.readySeen = state == DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY;
+                }
+            }
+        }
+        PlaybackTrace.event(controller, "dsi_state", state);
+        PlaybackTrace.event(controller, "dsi_state_validity", validity);
+    }
+
+    private static Request ownedJob(Object player, String url, boolean repeat) {
+        if (repeat || !(player instanceof Content)) return null;
         Object controller = ((Content) player).carplayController();
-        if (!(controller instanceof Target)) return current;
+        if (!(controller instanceof Target)) return null;
         Request r = snapshot(controller);
         if (r == null || r.url != url || !r.dispatcher.isDispatchThread() || !r.active
                 || !r.submitted || r.ingressFailed || !r.handle.carplayActive()
                 || r.handle.carplayController() != controller || r.handle.carplayTarget() != r.target
-                || !r.listener.mayPlay()) return current;
+                || !r.listener.mayPlay()) return null;
+        return r;
+    }
+
+    /** Leave the job waiting for the stock error callback already in the queue. */
+    public static boolean staleReady(Object player, String url, boolean repeat) {
+        Request r = ownedJob(player, url, repeat);
+        if (r == null || !r.readySuperseded) return false;
+        PlaybackTrace.event(r.controller, "url_stale_ready", 1);
+        return true;
+    }
+
+    /** Only substitute a missing read inside our exact non-repeat JobPlayURL. */
+    public static int jobMode(int current, Object player, String url, boolean repeat) {
+        if (current != UNKNOWN_MODE) return current;
+        Request r = ownedJob(player, url, repeat);
+        if (r == null) return current;
+        Object controller = r.controller;
         Mode mode = (Mode) ((Target) controller).carplayMode();
         if (mode == null || mode.proxy != r.target || mode.id !=
                 ((de.audi.app.media.content.media.fileplayer.content.IFilePlayer)player).getState().getNormalPlayMode())

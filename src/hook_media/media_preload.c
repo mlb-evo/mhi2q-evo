@@ -23,6 +23,8 @@ enum {
     FP_COMPLETE_REQUEST = 0x33145c
 };
 static struct fp_entry_lookup lookup;
+static int report_fd = -1;
+static unsigned play_reports;
 static pthread_mutex_t lookup_mutex = PTHREAD_MUTEX_INITIALIZER;
 struct reply_snapshot {
     void *bus;
@@ -56,11 +58,23 @@ static const struct fp_lookup_ops ops = {
 static uint32_t play(void *implementation, const void *descriptor, int start) {
     uint32_t (*original)(void *, const void *, int) =
         (uint32_t(*)(void *, const void *, int))FP_IMPL_PLAY;
+    unsigned report = 0;
+    uint32_t result;
     if (pthread_mutex_lock(&lookup_mutex) == 0) {
-        fp_p5092_capture(&lookup, &ops, implementation, descriptor);
+        if (fp_p5092_capture(&lookup, &ops, implementation, descriptor) && report_fd >= 0 &&
+            play_reports < 32) {
+            report = ++play_reports;
+        }
         pthread_mutex_unlock(&lookup_mutex);
     }
-    return original(implementation, descriptor, start);
+    result = original(implementation, descriptor, start);
+    /* 0x268bc8 returns a pointer on submission, never log its address.
+     * This observes the command queue only, not a decoded frame. */
+    if (report) {
+        cp_log_printf("[media-entry] cinemo_play seq=%u start=%u submitted=%u\n", report,
+                      start != 0, result != 0);
+    }
+    return result;
 }
 static void reply_fully_qualified_name(const void *state, int client) {
     struct reply_snapshot reply = {0};
@@ -166,9 +180,21 @@ __attribute__((constructor)) static void initialize(void) {
     }
     __sync_synchronize();
     cp_log_puts("[media-entry] vtable hook installed; live operation unvalidated");
+    if (log_fd >= 0) {
+        report_fd = log_fd;
+        return;
+    }
 done:
     cp_log_stop();
     if (log_fd >= 0) {
         close(log_fd);
+    }
+}
+
+__attribute__((destructor)) static void shutdown_report(void) {
+    if (report_fd >= 0) {
+        cp_log_stop();
+        close(report_fd);
+        report_fd = -1;
     }
 }
