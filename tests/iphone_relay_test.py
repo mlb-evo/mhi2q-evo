@@ -29,7 +29,13 @@ with tempfile.TemporaryDirectory() as temp:
     send('item', {'type': 'insertPlayQueueItem', 'item': {'uuid': uuid, 'Content-Location': origin}})
     send('seek', {'type': 'seek', 'kind': 'request', 'messageID': 'position',
                   'time': {'value': 2, 'timescale': 1}})
-    master = b'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000\nlevels/a.m3u8\n'
+    master = (b'#EXTM3U\n'
+              b'#EXT-X-STREAM-INF:BANDWIDTH=200000,CODECS="hvc1.1.6.L93.B0,mp4a.40.2"\nhevc.m3u8\n'
+              b'#EXT-X-STREAM-INF:BANDWIDTH=100000,CODECS="avc1.4d401f,mp4a.40.2"\nlevels/a.m3u8\n'
+              b'#EXT-X-STREAM-INF:BANDWIDTH=40000,CODECS="mp4a.40.2"\naudio.m3u8\n')
+    unknown_codecs = len(sys.argv) > 2
+    if unknown_codecs:
+        master = master.replace(b'avc1.4d401f', b'unknown')
     variant = b'#EXTM3U\r\n#EXT-X-MAP:URI="init.mp4"\r\n#EXTINF:4,\r\n../part.ts?seq=5\r\n'
     segment = bytes(range(256)) * 1024
     for i, data in enumerate([master, variant, b'initial', segment], 1):
@@ -55,7 +61,13 @@ with tempfile.TemporaryDirectory() as temp:
 
         url = proc.stdout.readline().strip()
         first = get(url, origin, 1).decode().splitlines()
-        second = get(first[-1], 'https://example.invalid/video/levels/a.m3u8', 2).decode().splitlines()
+        if unknown_codecs:
+            assert len(first) == 7 and 'unknown' in first[3]
+            variant_url = first[4]
+        else:
+            assert len(first) == 3 and 'avc1.4d401f' in first[1]
+            variant_url = first[-1]
+        second = get(variant_url, 'https://example.invalid/video/levels/a.m3u8', 2).decode().splitlines()
         assert get(second[1].split('"')[1], 'https://example.invalid/video/levels/init.mp4', 3) == b'initial'
         assert get(second[-1], 'https://example.invalid/video/part.ts?seq=5', 4, True) == segment[7:18]
         assert proc.wait(timeout=4) == 0

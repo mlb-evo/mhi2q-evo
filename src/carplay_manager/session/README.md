@@ -190,7 +190,10 @@ Other items retain direct playback. The loopback server accepts GET and HEAD
 on indexed paths only. It rewrites nested playlists and quoted URI attributes,
 follows up to five HTTP redirects via the phone and serves single byte ranges
 from complete resources. It rejects encrypted playlists and does not request
-content keys. No remote URL or resource body is copied into diagnostic logs.
+content keys. When a master playlist declares AVC and AAC together, the relay
+keeps those video variants and their rendition declarations. It preserves the
+variant list when no AVC/AAC pair is declared. Logs show playlist structure
+and signatures of received MPEG-TS or MP4 resources without URLs or bodies.
 
 The shared USB/WLAN event path sends `unhandledURL` with the original typed
 item UUID and a new FCUP request ID. Only a response for the outstanding ID
