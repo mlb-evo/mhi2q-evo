@@ -53,12 +53,23 @@ struct cp_channel {
     int fd;
     unsigned encrypted, secure_pending;
     struct ap_record_cipher cipher;
+    /* Optional bounded spill for negotiated Playback V2 resource replies. */
+    unsigned allow_resources;
+    unsigned char *resource;
+    size_t resource_capacity;
     size_t input_n, sealed_n, tx_n, tx_at;
     unsigned char input[CP_CHANNEL_INPUT_BYTES], sealed[CP_CHANNEL_SEALED_BYTES],
         tx[CP_CHANNEL_TX_BYTES];
     struct cp_channel_diagnostic diagnostic;
 };
-/* Wipes buffers, keys and diagnostics; fd becomes -1 (not closed). */
+static inline unsigned char *cp_channel_data(struct cp_channel *c) {
+    return c->resource ? c->resource : c->input;
+}
+static inline size_t cp_channel_capacity(const struct cp_channel *c) {
+    return c->resource ? c->resource_capacity : sizeof(c->input);
+}
+/* Zero-initialize before first use. Releases spill storage and wipes buffers, keys and diagnostics;
+ * fd becomes -1 (not closed). */
 void cp_channel_clear(struct cp_channel *);
 /* Starts the record layer. Output queued from now on is sealed; input after
  * the request being handled (or all input, if none is buffered) is opened. */

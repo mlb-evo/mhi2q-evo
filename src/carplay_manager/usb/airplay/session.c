@@ -775,6 +775,7 @@ int usb_airplay_session_tick(struct usb_airplay_session *s, struct usb_airplay_c
         return event_failure(s, in == CP_IO_ERROR ? "read" : "peer_eof", error);
     }
     struct ap_http_request q;
+    s->event.allow_resources = s->core.playback.negotiated;
     enum cp_channel_input parsed;
     while ((parsed = cp_channel_next(&s->event, &q)) == CP_CHANNEL_REQUEST) {
         /* As on WLAN, the event channel acknowledges everything but
@@ -790,7 +791,7 @@ int usb_airplay_session_tick(struct usb_airplay_session *s, struct usb_airplay_c
                                                      .player = &player,
                                                      .playback_closed = playback_closed};
         if (!cp_session_event_request(&s->core, &s->event, &request_port, &q,
-                                      s->event.input + q.head)) {
+                                      cp_channel_data(&s->event) + q.head)) {
             return event_failure(s, "dispatch", q.response);
         }
         cp_channel_consume(&s->event, &q);

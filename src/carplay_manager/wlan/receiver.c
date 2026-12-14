@@ -1627,12 +1627,13 @@ static int application_tick(struct receiver *r) {
 static int process_input(struct receiver *r, struct cp_channel *c) {
     struct ap_http_request q;
     enum cp_channel_input rc = CP_CHANNEL_INCOMPLETE;
+    c->allow_resources = r->core.playback.negotiated;
     while ((!cp_session_closing(&r->core.lifetime) || c == &r->event) &&
            !(r->playback_pending && c == r->playback_channel) &&
            !(c == &r->control && (r->sap_pending || r->buffered.pending || r->core.setup.active)) &&
            (rc = cp_channel_next(c, &q)) == CP_CHANNEL_REQUEST) {
         channel_history_add(c, &q, q.response ? "peer_response" : "request", 0, q.body, 0);
-        if (!handle(r, c, &q, c->input + q.head)) {
+        if (!handle(r, c, &q, cp_channel_data(c) + q.head)) {
             return RX_FAIL("validation_or_state");
         }
         /* Only a complete handled control request advances establishment.

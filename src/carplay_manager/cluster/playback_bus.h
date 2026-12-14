@@ -10,7 +10,12 @@ struct playback_bus {
     uint64_t scope, serial, pending, key, stream, deadline, heartbeat;
     uint64_t pending_stream, item_serial;
     unsigned events[PLAYBACK_EVENT_QUEUE], event_count, terminal;
-    unsigned char event_body[AP_PLAYBACK_REPLY_BYTES];
+    struct iphone_relay *relay;
+    uint64_t relay_seek, relay_deadline;
+    struct ap_playback_reply seek_response;
+    size_t seek_size, info_size;
+    unsigned char seek_body[AP_PLAYBACK_REPLY_BYTES], info_body[AP_PLAYBACK_REPLY_BYTES];
+    unsigned char event_body[CPP_URL_LIMIT + AP_PLAYBACK_REPLY_BYTES];
     unsigned operation;
     unsigned connection, ready, allowed, opening, status, done, failed;
     struct ap_playback_reply response;

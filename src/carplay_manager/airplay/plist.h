@@ -40,6 +40,7 @@ struct bp_view {
     size_t n, table;
     unsigned count, root, ref_size, off_size;
 };
+int bp_open_resource(struct bp_view *, const unsigned char *, size_t);
 int bp_open(struct bp_view *, const unsigned char *, size_t);
 int bp_dict_valid(const struct bp_view *, unsigned);
 /* Validated object metadata; count means payload bytes or container entries. */
@@ -71,7 +72,7 @@ int bp_int(struct bp_writer *, uint64_t);
 int bp_real(struct bp_writer *, double);
 int bp_text(struct bp_writer *, const char *);
 /* Copy a bounded scalar without changing its type or integer sign/width.
- * Containers, data and dates are deliberately unsupported. */
+ * Binary item UUIDs retain their data type. Containers and dates are unsupported. */
 int bp_copy_scalar(struct bp_writer *, const struct bp_view *, unsigned object);
 int bp_data(struct bp_writer *, const void *, size_t);
 int bp_array(struct bp_writer *, const unsigned *, unsigned);

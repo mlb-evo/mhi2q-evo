@@ -184,3 +184,27 @@ int ap_playback_event_encode(unsigned event, const struct ap_playback_scalar *uu
     return root >= 0 && bp_finish(&w, (unsigned)root, &inner_n) &&
            envelope(&w, inner_n, out, cap, size);
 }
+
+int ap_playback_load_encode(const struct ap_playback_scalar *uuid, uint64_t id, const char *url,
+                            unsigned char *out, size_t cap, size_t *size) {
+    struct bp_writer w;
+    bp_init(&w);
+    unsigned keys[] = {bp_text(&w, "FCUP_Response_URL"),
+                       bp_text(&w, "FCUP_Response_IsContentKeyRequest"),
+                       bp_text(&w, "FCUP_Response_RequestID")};
+    unsigned vals[] = {bp_text(&w, url), bp_bool(&w, 0), bp_int(&w, id)};
+    int request = bp_object(&w, keys, vals, 3);
+    unsigned uk = bp_text(&w, AP_PLAYBACK_FIELD_ITEM_UUID);
+    int value = scalar(&w, uuid);
+    if (value < 0 || request < 0) {
+        return 0;
+    }
+    unsigned uv = value;
+    unsigned k[] = {bp_text(&w, AP_PLAYBACK_FIELD_TYPE), bp_text(&w, AP_PLAYBACK_KIND),
+                    bp_text(&w, AP_PLAYBACK_REQUEST), bp_text(&w, AP_PLAYBACK_FIELD_ITEM)};
+    unsigned v[] = {bp_text(&w, AP_PLAYBACK_UNHANDLED_URL), bp_text(&w, AP_PLAYBACK_REQUEST),
+                    (unsigned)request, bp_object(&w, &uk, &uv, 1)};
+    int root = bp_object(&w, k, v, 4);
+    size_t n;
+    return root >= 0 && bp_finish(&w, root, &n) && envelope(&w, n, out, cap, size);
+}

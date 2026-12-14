@@ -1,4 +1,5 @@
 #include "playback_bus.h"
+#include "iphone_relay.h"
 #include "../airplay/http.h"
 #include "../../common/async_log.h"
 #include <limits.h>
@@ -50,11 +51,30 @@ static int send_frame(struct playback_bus *p, unsigned op, unsigned value,
     }
     return cluster_bus_signal(p->bus, CPHB_EVT_PLAYBACK, frame, CPP_REQUEST_BYTES + n);
 }
+static void end_relay(struct playback_bus *p) {
+    iphone_close(&p->relay);
+    p->relay_seek = 0;
+    p->seek_size = p->info_size = 0;
+}
 static void ack(void *context, const unsigned char *frame) {
     struct playback_bus *p = context;
     unsigned status = get32(frame + CPP_STATUS_OFFSET);
     if (get64(frame) == p->scope && get64(frame + CPP_SERIAL_OFFSET) == 0 && status != CPP_OK) {
         p->failed = 1;
+        return;
+    }
+    if (p->relay_seek && get64(frame) == p->scope &&
+        get64(frame + CPP_SERIAL_OFFSET) == p->relay_seek) {
+        p->relay_seek = 0;
+        if (status == CPP_OK && playback_bus_allowed(p) && !p->terminal) {
+            if (!ap_playback_reply_encode(&p->seek_response, &p->uuid, &p->state, p->seek_body,
+                                          sizeof(p->seek_body), &p->seek_size)) {
+                p->failed = 1;
+            }
+        } else if (!p->terminal) {
+            cp_log_puts("iphone_relay seek_failed=1");
+            p->failed = 1;
+        }
         return;
     }
     if (!p->pending || get64(frame) != p->scope || get64(frame + CPP_SERIAL_OFFSET) != p->pending ||
@@ -83,6 +103,9 @@ static void ack(void *context, const unsigned char *frame) {
                 : status == CPP_INVALID   ? AP_HTTP_RESPONSE_BAD_REQUEST
                 : status == CPP_FORBIDDEN ? AP_HTTP_RESPONSE_FORBIDDEN
                                           : AP_HTTP_RESPONSE_UNAVAILABLE;
+    if (status != CPP_OK && p->operation == CPP_PREPARE) {
+        end_relay(p);
+    }
     if (status == CPP_OK && p->operation == CPP_PREPARE && !p->opening) {
         p->stream = p->pending_stream;
         p->uuid = p->pending_uuid;
@@ -122,6 +145,7 @@ static void event(void *context, const unsigned char *frame) {
         p->failed = 1;
     }
     if (wire == AP_PLAYBACK_NOTIFY_ERROR) {
+        end_relay(p);
         p->terminal = 1;
         p->event_count = 0; /* A terminal failure supersedes undelivered states. */
     }
@@ -147,6 +171,24 @@ size_t playback_bus_take_event(struct playback_bus *p, const unsigned char **bod
         *stream = p->stream;
         return n;
     }
+    if (p->relay && playback_bus_allowed(p) && !p->terminal && p->item_serial &&
+        !(p->pending && p->operation == CPP_PREPARE && !p->done)) {
+        *stream = p->stream;
+        if (p->seek_size) {
+            size_t n = p->seek_size;
+            p->seek_size = 0;
+            *body = p->seek_body;
+            return n;
+        }
+        if (p->info_size) {
+            size_t n = p->info_size;
+            p->info_size = 0;
+            *body = p->info_body;
+            return n;
+        }
+        *body = p->event_body;
+        return iphone_request(p->relay, &p->uuid, p->event_body, sizeof(p->event_body));
+    }
     return 0;
 }
 void playback_bus_init(struct playback_bus *p, struct cluster_bus *b) {
@@ -157,6 +199,7 @@ void playback_bus_init(struct playback_bus *p, struct cluster_bus *b) {
     b->playback_event = event;
 }
 void playback_bus_reset(struct playback_bus *p) {
+    end_relay(p);
     struct cluster_bus *b = p->bus;
     if (p->scope && b->connected) {
         (void)send_frame(p, CPP_END, 0, NULL, 0, 0);
@@ -171,6 +214,9 @@ void playback_bus_park(struct playback_bus *p, int allowed) {
     if (p->allowed != !!allowed) {
         p->heartbeat = 0;
     }
+    if (!allowed) {
+        end_relay(p);
+    }
     p->allowed = !!allowed;
 }
 static void bridge_failed(struct playback_bus *p) {
@@ -181,6 +227,16 @@ static void bridge_failed(struct playback_bus *p) {
     }
 }
 void playback_bus_tick(struct playback_bus *p, uint64_t now) {
+    if (p->relay_seek && now >= p->relay_deadline) {
+        p->failed = 1;
+    }
+    if (!playback_bus_allowed(p)) {
+        end_relay(p);
+    }
+    if (p->relay && p->item_serial && !p->terminal &&
+        !(p->pending && p->operation == CPP_PREPARE && !p->done)) {
+        iphone_tick(p->relay, now);
+    }
     if (p->failed) {
         bridge_failed(p);
         p->failed = 0;
@@ -303,6 +359,13 @@ static int milliseconds(const struct bp_view *v, unsigned dict, unsigned *out) {
 }
 unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t stream,
                               const struct cp_playback_command *c, uint64_t now) {
+    if (c->message == AP_PLAYBACK_MESSAGE_UNHANDLED_URL) {
+        if (!playback_bus_allowed(p) || !p->relay || !p->item_serial || stream != p->stream ||
+            p->terminal) {
+            return AP_HTTP_RESPONSE_NOT_FOUND;
+        }
+        return iphone_response(p->relay, &c->inner);
+    }
     if (p->pending && !p->opening) {
         return playback_bus_poll(p, key, now);
     }
@@ -415,8 +478,55 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
             return AP_HTTP_RESPONSE_BAD_REQUEST;
         }
     }
+    /* The phone returns FCUP data on this same control socket. A starting
+     * seek cannot hold its transport reply until Cinemo has loaded the item.
+     * Only the native ACK can produce the correlated player response. */
+    if (p->relay_seek && op != CPP_STOP && op != CPP_PREPARE) {
+        if (op != CPP_INFO || p->info_size) {
+            return AP_HTTP_RESPONSE_UNAVAILABLE;
+        }
+        struct ap_playback_state loading = {0};
+        return ap_playback_reply_encode(&response, &p->uuid, &loading, p->info_body,
+                                        sizeof(p->info_body), &p->info_size)
+                   ? AP_HTTP_RESPONSE_OK
+                   : AP_HTTP_RESPONSE_UNAVAILABLE;
+    }
+    char local[IPHONE_LOCAL_URL];
     if (op == CPP_PREPARE || op == CPP_STOP) {
+        end_relay(p);
+        if (op == CPP_PREPARE) {
+            unsigned item;
+            int hls = bp_dict(v, v->root, AP_PLAYBACK_FIELD_ITEM, &item) &&
+                      iphone_streaming(v, item, url, n);
+            cp_log_printf("playback_source streaming=%d item_uuid=%d\n", hls, uuid.size != 0);
+            if (hls && uuid.size) {
+                if (!playback_bus_allowed(p)) {
+                    return AP_HTTP_RESPONSE_FORBIDDEN;
+                }
+                p->relay = iphone_open(url, n, local);
+                if (!p->relay) {
+                    cp_log_puts("iphone_relay open_failed=1");
+                    return AP_HTTP_RESPONSE_UNAVAILABLE;
+                }
+                url = (const unsigned char *)local;
+                n = strlen(local);
+            }
+        }
         p->event_count = 0;
+    }
+    if (op == CPP_SEEK && p->relay) {
+        if (p->seek_size) {
+            return AP_HTTP_RESPONSE_UNAVAILABLE;
+        }
+        uint64_t serial = ++p->serial;
+        if (!send_frame(p, CPP_PERMISSION, p->allowed, NULL, 0, 0) ||
+            !send_frame(p, op, value, NULL, 0, serial)) {
+            return AP_HTTP_RESPONSE_UNAVAILABLE;
+        }
+        p->relay_seek = serial;
+        p->relay_deadline = now + CPP_ACK_TIMEOUT_MS;
+        p->seek_response = response;
+        return AP_HTTP_RESPONSE_OK;
     }
     p->response = response;
     p->pending_uuid = uuid;
@@ -433,6 +543,9 @@ unsigned playback_bus_command(struct playback_bus *p, uint64_t key, uint64_t str
     if (!send_frame(p, CPP_PERMISSION, p->allowed, NULL, 0, 0) ||
         !send_frame(p, op, value, url, n, p->pending)) {
         p->pending = 0;
+        if (op == CPP_PREPARE) {
+            end_relay(p);
+        }
         return AP_HTTP_RESPONSE_UNAVAILABLE;
     }
     return 0;

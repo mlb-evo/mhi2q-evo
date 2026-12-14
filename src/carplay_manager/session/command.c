@@ -285,11 +285,12 @@ int cp_playback_command_parse(const unsigned char *body, size_t size,
     const unsigned char *inner;
     size_t inner_size, count;
     memset(c, 0, sizeof(*c));
-    if (!body || !bp_open(&outer, body, size) || !bp_dict_valid(&outer, outer.root) ||
+    if (!body || !bp_open_resource(&outer, body, size) || !bp_dict_valid(&outer, outer.root) ||
         !bp_dict(&outer, outer.root, AP_PLAYBACK_FIELD_PARAMS, &params) ||
         !bp_dict_valid(&outer, params) || !bp_dict(&outer, params, AP_PLAYBACK_FIELD_DATA, &data) ||
         !bp_bytes(&outer, data, BP_DATA, &inner, &inner_size) ||
-        !bp_open(&c->inner, inner, inner_size) || !bp_dict_valid(&c->inner, c->inner.root) ||
+        !bp_open_resource(&c->inner, inner, inner_size) ||
+        !bp_dict_valid(&c->inner, c->inner.root) ||
         !bp_dict(&c->inner, c->inner.root, AP_PLAYBACK_FIELD_TYPE, &object) ||
         !bp_bytes(&c->inner, object, BP_ASCII_STRING, &c->type, &c->type_size)) {
         memset(c, 0, sizeof(*c));
@@ -308,7 +309,7 @@ int cp_playback_command_parse(const unsigned char *body, size_t size,
             c->message = playback_messages[i].message;
         }
     }
-    return 1;
+    return size <= BP_MAX_BYTES || c->message == AP_PLAYBACK_MESSAGE_UNHANDLED_URL;
 }
 unsigned cp_playback_command_dispatch(const unsigned char *body, size_t size, uint64_t stream_id,
                                       const struct cp_playback_player *player,

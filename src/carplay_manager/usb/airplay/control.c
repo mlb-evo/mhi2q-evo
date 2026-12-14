@@ -157,6 +157,7 @@ int usb_airplay_control_clear(struct usb_airplay_control *c) {
         return 0;
     }
     struct cp_session *session = c->session;
+    cp_channel_clear(&c->channel);
     usb_airplay_control_init(c);
     c->session = session;
     return 1;
@@ -265,11 +266,11 @@ int usb_airplay_control_feed(struct usb_airplay_control *c, struct usb_airplay_c
     if (!current(c, owner, now)) {
         return 0;
     }
-    if ((!p && n) || n > sizeof(c->channel.input) - c->channel.input_n) {
+    if ((!p && n) || n > cp_channel_capacity(&c->channel) - c->channel.input_n) {
         return fail(c, "input_bound", EMSGSIZE, now);
     }
     if (n) {
-        memcpy(c->channel.input + c->channel.input_n, p, n);
+        memcpy(cp_channel_data(&c->channel) + c->channel.input_n, p, n);
         c->channel.input_n += n;
         c->channel.diagnostic.rx_bytes += (uint64_t)n;
         c->channel.diagnostic.last_rx_ms = now;
@@ -388,6 +389,7 @@ static int session_setup_body(const struct ap_http_request *q, const unsigned ch
 /* One complete request; 0 when none is ready or one failed (state says). */
 static int dispatch(struct usb_airplay_control *c, uint64_t now) {
     struct ap_http_request q;
+    c->channel.allow_resources = c->session && c->session->playback.negotiated;
     enum cp_channel_input parsed = cp_channel_next(&c->channel, &q);
     if (parsed < 0) {
         fail(c, "request_framing", EINVAL, now);
@@ -404,13 +406,14 @@ static int dispatch(struct usb_airplay_control *c, uint64_t now) {
     char *protocol = c->current.protocol;
     size_t line = 0;
     while (line + WIRED_CONTROL_LINE_END_BYTES <= q.head &&
-           memcmp(c->channel.input + line, WIRED_CONTROL_LINE_END, WIRED_CONTROL_LINE_END_BYTES)) {
+           memcmp(cp_channel_data(&c->channel) + line, WIRED_CONTROL_LINE_END,
+                  WIRED_CONTROL_LINE_END_BYTES)) {
         line++;
     }
-    memcpy(protocol, c->channel.input + line - (sizeof(c->current.protocol) - 1),
+    memcpy(protocol, cp_channel_data(&c->channel) + line - (sizeof(c->current.protocol) - 1),
            sizeof(c->current.protocol) - 1);
     protocol[sizeof(c->current.protocol) - 1] = 0;
-    const unsigned char *body = c->channel.input + q.head;
+    const unsigned char *body = cp_channel_data(&c->channel) + q.head;
     int okay;
     if ((!strcmp(q.method, AP_HTTP_METHOD_GET) || !strcmp(q.method, AP_HTTP_METHOD_POST)) &&
         ap_http_path_is(q.path, AP_HTTP_PATH_INFO) && c->info.device[0]) {
@@ -611,7 +614,7 @@ int usb_airplay_control_session_request(struct usb_airplay_control *c,
         return 0;
     }
     *q = &c->current.request;
-    *body = c->channel.input + c->current.request.head;
+    *body = cp_channel_data(&c->channel) + c->current.request.head;
     return 1;
 }
 int usb_airplay_control_session_response(struct usb_airplay_control *c,

@@ -4,6 +4,7 @@
 #include <stdint.h>
 #define AP_HTTP_TYPE_BINARY_PLIST "application/x-apple-binary-plist"
 #define AP_HTTP_MAX 65536u
+#define AP_RESOURCE_MAX (8u * 1024u * 1024u)
 #define AP_HTTP_HEADER_MAX_BYTES 8192u
 #define AP_HTTP_HEADER_CONTENT_LENGTH "content-length"
 #define AP_HTTP_HEADER_CONTENT_TYPE "content-type"
@@ -57,5 +58,6 @@ struct ap_http_request {
 /* Case-insensitive suffix match used by the saved CarPlay URL dispatcher. */
 int ap_http_path_is(const char *path, const char *suffix);
 /* 1 complete, 0 incomplete, -1 invalid. No transfer encoding/chunked messages. */
+int ap_http_parse_resource(const unsigned char *, size_t, struct ap_http_request *);
 int ap_http_parse(const unsigned char *, size_t, struct ap_http_request *);
 #endif

@@ -178,6 +178,30 @@ transports (`cp_playback` in `struct cp_session`):
   responses on the event socket. A NULL player answers 503. Only the message type and correlation are logged, never items or
   URLs. Other `/command` requests keep the legacy dispatch.
 
+### HLS through the iPhone
+
+For an HTTP(S) item with a UUID and either a streaming media type or an
+`.m3u8` path, the manager gives Cinemo an item-specific loopback URL.
+Other items retain direct playback. The loopback server accepts GET and HEAD
+on indexed paths only. It rewrites nested playlists and quoted URI attributes,
+follows up to five HTTP redirects via the phone and serves single byte ranges
+from complete resources. It rejects encrypted playlists and does not request
+content keys. No remote URL or resource body is copied into diagnostic logs.
+
+The shared USB/WLAN event path sends `unhandledURL` with the original typed
+item UUID and a new FCUP request ID. Only a response for the outstanding ID
+on the owning stream can complete a load. An early seek gets a transport
+receipt while the phone continues sending resources. Its player response is
+sent only after the native seek acknowledgment. Stop, replacement, lost Park,
+terminal error and session reset retire the relay and its outstanding requests.
+
+Local limits are four concurrent clients, 8 MiB per framed resource response,
+1 MiB per rewritten playlist and 8192 links within 4 MiB of URL storage.
+The ordinary control buffer stays at 64 KiB. Larger resource messages use
+temporary storage released on consumption or channel teardown.
+`sh scripts/test_playback_ipc.sh` includes the loopback and encrypted FCUP
+fixture. Phone support and Cinemo HLS decoding require an in-car check.
+
 The P5092 vehicle provider records Park from the stock transmission-mode
 notification. A saved P5092 report confirms mode 1 with validity 0x81 as Park.
 The media path still needs verified audio/display routing and live validation
