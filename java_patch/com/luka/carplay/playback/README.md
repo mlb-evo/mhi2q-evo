@@ -101,7 +101,8 @@ checks the Playback V2 event envelopes, typed correlation and UUIDs, CMTime,
 unknown property omission and new-scope metadata reset. USB socket tests also
 exercise deferred control/event requests through the actual transport.
 
-The native AC201 route remains the stock FilePlayer audio route. The P5092
+Stock Boardbook sessions retain AC201. CarPlay sessions observe IOS_MEDIA
+(AC162) without asking the Media audio manager to acquire it. The P5092
 AudioFocusClient callback additionally treats Media focus as logical CarPlay
 focus only for the exact leased client marked by the stock JobSessionOpen.
 When PLAY arrives with a prepared URL and Radio on terminal 0, the receiver
@@ -114,28 +115,32 @@ including zero. Its reply acknowledges the queued offset. A nonzero offset is
 submitted once after binding and reaching a seekable state. Position reports
 still require native observations.
 The lease requires a physical CarPlay focus grant, current Park and
-CPHB permission, and the same focus-provider instance. This prevents the
-receiver's internal decode operation from asking the phone to yield audio.
+CPHB permission, and the same focus-provider instance.
 Other native FilePlayer clients, Radio and other non-Media focus events keep
 their stock behavior and revoke the lease. Suspend, stop, close and permission
 loss retire it. Pause retains it with the paused native session.
 
-The stock AudibleStateSyncer can request PAUSED for AUDIO_MEDIA when the TM
-audio connection pauses during an AC201 handoff. Only a real requestAudio
-from JobAttachSession for the leased client arms a one-shot check. On the same
-TM dispatcher, the first automatic pause while attaching can be consumed
-before it queues PauseAudio. An unchanged route never arms the check.
-onActive, explicit pause, permission loss and lease retirement end the window.
-Mute and resume retain their stock behavior. The route_request,
-route_pause_ignored and tm_media_pause traces distinguish these paths.
-The live ordering of the TM pause and onActive still needs vehicle validation.
+JobAttachSession uses the normal finishJob path for the marked CarPlay client.
+The session wrapper retains the client identity through detach and close, even
+after the lease ends. Media skips route acquisition, volume locks, audio
+resume and both release calls for that client. The normal player stop, queue
+completion, next session and previous source restoration remain in place.
+AudibleStateSyncer now runs unmodified.
+
+The focus provider exposes AudioContext.getState(IOS_MEDIA) under the stock
+audio mutex. Only STARTED admits a URL or resumes the decoder. Route loss
+pauses the decoder and route recovery respects manual pause, calls and Park.
+The log events attach_borrowed, route_wait, route_started, route_pause and
+route_resume describe the decision. This does not redirect Cinemo PCM to the
+CarPlay device. Physical sound and AC162 availability during URL playback
+need a car run.
 
 Lease retirement replays the last physical focus callback on its own stock
 dispatcher. A newer event or provider generation cancels that replay. Replay
 executes directly in the queued task, so it cannot enqueue an old Media focus
 behind a newer user selection. The injected stock classes have pinned SHA-256
-identities; the build verifies the exact packaged transformations. Native AC201
-routing, volume locks, job cleanup and wire changeModes processing are unchanged.
+identities. The build verifies the packaged transformations. Wire changeModes
+processing is unchanged.
 Tests execute the stock open job and focus callback to its Property sink, plus
 the C/Java endpoint lifecycle. Real routing and iPhone continuation still require
 a fresh manual car run.

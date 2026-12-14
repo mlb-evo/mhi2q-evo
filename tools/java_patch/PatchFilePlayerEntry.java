@@ -25,13 +25,18 @@ public final class PatchFilePlayerEntry implements Opcodes {
     static final String AUDIO_MANAGER = "de/audi/app/terminalmode/audio/AudioManager";
     static final String WRAPPER = BASE + "content/media/fileplayer/FilePlayerSession";
     static final String ATTACH = BASE + "content/media/fileplayer/content/JobAttachSession";
-    static final String SYNC = "de/audi/app/terminalmode/audio/AudibleStateSyncer";
-    static final String AUDIBLE = SYNC + "$AudioStateListener";
+    static final String JOB_PATH = BASE + "content/media/fileplayer/content/";
+    static final String PLAYER = "L" + JOB_PATH + "IFilePlayer;";
+    static final String DETACH = JOB_PATH + "JobDettachSession";
+    static final String ABSTRACT_JOB = JOB_PATH + "AbstractFilePlayerJob";
+    static final String SEEK = JOB_PATH + "JobSeek";
+    static final String SKIP = JOB_PATH + "JobSkip";
+    static final String RESUME = SESSION + "$1";
     static final String AUDIO_HELPER = "com/luka/carplay/playback/P5092PlaybackAudio";
     static final String HELPER = "com/luka/carplay/playback/NativeEntrySource";
     static final String DSI = "Lorg/dsi/ifc/media/DSIMediaPlayer;";
     static final String DISPATCHER = "Lde/esolutions/fw/util/commons/job/DispatcherBase;";
-    static final String[] OWNERS = {CONTENT, SESSION, CONTROLLER, LISTENER, SERVICE, OPEN, FOCUS, URL_JOB, CLOSE, EXTERNAL, WRAPPER, ATTACH, AUDIBLE};
+    static final String[] OWNERS = {CONTENT, SESSION, CONTROLLER, LISTENER, SERVICE, OPEN, FOCUS, URL_JOB, CLOSE, EXTERNAL, WRAPPER, ATTACH, DETACH, ABSTRACT_JOB, SEEK, SKIP, RESUME};
     static final String[] HASHES = {
         "367b3a965fafcdeb8ba080f7de277d4df77167b19a745f51b1bf60224b60cad1",
         "400f10ccdb1ffc4f3d67766334c547193923e9cdff13b7149949b4fae81e1ccf",
@@ -45,7 +50,11 @@ public final class PatchFilePlayerEntry implements Opcodes {
         "38f4ce0f3d8cd8245ae2e4c9258512edd4ec80ca1d122a3c952e01b6a3b6c8d6",
         "6572167a97918c084b8d16ebbbc57bba949217c07eb0e2c972e4bb9a34442e17",
         "93fbdb2a8ca8f328755e203b2ad873d0cae3270c5cc1343be34bcd00cbe48945",
-        "addbe9065512e96c8949fdcf09343a71bdd2734db9d97c3ebbb6c12e6d3fc4d8"
+        "101e2b77cdff1fad457ddc4de48843229c93730c1df94ea31d74e761e14151ea",
+        "35bed6946597bf83221b09e5d39146586ddd27c67514e43a43fd30437dbc55b4",
+        "df210ac0e35231629f7e361cbe422358f4f784c48ba8692aa7d03f06b5547242",
+        "931ac617c1d45c4eb86a05e6ec17cece070722830ebef49d98b5d97057010c2e",
+        "37dd139b006aa44f1ce6dfdf0363985b10dc210df6c3de9b01e9ef0a5a5b26bf"
     };
 
     static MethodNode method(ClassNode cls, String name, String desc) {
@@ -73,6 +82,45 @@ public final class PatchFilePlayerEntry implements Opcodes {
         code.add(value ? new VarInsnNode(ILOAD, 1) : new InsnNode(ICONST_0));
         code.add(new MethodInsnNode(INVOKESTATIC, TRACE, "event", "(Ljava/lang/Object;Ljava/lang/String;I)V", false));
         return code;
+    }
+
+    static MethodInsnNode call(MethodNode m, String name) {
+        MethodInsnNode match = null;
+        for (AbstractInsnNode n : m.instructions.toArray()) {
+            if (!(n instanceof MethodInsnNode) || !name.equals(((MethodInsnNode)n).name)) continue;
+            if (match != null) throw new IllegalArgumentException("Ambiguous " + name);
+            match = (MethodInsnNode)n;
+        }
+        if (match == null) throw new IllegalArgumentException("Missing " + name);
+        return match;
+    }
+
+    static InsnList player(String job) {
+        InsnList code = new InsnList();
+        code.add(new VarInsnNode(ALOAD, 0));
+        code.add(new MethodInsnNode(INVOKEVIRTUAL, job, "getPlayer", "()" + PLAYER, false));
+        return code;
+    }
+
+    static MethodInsnNode borrowed() {
+        return new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "borrowed", "(Ljava/lang/Object;)Z", false);
+    }
+
+    static void guardAudioCalls(ClassNode cls) {
+        int count = 0;
+        for (MethodNode m : cls.methods) for (AbstractInsnNode n : m.instructions.toArray()) {
+            if (!(n instanceof MethodInsnNode)) continue;
+            MethodInsnNode old = (MethodInsnNode)n;
+            if (!(BASE + "audio/IAudioManager").equals(old.owner)) continue;
+            if (!"resumeAudio".equals(old.name) && !"requestVolumelock".equals(old.name)
+                    && !"releaseVolumelock".equals(old.name)) continue;
+            m.instructions.insertBefore(n, player(cls.name));
+            String desc = "(L" + old.owner + ";" + old.desc.substring(1).replace(")", PLAYER + ")");
+            m.instructions.set(n, new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, old.name, desc, false));
+            count++;
+        }
+        if (count != (ABSTRACT_JOB.equals(cls.name) ? 5 : 1))
+            throw new IllegalArgumentException("Unreviewed Media audio jobs");
     }
 
     public static byte[] patch(byte[] original) throws Exception {
@@ -111,7 +159,21 @@ public final class PatchFilePlayerEntry implements Opcodes {
                 state.instructions.insert(n, read); reads++;
             }
             if (reads != 1) throw new IllegalArgumentException("Unreviewed mode read");
+            MethodNode playback = method(cls, "onPlaybackStateChanged", "()V");
+            InsnList audible = player(URL_JOB);
+            audible.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "audible", "(Z" + PLAYER + ")Z", false));
+            playback.instructions.insert(call(playback, "isAudible"), audible);
         } else if (CLOSE.equals(cls.name)) {
+            MethodNode close = method(cls, "onActiveSessionDetached", "()V");
+            MethodInsnNode release = call(close, "releaseAudio");
+            LabelNode released = new LabelNode();
+            InsnList guard = new InsnList();
+            guard.add(new VarInsnNode(ALOAD, 0));
+            guard.add(new FieldInsnNode(GETFIELD, CLOSE, "session", "L" + WRAPPER + ";"));
+            guard.add(borrowed());
+            guard.add(new JumpInsnNode(IFNE, released));
+            close.instructions.insertBefore(release.getPrevious().getPrevious(), guard);
+            close.instructions.insert(release, released);
             method(cls, "start", "()V").instructions.insert(trace("close_job_start", false));
             method(cls, "onActiveSessionDetached", "()V").instructions.insert(trace("detach_completed", false));
         } else if (EXTERNAL.equals(cls.name)) {
@@ -145,52 +207,75 @@ public final class PatchFilePlayerEntry implements Opcodes {
                 }
             if (attaches != 2) throw new IllegalArgumentException("Unreviewed open attachment count " + attaches);
         } else if (WRAPPER.equals(cls.name)) {
+            cls.interfaces.add(AUDIO_HELPER + "$Wrapped");
             MethodNode owner = getter(cls, "carplayRouteOwner", "Ljava/lang/Object;");
             owner.instructions.add(new FieldInsnNode(GETFIELD, WRAPPER, "clientSession",
                 "Lde/audi/atip/interapp/media/IMediaPlayerSession;"));
             owner.instructions.add(new InsnNode(ARETURN));
         } else if (ATTACH.equals(cls.name)) {
             MethodNode start = method(cls, "start", "()V");
-            int matches = 0;
-            for (AbstractInsnNode n : start.instructions.toArray()) {
-                if (!(n instanceof MethodInsnNode)) continue;
-                MethodInsnNode call = (MethodInsnNode)n;
-                if (!"requestAudio".equals(call.name) || !"(IZ)V".equals(call.desc)) continue;
-                // Preserve the original manager, connection and boolean on the stack.
-                InsnList route = new InsnList();
-                route.add(new InsnNode(DUP2));
-                route.add(new InsnNode(POP));
-                route.add(new VarInsnNode(ALOAD, 0));
-                route.add(new FieldInsnNode(GETFIELD, ATTACH, "sessionPlayer", "L" + SESSION + ";"));
-                route.add(new MethodInsnNode(INVOKEVIRTUAL, SESSION, "getSession", "()L" + WRAPPER + ";", false));
-                route.add(new MethodInsnNode(INVOKEVIRTUAL, WRAPPER, "carplayRouteOwner", "()Ljava/lang/Object;", false));
-                route.add(new InsnNode(SWAP));
-                route.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "requestingRoute", "(Ljava/lang/Object;I)V", false));
-                start.instructions.insertBefore(n, route); matches++;
-            }
-            if (matches != 1) throw new IllegalArgumentException("Unreviewed audio route request");
-        } else if (AUDIBLE.equals(cls.name)) {
-            MethodNode pause = method(cls, "onPause", "()V");
-            int matches = 0;
-            for (AbstractInsnNode n : pause.instructions.toArray()) {
-                if (n.getOpcode() != IFEQ) continue;
-                // Stock has already checked PLAYING/SEEK. Reuse its no-op return.
-                InsnList gate = new InsnList();
-                gate.add(new VarInsnNode(ALOAD, 0));
-                gate.add(new FieldInsnNode(GETFIELD, AUDIBLE, "this$0", "L" + SYNC + ";"));
-                gate.add(new MethodInsnNode(INVOKESTATIC, SYNC, "access$700",
-                    "(L" + SYNC + ";)Lde/audi/app/terminalmode/IContext;", false));
-                gate.add(new MethodInsnNode(INVOKEINTERFACE, "de/audi/app/terminalmode/IContext",
-                    "getDispatcher", "()" + DISPATCHER, true));
-                gate.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "internalPause", "(" + DISPATCHER + ")Z", false));
-                gate.add(new JumpInsnNode(IFNE, ((JumpInsnNode)n).label));
-                gate.add(trace("tm_media_pause", false));
-                pause.instructions.insert(n, gate); matches++;
-            }
-            if (matches != 1) throw new IllegalArgumentException("Unreviewed audible pause");
-            method(cls, "onPauseByMute", "()V").instructions.insert(trace("tm_media_mute", false));
-            method(cls, "onResume", "()V").instructions.insert(trace("tm_media_resume", false));
+            LabelNode stock = new LabelNode();
+            InsnList route = new InsnList();
+            route.add(new VarInsnNode(ALOAD, 0));
+            route.add(new FieldInsnNode(GETFIELD, ATTACH, "session", "Lde/audi/atip/interapp/media/IMediaFilePlayerSession;"));
+            route.add(borrowed());
+            route.add(new JumpInsnNode(IFEQ, stock));
+            route.add(trace("attach_borrowed", false));
+            route.add(new VarInsnNode(ALOAD, 0));
+            route.add(new MethodInsnNode(INVOKESPECIAL, ATTACH, "finishJob", "()V", false));
+            route.add(new InsnNode(RETURN));
+            route.add(stock);
+            start.instructions.insert(route);
+        } else if (DETACH.equals(cls.name)) {
+            MethodNode finish = method(cls, "finishJob", "()V");
+            LabelNode clear = new LabelNode();
+            InsnList gate = player(DETACH);
+            gate.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "borrowedPlayer", "(" + PLAYER + ")Z", false));
+            gate.add(new JumpInsnNode(IFNE, clear));
+            finish.instructions.insert(call(finish, "releaseAudio"), clear);
+            finish.instructions.insert(gate);
+        } else if (ABSTRACT_JOB.equals(cls.name) || SEEK.equals(cls.name) || SKIP.equals(cls.name)) {
+            guardAudioCalls(cls);
+        } else if (RESUME.equals(cls.name)) {
+            // Keep the stock session identity check. Reuse its JobResume enqueue
+            // block and return before the unconditional Media resumeAudio call.
+            MethodNode run = method(cls, "run", "()V");
+            MethodInsnNode audible = call(run, "isAudible");
+            LabelNode enqueue = new LabelNode(), stock = new LabelNode(), done = new LabelNode();
+            AbstractInsnNode queue = call(run, "access$1600").getPrevious().getPrevious().getPrevious();
+            run.instructions.insertBefore(queue, enqueue);
+            InsnList guard = new InsnList();
+            guard.add(new VarInsnNode(ALOAD, 0));
+            guard.add(new FieldInsnNode(GETFIELD, RESUME, "this$1", "L" + SESSION + ";"));
+            guard.add(new MethodInsnNode(INVOKEVIRTUAL, SESSION, "getSession", "()L" + WRAPPER + ";", false));
+            guard.add(new InsnNode(DUP));
+            guard.add(borrowed());
+            guard.add(new JumpInsnNode(IFEQ, stock));
+            guard.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "canResume", "(Ljava/lang/Object;)Z", false));
+            guard.add(new JumpInsnNode(IFNE, enqueue));
+            guard.add(new InsnNode(RETURN));
+            guard.add(stock); guard.add(new InsnNode(POP));
+            AbstractInsnNode begin = audible;
+            for (int k = 0; k < 5; k++) begin = begin.getPrevious();
+            run.instructions.insertBefore(begin, guard);
+            InsnList after = new InsnList();
+            after.add(new VarInsnNode(ALOAD, 0));
+            after.add(new FieldInsnNode(GETFIELD, RESUME, "this$1", "L" + SESSION + ";"));
+            after.add(new MethodInsnNode(INVOKEVIRTUAL, SESSION, "getSession", "()L" + WRAPPER + ";", false));
+            after.add(borrowed());
+            after.add(new JumpInsnNode(IFEQ, done)); after.add(new InsnNode(RETURN)); after.add(done);
+            run.instructions.insert(call(run, "enqueue"), after);
         } else if (FOCUS.equals(cls.name)) {
+            MethodNode media = getter(cls, "playbackMediaStarted", "Z");
+            media.instructions.add(new FieldInsnNode(GETFIELD, FOCUS, "this$1", "L" + FOCUS_CLIENT + ";"));
+            media.instructions.add(new MethodInsnNode(INVOKESTATIC, FOCUS_CLIENT, "access$2200",
+                "(L" + FOCUS_CLIENT + ";)L" + AUDIO_MANAGER + ";", false));
+            String context = "Lde/audi/app/terminalmode/audio/AudioContext;";
+            media.instructions.add(new MethodInsnNode(INVOKESTATIC, AUDIO_MANAGER, "access$1700",
+                "(L" + AUDIO_MANAGER + ";)" + context, false));
+            media.instructions.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER,
+                "iosMediaStarted", "(" + context + ")Z", false));
+            media.instructions.add(new InsnNode(IRETURN));
             cls.interfaces.add(AUDIO_HELPER + "$Replay");
             MethodNode replay = new MethodNode(ACC_PUBLIC | ACC_SYNTHETIC, "playbackReplay", "()V", null, null);
             replay.instructions.add(new VarInsnNode(ALOAD, 0));
@@ -237,6 +322,14 @@ public final class PatchFilePlayerEntry implements Opcodes {
             m.instructions.add(new InsnNode(ARETURN));
         } else if (CONTENT.equals(cls.name)) {
             cls.interfaces.add(HELPER + "$Content");
+            MethodNode changed = method(cls, "audioStateChanged", "(L" + BASE + "audio/AudioState;)V");
+            InsnList gate = new InsnList();
+            LabelNode normal = new LabelNode();
+            gate.add(new VarInsnNode(ALOAD, 0));
+            gate.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "borrowedPlayer", "(" + PLAYER + ")Z", false));
+            gate.add(new JumpInsnNode(IFEQ, normal));
+            gate.add(new InsnNode(RETURN)); gate.add(normal);
+            changed.instructions.insert(call(changed, "setAudioState"), gate);
             MethodNode m = getter(cls, "carplayController", "Ljava/lang/Object;");
             m.instructions.add(new FieldInsnNode(GETFIELD, CONTENT, "dsiPlayer",
                 "L" + BASE + "dsi/media/IMediaDSIPlayerController;"));

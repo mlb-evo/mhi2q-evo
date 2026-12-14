@@ -123,6 +123,7 @@ public final class P5092FilePlayer {
         if (!permission.allowed() || (current != null && (current.closing || !audio.current(current)))) { stop(); return; }
         if (current == null) { releaseOutput(); return; }
         current.startIfReady();
+        current.syncRoute();
         if (current.entry != null) entries.refresh(current.entry);
         if (current.started && current.entry != null && (!current.entry.valid
                 || (current.entry.target != null && !entries.isCurrent(current.entry)))) {
@@ -171,7 +172,10 @@ public final class P5092FilePlayer {
         if (url == null || (session != null && session.closing)) return false;
         if (wantsPlay == play) return true;
         wantsPlay = play;
-        if (!play && session != null) P5092PlaybackAudio.routeReady(session);
+        if (!play && session != null) {
+            session.routePaused = false;
+            session.pauseSent = false;
+        }
         try {
             if (session == null) {
                 Session opening = new Session();
@@ -182,7 +186,8 @@ public final class P5092FilePlayer {
             } else if (session.player != null) {
                 if (!session.started) session.startIfReady();
                 else if (entries.refresh(session.entry)) {
-                    if (play) session.player.resume();
+                    if (play && !session.carplayAudible()) session.routePaused = true;
+                    else if (play) session.player.resume();
                     else session.player.pause();
                 }
             }
@@ -312,7 +317,7 @@ public final class P5092FilePlayer {
         }
 
         public boolean mayPlay() {
-            return current() && wantsPlay && permission.allowed() && audio.current(owner);
+            return current() && owner.carplayAudible();
         }
 
         public void failed() {
@@ -320,7 +325,33 @@ public final class P5092FilePlayer {
         }
     }
 
-    private final class Session implements IMediaFilePlayerSession {
+    private final class Session implements IMediaFilePlayerSession, P5092PlaybackAudio.Client {
+        private boolean routePaused, pauseSent, routeWaiting;
+        public boolean carplayAudible() {
+            if (session != this || closing || !wantsPlay || !permission.allowed() || !audio.current(this)) return false;
+            if (audio != P5092PlaybackAudio.INSTANCE || P5092PlaybackAudio.mediaStarted(this)) return true;
+            if (started && !seekableState()) routePaused = true;
+            return false;
+        }
+        void syncRoute() {
+            if (audio != P5092PlaybackAudio.INSTANCE || player == null || !started || !wantsPlay
+                    || closing || !seekableState()) return;
+            if (!carplayAudible()) {
+                if (!pauseSent && state == IMediaPlayerSession.STATE_PLAYING) {
+                    pauseSent = true;
+                    routePaused = true;
+                    trace("route_pause");
+                    player.pause();
+                }
+            } else if (state == IMediaPlayerSession.STATE_PLAYING && !pauseSent) {
+                routePaused = false;
+            } else if (routePaused && state == IMediaPlayerSession.STATE_PAUSED) {
+                routePaused = false;
+                pauseSent = false;
+                trace("route_resume");
+                player.resume();
+            }
+        }
         private IMediaFileSessionPlayer player;
         private boolean closing, closeSent, started, configured, presentationRequested;
         private int videoContext = -1;
@@ -351,6 +382,12 @@ public final class P5092FilePlayer {
                     if (!output.configure(this, player)) return;
                     configured = true;
                 }
+                if (!carplayAudible()) {
+                    if (!routeWaiting) trace("route_wait");
+                    routeWaiting = true;
+                    return;
+                }
+                trace("route_started");
                 started = true;
                 entry = new Entry(this, url);
                 entries.play(player, url, entry);
@@ -363,7 +400,6 @@ public final class P5092FilePlayer {
 
         public void onActive(IMediaSessionPlayer player) {
             if (session != this || closing) return;
-            P5092PlaybackAudio.routeReady(this);
             trace("active");
             if (!permission.allowed() || !audio.current(this) || !(player instanceof IMediaFileSessionPlayer)) {
                 stop();

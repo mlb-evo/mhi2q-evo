@@ -19,6 +19,7 @@ public final class P5092VideoDisplayTest implements InvocationHandler,
     P5092FilePlayer.EntryListener entry;
     long now;
     public long now() { return now; }
+    int pauses, resumes;
     int current = 78, switches, plays, scales, closes;
     int[] extents = new int[] {1024, 480};
     IDisplayListener pendingDisplay;
@@ -76,7 +77,8 @@ public final class P5092VideoDisplayTest implements InvocationHandler,
             scales++; return null;
         }
         if ("play".equals(name)) { check(scales == plays + 1, "URL started before viewport"); plays++; return null; }
-        if ("pause".equals(name) || "resume".equals(name)) return null;
+        if ("pause".equals(name)) { pauses++; return null; }
+        if ("resume".equals(name)) { resumes++; return null; }
         throw new AssertionError("Unexpected operation: " + name);
     }
     void start(int context) {

@@ -1,17 +1,18 @@
 package com.luka.carplay.playback;
 
 import com.luka.carplay.framework.Log;
+import de.audi.app.media.content.media.fileplayer.content.IFilePlayer;
+import de.audi.app.media.audio.IAudioManager;
 import de.esolutions.fw.util.commons.job.DispatcherBase;
 
-/** Logical CarPlay ownership while its exact native FilePlayer client uses AC201.
- * HMIAudioService routing and physical Media focus are left intact.
- */
+/** CarPlay retains physical ownership of AC162. FilePlayer only observes it. */
 public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership {
     public static final P5092PlaybackAudio INSTANCE = new P5092PlaybackAudio();
     // Pinned P5092 AudioFocusClient.run: terminal 0, TM apps 43/48; Media app 2.
     private static final int MAIN_TERMINAL = 0, MEDIA_APP = 2;
     private static final Object LOCK = new Object();
     public interface Replay {
+        boolean playbackMediaStarted();
         void playbackReplay();
         void playbackRequestFocus();
     }
@@ -68,7 +69,7 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
     private static final class Lease {
         Object owner, client;
         P5092FilePlayer.Permission permission;
-        boolean activated, revoked, routePending;
+        boolean activated, revoked;
     }
     private static Focus focus;
     private static Lease lease;
@@ -84,7 +85,7 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
             value.owner = owner; value.permission = permission; value.client = focus.client;
             lease = value;
         }
-        Log.w("PlaybackAudio", "lease acquired physical=CarPlay route=201");
+        Log.w("PlaybackAudio", "lease acquired physical=CarPlay route=162");
         return true;
     }
     public boolean current(Object owner) {
@@ -104,47 +105,59 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
             if (lease != value || value.revoked) return;
             value.activated = true;
         }
-        Log.w("PlaybackAudio", "native activation authorized route=201");
+        Log.w("PlaybackAudio", "native activation authorized route=162");
     }
-    /** JobAttachSession calls this only when it actually requests a different route. */
-    public static void requestingRoute(Object owner, int connection) {
-        if (connection != de.audi.atip.audio.AudioConnection.FILE_PLAYER_BORDBOOK) return;
+    /** Marker remains available to delayed detach/close even after lease retirement. */
+    public interface Client { boolean carplayAudible(); }
+    public interface Wrapped { Object carplayRouteOwner(); }
+
+    private static Client client(Object wrapper) {
+        if (!(wrapper instanceof Wrapped)) return null;
+        Object owner = ((Wrapped)wrapper).carplayRouteOwner();
+        return owner instanceof Client ? (Client)owner : null;
+    }
+    public static boolean borrowed(Object wrapper) { return client(wrapper) != null; }
+    public static boolean borrowedPlayer(IFilePlayer player) {
+        return borrowed(player.getState().getActiveSession());
+    }
+    public static boolean audible(boolean stock, IFilePlayer player) {
+        Client owner = client(player.getState().getActiveSession());
+        return owner == null ? stock : owner.carplayAudible();
+    }
+    public static boolean canResume(Object wrapper) {
+        Client owner = client(wrapper);
+        return owner != null && owner.carplayAudible();
+    }
+    /** AudioContext.getState reads the exact connection under the stock mutex.
+     * The generic MEDIA property is shared with other phone types. */
+    public static boolean iosMediaStarted(de.audi.app.terminalmode.audio.AudioContext context) {
+        return context != null && context.getState(de.audi.atip.audio.AudioConnection.IOS_MEDIA)
+            == de.audi.app.terminalmode.audio.AudioState.STARTED;
+    }
+    public static boolean mediaStarted(Object owner) {
+        Focus source;
+        Lease value;
         synchronized (LOCK) {
-            if (lease == null || lease.owner != owner || !lease.activated || lease.revoked) return;
-            lease.routePending = true;
+            source = focus; value = lease;
+            if (value == null || value.owner != owner || !value.activated || value.revoked
+                    || source == null || !source.logical || source.client != value.client) return false;
         }
-        PlaybackTrace.event(owner, "route_request", connection);
+        try {
+            if (!value.permission.allowed() || !source.callback.playbackMediaStarted()) return false;
+        } catch (RuntimeException unavailable) { return false; }
+        synchronized (LOCK) { return lease == value && !value.revoked && focus == source; }
     }
 
-    public static void routeReady(Object owner) {
-        synchronized (LOCK) {
-            if (lease != null && lease.owner == owner) lease.routePending = false;
-        }
+    /** The stock volume locks belong to a route opened by Media. */
+    public static void requestVolumelock(IAudioManager manager, String reason, IFilePlayer player) {
+        if (!borrowedPlayer(player)) manager.requestVolumelock(reason);
     }
-
-    /** Only the first automatic TM media pause during our own AC201 handoff.
-     * Physical focus, mute, calls and manual pause commands retain stock handling. */
-    public static boolean internalPause(DispatcherBase dispatcher) {
-        Lease candidate;
-        synchronized (LOCK) {
-            candidate = lease;
-            if (candidate == null || !candidate.routePending || candidate.revoked
-                    || focus == null || dispatcher != focus.dispatcher || !focus.logical
-                    || candidate.client != focus.client) return false;
-        }
-        boolean permitted;
-        try { permitted = candidate.permission.allowed(); }
-        catch (RuntimeException unavailable) { permitted = false; }
-        synchronized (LOCK) {
-            if (lease != candidate || !candidate.routePending || candidate.revoked
-                    || focus == null || dispatcher != focus.dispatcher || !focus.logical
-                    || candidate.client != focus.client) return false;
-            candidate.routePending = false;
-        }
-        PlaybackTrace.event(candidate.owner, "route_pause_ignored", permitted ? 1 : 0);
-        return permitted;
+    public static void releaseVolumelock(IAudioManager manager, String reason, IFilePlayer player) {
+        if (!borrowedPlayer(player)) manager.releaseVolumelock(reason);
     }
-
+    public static boolean resumeAudio(IAudioManager manager, boolean flag, IFilePlayer player) {
+        return !borrowedPlayer(player) && manager.resumeAudio(flag);
+    }
     /** A different client actually won stock session arbitration, even if
      * the physical app stayed Media and no new raw focus event is generated. */
     public static void attaching(Object owner) {
@@ -183,7 +196,7 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
             next.app = app; next.physical = physical; next.logical = physical || shared;
             focus = next;
         }
-        if (shared) Log.w("PlaybackAudio", "focus shared physical=Media logical=CarPlay route=201");
+        if (shared) Log.w("PlaybackAudio", "focus shared physical=Media logical=CarPlay route=162");
         return physical || shared;
     }
     public void end(Object owner) {

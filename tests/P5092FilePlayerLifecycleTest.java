@@ -49,6 +49,7 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
     private final IFilePlayerState state = (IFilePlayerState) proxy(IFilePlayerState.class);
     private final ISourceSlot slot = (ISourceSlot) proxy(ISourceSlot.class);
     private final OnlinePlayerState online = new OnlinePlayerState();
+    private boolean borrowed, audible;
     private int connection = AudioConnection.UNDEFINED;
     private int audioState = AUDIO_IDLE;
     private int playback = DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY;
@@ -62,10 +63,11 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
 
     public Object invoke(Object proxy, Method method, Object[] args) {
         String name = method.getName();
+        if ("carplayAudible".equals(name)) return Boolean.valueOf(audible);
         if ("getState".equals(name)) return proxy instanceof IOnlinePlayer ? (Object) online : state;
         if ("getAudioManager".equals(name)) return audio;
         if ("getAudioState".equals(name)) return new AudioState(connection, audioState);
-        if ("getAudioConnection".equals(name)) return new Integer(AudioConnection.FILE_PLAYER_BORDBOOK);
+        if ("getAudioConnection".equals(name)) return new Integer(borrowed ? AudioConnection.IOS_MEDIA : AudioConnection.FILE_PLAYER_BORDBOOK);
         if ("getType".equals(name)) return new Integer(IMediaFilePlayerSession.TYPE_BOARDBOOK);
         if ("getName".equals(name)) return "P5092 bench fixture";
         if ("getPlayerID".equals(name)) return new Integer(DSIMediaPlayer.PHYSICALPLAYERID_1);
@@ -143,34 +145,37 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
         expect("resume ");
         playback = DSIMediaPlayer.PLAYBACKSTATE_PLAYING;
         load.onPlaybackStateChanged();
-        expect("state=2 releaseVolumelock jobFinished ");
+        expect(borrowed ? "state=2 jobFinished " : "state=2 releaseVolumelock jobFinished ");
 
         JobPause pause = new JobPause(LOG, player);
         pause.start(queue);
         expect("pause ");
         playback = DSIMediaPlayer.PLAYBACKSTATE_PAUSED;
         pause.onPlaybackStateChanged();
-        expect("state=3 releaseVolumelock jobFinished ");
+        expect(borrowed ? "state=3 jobFinished " : "state=3 releaseVolumelock jobFinished ");
 
         JobSeek seek = new JobSeek(LOG, player, audio, true);
         seek.start(queue);
         expect("seek=true ");
         playback = DSIMediaPlayer.PLAYBACKSTATE_SEEK_SLOWFW;
         seek.onPlaybackStateChanged();
-        expect("state=4 releaseVolumelock jobFinished ");
+        expect(borrowed ? "state=4 jobFinished " : "state=4 releaseVolumelock jobFinished ");
 
         JobResume resume = new JobResume(LOG, player);
         resume.start(queue);
         expect("resume ");
         playback = DSIMediaPlayer.PLAYBACKSTATE_PLAYING;
         resume.onPlaybackStateChanged();
-        expect("state=2 releaseVolumelock jobFinished ");
+        expect(borrowed ? "state=2 jobFinished " : "state=2 releaseVolumelock jobFinished ");
     }
 
-    void run(P5092PlaybackAudioTest route) throws Exception {
+    void run(boolean borrowed) throws Exception {
+        this.borrowed = borrowed;
         IFilePlayer player = (IFilePlayer) proxy(IFilePlayer.class);
         IQueueExecutionContext queue = (IQueueExecutionContext) proxy(IQueueExecutionContext.class);
-        IMediaFilePlayerSession client = (IMediaFilePlayerSession) proxy(IMediaFilePlayerSession.class);
+        IMediaFilePlayerSession client = (IMediaFilePlayerSession) (borrowed ?
+            Proxy.newProxyInstance(getClass().getClassLoader(), new Class[] {IMediaFilePlayerSession.class,
+                com.luka.carplay.playback.P5092PlaybackAudio.Client.class}, this) : proxy(IMediaFilePlayerSession.class));
         FilePlayerSession session = new FilePlayerSession(LOG, client);
         Class sessionPlayer = Class.forName(FilePlayerContent.class.getName() + "$SessionPlayer");
         Constructor sessionCtor = sessionPlayer.getDeclaredConstructor(new Class[] {
@@ -182,18 +187,29 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
             new Class[] {LogChannel.class, IFilePlayer.class, sessionPlayer, FilePlayerAdapterImpl.class}
         ).newInstance(new Object[] {LOG, player, handle, new FilePlayerAdapterImpl(LOG, player)});
 
-        if (route != null) route.beforeAttach(client);
         attach.start(queue);
-        if (route != null) route.afterAttach(client);
-        expect("request resume requestVolumelock ");
-        attach.onAudioStateChanged();
-        expect("");
-        connection = AudioConnection.FILE_PLAYER_BORDBOOK;
-        attach.onAudioStateChanged();
-        expect("");
-        audioState = AUDIO_AUDIBLE;
-        attach.onAudioStateChanged();
+        if (!borrowed) {
+            expect("request resume requestVolumelock ");
+            attach.onAudioStateChanged();
+            expect("");
+            connection = AudioConnection.FILE_PLAYER_BORDBOOK;
+            attach.onAudioStateChanged();
+            expect("");
+            audioState = AUDIO_AUDIBLE;
+            attach.onAudioStateChanged();
+        }
         expect("attached context state=1 active jobFinished ");
+        if (borrowed) {
+            playback = DSIMediaPlayer.PLAYBACKSTATE_STOPPED;
+            audioState = AUDIO_AUDIBLE;
+            JobPlayURL blocked = new JobPlayURL(LOG, player, URL, false);
+            blocked.start(queue); expect("setPlaybackURL ");
+            blocked.onResponsePlaybackURL();
+            playback = DSIMediaPlayer.PLAYBACKSTATE_READY_TO_PLAY;
+            blocked.onPlaybackStateChanged(); expect("pause ");
+            audible = true;
+            audioState = AUDIO_IDLE;
+        }
         runUrl(player, queue);
 
         playback = DSIMediaPlayer.PLAYBACKSTATE_PLAYING;
@@ -212,21 +228,15 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
         expect("");
         playback = DSIMediaPlayer.PLAYBACKSTATE_STOPPED;
         detach.onPlaybackStateChanged();
-        expect("resume releaseAudio cleared sessionDettached jobFinished ");
+        expect(borrowed ? "cleared sessionDettached jobFinished " : "resume releaseAudio cleared sessionDettached jobFinished ");
         close.onActiveSessionDetached();
-        expect("onClose releaseAudio restoreLastAudioContext jobFinished ");
+        expect(borrowed ? "onClose restoreLastAudioContext jobFinished " : "onClose releaseAudio restoreLastAudioContext jobFinished ");
         detach.start(queue);
         expect("jobFinished ");
 
         /* The fast path checks the route ID even when it is currently idle. */
         audioState = AUDIO_IDLE;
-        if (route != null) route.beforeAttach(client);
         attach.start(queue);
-        if (route != null) {
-            check(!com.luka.carplay.playback.P5092PlaybackAudio.internalPause(route.queue),
-                "unchanged route suppressed a pause");
-            route.audio.end(client);
-        }
         expect("attached context state=1 active jobFinished ");
     }
 
@@ -274,7 +284,8 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
 
     public static void main(String[] args) throws Exception {
         P5092FilePlayerLifecycleTest test = new P5092FilePlayerLifecycleTest();
-        test.run(null);
+        test.run(false);
+        new P5092FilePlayerLifecycleTest().run(true);
         test.runAbsoluteSeek();
         test.runModeAdmission();
         System.out.println("P5092 stock FilePlayer attach, URL, pause/resume, seek and release PASS");
