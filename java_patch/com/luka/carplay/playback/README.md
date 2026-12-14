@@ -120,10 +120,20 @@ Other native FilePlayer clients, Radio and other non-Media focus events keep
 their stock behavior and revoke the lease. Suspend, stop, close and permission
 loss retire it. Pause retains it with the paused native session.
 
+The stock AudibleStateSyncer can request PAUSED for AUDIO_MEDIA when the TM
+audio connection pauses during an AC201 handoff. Only a real requestAudio
+from JobAttachSession for the leased client arms a one-shot check. On the same
+TM dispatcher, the first automatic pause while attaching can be consumed
+before it queues PauseAudio. An unchanged route never arms the check.
+onActive, explicit pause, permission loss and lease retirement end the window.
+Mute and resume retain their stock behavior. The route_request,
+route_pause_ignored and tm_media_pause traces distinguish these paths.
+The live ordering of the TM pause and onActive still needs vehicle validation.
+
 Lease retirement replays the last physical focus callback on its own stock
 dispatcher. A newer event or provider generation cancels that replay. Replay
 executes directly in the queued task, so it cannot enqueue an old Media focus
-behind a newer user selection. Both injected stock classes have pinned SHA-256
+behind a newer user selection. The injected stock classes have pinned SHA-256
 identities; the build verifies the exact packaged transformations. Native AC201
 routing, volume locks, job cleanup and wire changeModes processing are unchanged.
 Tests execute the stock open job and focus callback to its Property sink, plus
@@ -172,4 +182,5 @@ mode matching the normal ID for an unknown current-mode read. The job then
 makes its stock comparison. Known modes, mismatches and missing observations
 keep the stock behavior. The bridge never writes the shared FilePlayer state
 or synthesizes a callback. Diagnostics include mode_validity, mode_restored,
-mode_request, mode_callback and numeric DSI errors.
+mode_request, mode_sent, mode_callback and numeric DSI errors. mode_sent
+means the proxy call returned. Confirmation still requires a valid DSI update.

@@ -170,6 +170,40 @@ public final class P5092PlaybackAudioTest implements P5092FilePlayer.Permission 
         catch (AtFocusSink reached) { check(stockValue.booleanValue() == expected, "wrong value at REAL stock focus sink"); }
     }
     int requests;
+    void beforeAttach(Object owner) {
+        focus(43);
+        check(audio.begin(owner, this), "missing initial grant");
+        P5092PlaybackAudio.activating(owner);
+        P5092PlaybackAudio.requestingRoute(new Object(), 201);
+        P5092PlaybackAudio.requestingRoute(owner, 0);
+        check(!P5092PlaybackAudio.internalPause(queue), "foreign route masked");
+    }
+
+    void afterAttach(Object owner) throws Exception {
+        check(!P5092PlaybackAudio.internalPause(new Queue()), "foreign dispatcher masked");
+        Class syncType = Class.forName("de.audi.app.terminalmode.audio.AudibleStateSyncer");
+        Object sync = blank(syncType);
+        field(sync, "context", inert(Class.forName("de.audi.app.terminalmode.IContext")));
+        Class state = Class.forName("de.audi.app.terminalmode.events.PlaybackInfoChangedEvent$PlaybackState");
+        field(sync, "playbackState", state.getField("PLAYING").get(null));
+        Object listener = blank(Class.forName(syncType.getName() + "$AudioStateListener"));
+        field(listener, "this$0", sync);
+        Method pause = listener.getClass().getDeclaredMethod("onPause", new Class[0]);
+        pause.setAccessible(true);
+        pause.invoke(listener, new Object[0]);
+        check(!P5092PlaybackAudio.internalPause(queue), "second pause suppressed");
+        P5092PlaybackAudio.requestingRoute(owner, 201);
+        P5092PlaybackAudio.routeReady(owner);
+        check(!P5092PlaybackAudio.internalPause(queue), "pause after attach suppressed");
+        P5092PlaybackAudio.requestingRoute(owner, 201);
+        permitted = false;
+        check(!P5092PlaybackAudio.internalPause(queue), "pause during call or Park loss suppressed");
+        permitted = true;
+        P5092PlaybackAudio.requestingRoute(owner, 201);
+        focus(1);
+        check(!P5092PlaybackAudio.internalPause(queue), "radio masked");
+        audio.end(owner);
+    }
     void runStockCallback() throws Exception {
         Object manager = blank(Class.forName("de.audi.app.terminalmode.audio.AudioManager"));
         field(manager, "logger", LOG); field(manager, "audioContextMutex", new Object());
@@ -215,6 +249,7 @@ public final class P5092PlaybackAudioTest implements P5092FilePlayer.Permission 
     public static void main(String[] args) throws Exception {
         P5092PlaybackAudioTest test = new P5092PlaybackAudioTest();
         test.run(); test.runStockCallback();
+        new P5092FilePlayerLifecycleTest().run(test);
         System.out.println("Playback audio: real stock activation, AC201 logical lease, foreign client/radio/Park/provider preemption and ordered focus replay PASS");
     }
 }

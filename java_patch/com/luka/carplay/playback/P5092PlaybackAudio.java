@@ -68,7 +68,7 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
     private static final class Lease {
         Object owner, client;
         P5092FilePlayer.Permission permission;
-        boolean activated, revoked;
+        boolean activated, revoked, routePending;
     }
     private static Focus focus;
     private static Lease lease;
@@ -106,6 +106,45 @@ public final class P5092PlaybackAudio implements P5092FilePlayer.AudioOwnership 
         }
         Log.w("PlaybackAudio", "native activation authorized route=201");
     }
+    /** JobAttachSession calls this only when it actually requests a different route. */
+    public static void requestingRoute(Object owner, int connection) {
+        if (connection != de.audi.atip.audio.AudioConnection.FILE_PLAYER_BORDBOOK) return;
+        synchronized (LOCK) {
+            if (lease == null || lease.owner != owner || !lease.activated || lease.revoked) return;
+            lease.routePending = true;
+        }
+        PlaybackTrace.event(owner, "route_request", connection);
+    }
+
+    public static void routeReady(Object owner) {
+        synchronized (LOCK) {
+            if (lease != null && lease.owner == owner) lease.routePending = false;
+        }
+    }
+
+    /** Only the first automatic TM media pause during our own AC201 handoff.
+     * Physical focus, mute, calls and manual pause commands retain stock handling. */
+    public static boolean internalPause(DispatcherBase dispatcher) {
+        Lease candidate;
+        synchronized (LOCK) {
+            candidate = lease;
+            if (candidate == null || !candidate.routePending || candidate.revoked
+                    || focus == null || dispatcher != focus.dispatcher || !focus.logical
+                    || candidate.client != focus.client) return false;
+        }
+        boolean permitted;
+        try { permitted = candidate.permission.allowed(); }
+        catch (RuntimeException unavailable) { permitted = false; }
+        synchronized (LOCK) {
+            if (lease != candidate || !candidate.routePending || candidate.revoked
+                    || focus == null || dispatcher != focus.dispatcher || !focus.logical
+                    || candidate.client != focus.client) return false;
+            candidate.routePending = false;
+        }
+        PlaybackTrace.event(candidate.owner, "route_pause_ignored", permitted ? 1 : 0);
+        return permitted;
+    }
+
     /** A different client actually won stock session arbitration, even if
      * the physical app stayed Media and no new raw focus event is generated. */
     public static void attaching(Object owner) {

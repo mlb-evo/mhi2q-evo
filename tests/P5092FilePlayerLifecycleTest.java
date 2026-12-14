@@ -167,7 +167,7 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
         expect("state=2 releaseVolumelock jobFinished ");
     }
 
-    private void run() throws Exception {
+    void run(P5092PlaybackAudioTest route) throws Exception {
         IFilePlayer player = (IFilePlayer) proxy(IFilePlayer.class);
         IQueueExecutionContext queue = (IQueueExecutionContext) proxy(IQueueExecutionContext.class);
         IMediaFilePlayerSession client = (IMediaFilePlayerSession) proxy(IMediaFilePlayerSession.class);
@@ -182,7 +182,9 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
             new Class[] {LogChannel.class, IFilePlayer.class, sessionPlayer, FilePlayerAdapterImpl.class}
         ).newInstance(new Object[] {LOG, player, handle, new FilePlayerAdapterImpl(LOG, player)});
 
+        if (route != null) route.beforeAttach(client);
         attach.start(queue);
+        if (route != null) route.afterAttach(client);
         expect("request resume requestVolumelock ");
         attach.onAudioStateChanged();
         expect("");
@@ -218,7 +220,13 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
 
         /* The fast path checks the route ID even when it is currently idle. */
         audioState = AUDIO_IDLE;
+        if (route != null) route.beforeAttach(client);
         attach.start(queue);
+        if (route != null) {
+            check(!com.luka.carplay.playback.P5092PlaybackAudio.internalPause(route.queue),
+                "unchanged route suppressed a pause");
+            route.audio.end(client);
+        }
         expect("attached context state=1 active jobFinished ");
     }
 
@@ -266,7 +274,7 @@ public final class P5092FilePlayerLifecycleTest implements InvocationHandler {
 
     public static void main(String[] args) throws Exception {
         P5092FilePlayerLifecycleTest test = new P5092FilePlayerLifecycleTest();
-        test.run();
+        test.run(null);
         test.runAbsoluteSeek();
         test.runModeAdmission();
         System.out.println("P5092 stock FilePlayer attach, URL, pause/resume, seek and release PASS");

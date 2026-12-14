@@ -171,6 +171,7 @@ public final class P5092FilePlayer {
         if (url == null || (session != null && session.closing)) return false;
         if (wantsPlay == play) return true;
         wantsPlay = play;
+        if (!play && session != null) P5092PlaybackAudio.routeReady(session);
         try {
             if (session == null) {
                 Session opening = new Session();
@@ -362,6 +363,7 @@ public final class P5092FilePlayer {
 
         public void onActive(IMediaSessionPlayer player) {
             if (session != this || closing) return;
+            P5092PlaybackAudio.routeReady(this);
             trace("active");
             if (!permission.allowed() || !audio.current(this) || !(player instanceof IMediaFileSessionPlayer)) {
                 stop();

@@ -23,11 +23,15 @@ public final class PatchFilePlayerEntry implements Opcodes {
     static final String FOCUS = "de/audi/app/terminalmode/audio/AudioManager$AudioFocusClient$1";
     static final String FOCUS_CLIENT = "de/audi/app/terminalmode/audio/AudioManager$AudioFocusClient";
     static final String AUDIO_MANAGER = "de/audi/app/terminalmode/audio/AudioManager";
+    static final String WRAPPER = BASE + "content/media/fileplayer/FilePlayerSession";
+    static final String ATTACH = BASE + "content/media/fileplayer/content/JobAttachSession";
+    static final String SYNC = "de/audi/app/terminalmode/audio/AudibleStateSyncer";
+    static final String AUDIBLE = SYNC + "$AudioStateListener";
     static final String AUDIO_HELPER = "com/luka/carplay/playback/P5092PlaybackAudio";
     static final String HELPER = "com/luka/carplay/playback/NativeEntrySource";
     static final String DSI = "Lorg/dsi/ifc/media/DSIMediaPlayer;";
     static final String DISPATCHER = "Lde/esolutions/fw/util/commons/job/DispatcherBase;";
-    static final String[] OWNERS = {CONTENT, SESSION, CONTROLLER, LISTENER, SERVICE, OPEN, FOCUS, URL_JOB, CLOSE, EXTERNAL};
+    static final String[] OWNERS = {CONTENT, SESSION, CONTROLLER, LISTENER, SERVICE, OPEN, FOCUS, URL_JOB, CLOSE, EXTERNAL, WRAPPER, ATTACH, AUDIBLE};
     static final String[] HASHES = {
         "367b3a965fafcdeb8ba080f7de277d4df77167b19a745f51b1bf60224b60cad1",
         "400f10ccdb1ffc4f3d67766334c547193923e9cdff13b7149949b4fae81e1ccf",
@@ -38,7 +42,10 @@ public final class PatchFilePlayerEntry implements Opcodes {
         "629f6c9a2458295606e484a5745445be25ac8a0494c2f829c338d294389390d0",
         "e8444587bece2bbf4ade3655a576f76864204587be10fdbe139a856ba20d6251",
         "54864697a378961076b01debdfb41416b9ce50c472c9ba0f7915969d2f9f28fd",
-        "38f4ce0f3d8cd8245ae2e4c9258512edd4ec80ca1d122a3c952e01b6a3b6c8d6"
+        "38f4ce0f3d8cd8245ae2e4c9258512edd4ec80ca1d122a3c952e01b6a3b6c8d6",
+        "6572167a97918c084b8d16ebbbc57bba949217c07eb0e2c972e4bb9a34442e17",
+        "93fbdb2a8ca8f328755e203b2ad873d0cae3270c5cc1343be34bcd00cbe48945",
+        "addbe9065512e96c8949fdcf09343a71bdd2734db9d97c3ebbb6c12e6d3fc4d8"
     };
 
     static MethodNode method(ClassNode cls, String name, String desc) {
@@ -137,6 +144,52 @@ public final class PatchFilePlayerEntry implements Opcodes {
                     m.instructions.insertBefore(n, code); attaches++;
                 }
             if (attaches != 2) throw new IllegalArgumentException("Unreviewed open attachment count " + attaches);
+        } else if (WRAPPER.equals(cls.name)) {
+            MethodNode owner = getter(cls, "carplayRouteOwner", "Ljava/lang/Object;");
+            owner.instructions.add(new FieldInsnNode(GETFIELD, WRAPPER, "clientSession",
+                "Lde/audi/atip/interapp/media/IMediaPlayerSession;"));
+            owner.instructions.add(new InsnNode(ARETURN));
+        } else if (ATTACH.equals(cls.name)) {
+            MethodNode start = method(cls, "start", "()V");
+            int matches = 0;
+            for (AbstractInsnNode n : start.instructions.toArray()) {
+                if (!(n instanceof MethodInsnNode)) continue;
+                MethodInsnNode call = (MethodInsnNode)n;
+                if (!"requestAudio".equals(call.name) || !"(IZ)V".equals(call.desc)) continue;
+                // Preserve the original manager, connection and boolean on the stack.
+                InsnList route = new InsnList();
+                route.add(new InsnNode(DUP2));
+                route.add(new InsnNode(POP));
+                route.add(new VarInsnNode(ALOAD, 0));
+                route.add(new FieldInsnNode(GETFIELD, ATTACH, "sessionPlayer", "L" + SESSION + ";"));
+                route.add(new MethodInsnNode(INVOKEVIRTUAL, SESSION, "getSession", "()L" + WRAPPER + ";", false));
+                route.add(new MethodInsnNode(INVOKEVIRTUAL, WRAPPER, "carplayRouteOwner", "()Ljava/lang/Object;", false));
+                route.add(new InsnNode(SWAP));
+                route.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "requestingRoute", "(Ljava/lang/Object;I)V", false));
+                start.instructions.insertBefore(n, route); matches++;
+            }
+            if (matches != 1) throw new IllegalArgumentException("Unreviewed audio route request");
+        } else if (AUDIBLE.equals(cls.name)) {
+            MethodNode pause = method(cls, "onPause", "()V");
+            int matches = 0;
+            for (AbstractInsnNode n : pause.instructions.toArray()) {
+                if (n.getOpcode() != IFEQ) continue;
+                // Stock has already checked PLAYING/SEEK. Reuse its no-op return.
+                InsnList gate = new InsnList();
+                gate.add(new VarInsnNode(ALOAD, 0));
+                gate.add(new FieldInsnNode(GETFIELD, AUDIBLE, "this$0", "L" + SYNC + ";"));
+                gate.add(new MethodInsnNode(INVOKESTATIC, SYNC, "access$700",
+                    "(L" + SYNC + ";)Lde/audi/app/terminalmode/IContext;", false));
+                gate.add(new MethodInsnNode(INVOKEINTERFACE, "de/audi/app/terminalmode/IContext",
+                    "getDispatcher", "()" + DISPATCHER, true));
+                gate.add(new MethodInsnNode(INVOKESTATIC, AUDIO_HELPER, "internalPause", "(" + DISPATCHER + ")Z", false));
+                gate.add(new JumpInsnNode(IFNE, ((JumpInsnNode)n).label));
+                gate.add(trace("tm_media_pause", false));
+                pause.instructions.insert(n, gate); matches++;
+            }
+            if (matches != 1) throw new IllegalArgumentException("Unreviewed audible pause");
+            method(cls, "onPauseByMute", "()V").instructions.insert(trace("tm_media_mute", false));
+            method(cls, "onResume", "()V").instructions.insert(trace("tm_media_resume", false));
         } else if (FOCUS.equals(cls.name)) {
             cls.interfaces.add(AUDIO_HELPER + "$Replay");
             MethodNode replay = new MethodNode(ACC_PUBLIC | ACC_SYNTHETIC, "playbackReplay", "()V", null, null);
@@ -239,7 +292,16 @@ public final class PatchFilePlayerEntry implements Opcodes {
             c.add(new MethodInsnNode(INVOKESTATIC, TRACE, "event", "(Ljava/lang/Object;Ljava/lang/String;I)V", false));
             c.add(done); c.add(new InsnNode(RETURN));
         } else if (CONTROLLER.equals(cls.name)) {
-            method(cls, "setPlaybackMode", "(I)Z").instructions.insert(trace("mode_request", true));
+            MethodNode modeRequest = method(cls, "setPlaybackMode", "(I)Z");
+            modeRequest.instructions.insert(trace("mode_request", true));
+            int sends = 0;
+            for (AbstractInsnNode n : modeRequest.instructions.toArray()) {
+                if (n instanceof MethodInsnNode && "setPlaybackMode".equals(((MethodInsnNode)n).name)) {
+                    modeRequest.instructions.insert(n, trace("mode_sent", true));
+                    sends++;
+                }
+            }
+            if (sends != 1) throw new IllegalArgumentException("Unreviewed mode submission");
             cls.interfaces.add(HELPER + "$Target");
             cls.fields.add(new FieldNode(ACC_VOLATILE | ACC_SYNTHETIC, "carplayConfirmedMode",
                 "Ljava/lang/Object;", null, null));
