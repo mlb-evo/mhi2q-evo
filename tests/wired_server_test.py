@@ -59,7 +59,11 @@ def info(c, seq=7, method='GET', path='/info', allowed=False):
     h, body = receive(c)
     assert h[b'CSeq'].strip() == str(seq).encode()
     profile = plistlib.loads(body)
-    assert profile['videoPlaybackInfo'] == {'videoPlaybackAllowed': allowed}
+    video = profile['videoPlaybackInfo']
+    assert video['videoPlaybackAllowed'] is allowed
+    assert video['featuresEx'] == 'gQtERAEAAAAB'
+    assert len(video['playbackCapabilities']) == 7
+    assert all(value is False for value in video['playbackCapabilities'].values())
     identity = {key: profile[key] for key in (
         'deviceID', 'macAddress', 'name', 'model', 'sourceVersion', 'features')}
     assert identity == {'deviceID': '02:11:22:33:44:55',

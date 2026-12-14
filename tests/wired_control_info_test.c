@@ -28,8 +28,16 @@ static void check_profile(const unsigned char *bytes, size_t size, unsigned expe
     unsigned allowed;
     uint64_t allowed_value = 1;
     assert(bp_dict(&v, v.root, AP_PLAYBACK_INFO, &object) && bp_dict_count(&v, object, &count) &&
-           count == 1 && bp_dict(&v, object, AP_PLAYBACK_INFO_ALLOWED, &allowed) &&
+           count == 3 && bp_dict(&v, object, AP_PLAYBACK_INFO_ALLOWED, &allowed) &&
            bp_uint(&v, allowed, &allowed_value) && allowed_value == expected_allowed);
+    unsigned mask, capabilities;
+    const unsigned char *text;
+    size_t length;
+    assert(bp_dict(&v, object, AP_PLAYBACK_FEATURES_EX, &mask) &&
+           bp_bytes(&v, mask, BP_ASCII_STRING, &text, &length) &&
+           length == strlen("gQtERAEAAAAB") && !memcmp(text, "gQtERAEAAAAB", length));
+    assert(bp_dict(&v, object, AP_PLAYBACK_CAPABILITIES, &capabilities) &&
+           bp_dict_count(&v, capabilities, &count) && count == 7);
     assert(bp_dict(&v, v.root, WI_FIELD_FEATURES, &object));
     assert(bp_uint(&v, object, &features) && features == UINT64_C(0x144440b80));
     assert(bp_dict(&v, v.root, WI_FIELD_DISPLAYS, &object));

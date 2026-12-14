@@ -145,6 +145,10 @@ transports (`cp_playback` in `struct cp_session`):
   `core.playback.negotiated`; an unproposed echo reportedly fails activation
   (-6735). `/info` carries the current `videoPlaybackInfo.videoPlaybackAllowed`:
   a valid native Park report plus an acknowledged current Java player scope.
+  The same dictionary includes the DiPlay-style `featuresEx` string (transport
+  mask with bits 0 and 64 set, little-endian bytes encoded as Base64). Bit 64
+  has no confirmed FCUP semantics. All seven optional `playbackCapabilities`
+  are false. Audio-only handoff releases video without a dedicated player UI.
   Unknown gear, source loss or HMI disconnect deny playback. The shared event
   scheduler sends `setVideoPlaybackAllowed {params: {videoPlaybackAllowed}}`
   after negotiation and event readiness, including before RECORD. It retains
@@ -373,11 +377,7 @@ iAP/settings SETUP and audio-failure rollback. The synthetic iPhone in
 repeated setup, seed reuse, selective TEARDOWN and continued iAP activity.
 These are host checks; phone/P5092 validation is still required.
 
-Not implemented: the Cinemo player, `setVideoPlaybackAllowed` events,
-overlay UI,
-`featuresEx`/`playbackCapabilities`, feature bit 35 and TLS-PSK, and reply
-bodies (`playbackInfo` shapes are unconfirmed). Nothing here was run on a
-phone or on P5092.
+Overlay UI, feature bit 35 and TLS-PSK remain outside this profile.
 
 TEARDOWN follows one contract for both transports (user-approved alignment to
 WLAN, 2026-11-08). Selective TEARDOWN validates every selector before closing

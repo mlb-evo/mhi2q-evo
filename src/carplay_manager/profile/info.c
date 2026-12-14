@@ -455,11 +455,44 @@ static int info_extendedfeatures(struct wi_builder *b) {
     };
     return bp_array(b->writer, refs, sizeof(refs) / sizeof(refs[0]));
 }
-/* Permission is live session state, independent of the frozen capability
- * profile. featuresEx/playbackCapabilities remain omitted: unconfirmed content. */
+/* Nine little-endian bytes form three complete Base64 groups. Keep the
+ * transport's root features and Bonjour advertisement unchanged. */
+static int video_features_ex(struct wi_builder *b) {
+    static const char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    unsigned char bits[AP_PLAYBACK_FEATURE_BIT_64 / 8 + 1] = {0};
+    uint64_t legacy = carplay_info_features(b->transport) | AP_PLAYBACK_FEATURE_BIT_0;
+    for (size_t i = 0; i < sizeof(legacy); ++i) {
+        bits[i] = (unsigned char)(legacy >> (8 * i));
+    }
+    bits[AP_PLAYBACK_FEATURE_BIT_64 / 8] |= 1u << (AP_PLAYBACK_FEATURE_BIT_64 % 8);
+    char encoded[sizeof(bits) / 3 * 4 + 1];
+    size_t n = 0;
+    for (size_t i = 0; i < sizeof(bits); i += 3) {
+        unsigned group = (unsigned)bits[i] << 16 | (unsigned)bits[i + 1] << 8 | bits[i + 2];
+        encoded[n++] = alphabet[group >> 18];
+        encoded[n++] = alphabet[(group >> 12) & 63];
+        encoded[n++] = alphabet[(group >> 6) & 63];
+        encoded[n++] = alphabet[group & 63];
+    }
+    encoded[n] = 0;
+    return wi_text(b->writer, encoded);
+}
 static int info_videoplayback(struct wi_builder *b) {
+    /* Audio-only handoff releases the video item. No dedicated audio-only UI. */
+    int unsupported = wi_intern(b->writer, bp_bool(b->writer, 0));
+    const struct wi_pair capabilities[] = {
+        {AP_PLAYBACK_OFFLINE_HLS, unsupported},   {AP_PLAYBACK_SHAREPLAY, unsupported},
+        {AP_PLAYBACK_INTERSTITIALS, unsupported}, {AP_PLAYBACK_TIMELINE, unsupported},
+        {AP_PLAYBACK_METRICS, unsupported},       {AP_PLAYBACK_AUDIO_ONLY_UI, unsupported},
+        {AP_PLAYBACK_FPS_STOP, unsupported},
+    };
     const struct wi_pair pairs[] = {
-        {AP_PLAYBACK_INFO_ALLOWED, bp_bool(b->writer, b->playback_allowed)}};
+        {AP_PLAYBACK_INFO_ALLOWED, wi_intern(b->writer, bp_bool(b->writer, b->playback_allowed))},
+        {AP_PLAYBACK_FEATURES_EX, video_features_ex(b)},
+        {AP_PLAYBACK_CAPABILITIES,
+         wi_object(b->writer, capabilities, sizeof(capabilities) / sizeof(capabilities[0]))},
+    };
     return wi_object(b->writer, pairs, sizeof(pairs) / sizeof(pairs[0]));
 }
 static int info(struct wi_builder *b) {

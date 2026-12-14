@@ -1,5 +1,6 @@
 #ifndef AIRPLAY_PLAYBACK_H
 #define AIRPLAY_PLAYBACK_H
+#include <stdint.h>
 /* AirPlay Playback V2 (CarPlay "video in car") wire names. Sources: iOS 27
  * 24A5418b static RE (mhi2-carplay-cluster CARPLAY_VIDEO_PLAYBACK.md) and
  * the independent DiPlay notes. None of it is confirmed by a P5092 capture;
@@ -11,6 +12,19 @@
 /* /info dictionary whose presence CarKit tests, and its permission key. */
 #define AP_PLAYBACK_INFO "videoPlaybackInfo"
 #define AP_PLAYBACK_INFO_ALLOWED "videoPlaybackAllowed"
+#define AP_PLAYBACK_FEATURES_EX "featuresEx"
+#define AP_PLAYBACK_CAPABILITIES "playbackCapabilities"
+#define AP_PLAYBACK_OFFLINE_HLS "supportsOfflineHLS"
+#define AP_PLAYBACK_SHAREPLAY "supportsAirPlayVideoWithSharePlay"
+#define AP_PLAYBACK_INTERSTITIALS "supportsInterstitials"
+#define AP_PLAYBACK_TIMELINE "supportsIntegratedTimeline"
+#define AP_PLAYBACK_METRICS "supportsAVMetrics"
+#define AP_PLAYBACK_AUDIO_ONLY_UI "supportsUIForAudioOnlyContent"
+#define AP_PLAYBACK_FPS_STOP "supportsFPSSecureStop"
+/* DiPlay VideoInCar.featuresEx adds bits 0 and 64 to the transport mask.
+ * The meaning of bit 64 and any connection to FCUP remain unconfirmed. */
+#define AP_PLAYBACK_FEATURE_BIT_0 UINT64_C(1)
+#define AP_PLAYBACK_FEATURE_BIT_64 64u
 #define AP_PLAYBACK_SET_ALLOWED "setVideoPlaybackAllowed"
 
 /* POST /command binds to a stream-130 instance with X-Apple-StreamID
