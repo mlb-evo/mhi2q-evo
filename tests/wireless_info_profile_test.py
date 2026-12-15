@@ -8,6 +8,19 @@ from wireless_info_profile import profile
 
 
 class InfoProfileTest(unittest.TestCase):
+    def check_video(self, info, encoded):
+        video = info['videoPlaybackInfo']
+        self.assertEqual(set(video), {'videoPlaybackAllowed', 'featuresEx', 'playbackCapabilities'})
+        self.assertIs(video['videoPlaybackAllowed'], False)
+        self.assertEqual(video['featuresEx'], encoded)
+        capabilities = video['playbackCapabilities']
+        self.assertEqual(set(capabilities), {
+            'supportsOfflineHLS', 'supportsAirPlayVideoWithSharePlay', 'supportsInterstitials',
+            'supportsIntegratedTimeline', 'supportsAVMetrics', 'supportsUIForAudioOnlyContent',
+            'supportsFPSSecureStop'})
+        for value in capabilities.values():
+            self.assertIs(value, False)
+
     def test_complete_native_profile(self):
         info = profile('02:00:00:00:00:01', '02:00:00:00:00:03')
         self.assertEqual(info['deviceID'], '02:00:00:00:00:01')
@@ -41,6 +54,8 @@ class InfoProfileTest(unittest.TestCase):
             {'type': 102, 'audioType': 'media', 'audioOutputFormats': 0x800000},
             {'type': 103, 'audioType': 'media', 'audioOutputFormats': 0x400000, 'audioOutputFormatsExtended': [23]}])
         self.assertEqual(info['mainBufferedInfo'], {})
+        # Playback V2 is advertised but never allowed (user decision 2026-12-09).
+        self.check_video(info, '465TVmEAAAAB')
         # Independent literal rows, including omitted audioType and type102/default.
         self.assertEqual(info['audioLatencies'], [
             dict({'type': stream_type, 'inputLatencyMicros': 0, 'outputLatencyMicros': 0},
@@ -81,8 +96,9 @@ class InfoProfileTest(unittest.TestCase):
         self.assertEqual(set(wired), set(identity) | {'displays', 'hidDevices', 'modes', 'audioFormats', 'audioLatencies',
             'manufacturer', 'nightMode', 'oemIcon', 'oemIconLabel', 'oemIconVisible', 'rightHandDrive',
             'statusFlags', 'extendedFeatures', 'keepAliveLowPower', 'keepAliveSendStatsAsBody', 'limitedUI',
-            'mainBufferedInfo'})
+            'mainBufferedInfo', 'videoPlaybackInfo'})
         self.assertEqual(wired['mainBufferedInfo'], {})
+        self.check_video(wired, 'gQtERAEAAAAB')
         self.assertEqual(wired['statusFlags'], 4)
         self.assertEqual(wired['extendedFeatures'], ['vocoderInfo', 'enhancedRequestCarUI'])
         self.assertIs(wired['keepAliveLowPower'], False)

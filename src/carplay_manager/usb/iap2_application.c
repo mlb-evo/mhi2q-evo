@@ -338,6 +338,8 @@ int cm_usb_iap2_application_tick(struct cm_usb_iap2_application *a, uint64_t now
     a->diagnostic_now = now;
     struct cm_vehicle_measurements navigation_measurements = {0};
     (void)dsicarplay_vehicle_snapshot(a->provider, &navigation_measurements, NULL);
+    carplay_cluster_playback_park(a->cluster, navigation_measurements.park_valid &&
+                                                  navigation_measurements.parked);
     if (!a->scheduler.finishing) {
         carplay_cluster_tick(a->cluster, now, &navigation_measurements.fix);
     }

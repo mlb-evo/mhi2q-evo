@@ -266,6 +266,12 @@ os.write(1,b'MFI1\x00\x00'+len(data).to_bytes(2,'big')+data)
                 os.close(fd)
 
 
+def endpoint_lost(log):
+    # The closed pty master is seen by poll (macOS) or, when a write is
+    # pending, by the write first (Linux: EIO).
+    return 'usb_poll_failed' in log or 'usb_write_failed' in log
+
+
 def run(executable, scenario, ackless=False):
     with tempfile.TemporaryDirectory(prefix='cm-session.') as temp:
         p = Peer(executable, Path(temp), scenario, ackless)
@@ -279,7 +285,7 @@ def run(executable, scenario, ackless=False):
                 p.stage(1)
                 p.unplug()
                 p.wait_exit(1)
-                assert 'usb_poll_failed' in p.log.read_text()
+                assert endpoint_lost(p.log.read_text())
                 assert no_status(p.reader), 'milestone after endpoint loss'
                 return
             if scenario == 'identity_failure':
@@ -345,7 +351,7 @@ def run(executable, scenario, ackless=False):
                 if scenario == 'unplug_helper':
                     p.unplug()
                     p.wait_exit(1)
-                    assert 'usb_poll_failed' in p.log.read_text()
+                    assert endpoint_lost(p.log.read_text())
                 else:
                     os.kill(p.pid, signal.SIGTERM)
                     p.wait_exit(0)
@@ -419,7 +425,7 @@ def run(executable, scenario, ackless=False):
             if scenario == 'unplug_ready':
                 p.unplug()
                 p.wait_exit(1)
-                assert 'usb_poll_failed' in p.log.read_text()
+                assert endpoint_lost(p.log.read_text())
             else:
                 os.kill(p.pid, signal.SIGTERM)
                 p.wait_exit(0)

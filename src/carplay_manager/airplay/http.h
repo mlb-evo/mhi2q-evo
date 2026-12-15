@@ -1,13 +1,17 @@
 #ifndef AIRPLAY_HTTP_H
 #define AIRPLAY_HTTP_H
 #include <stddef.h>
+#include <stdint.h>
 #define AP_HTTP_TYPE_BINARY_PLIST "application/x-apple-binary-plist"
 #define AP_HTTP_MAX 65536u
+#define AP_RESOURCE_MAX (8u * 1024u * 1024u)
 #define AP_HTTP_HEADER_MAX_BYTES 8192u
 #define AP_HTTP_HEADER_CONTENT_LENGTH "content-length"
 #define AP_HTTP_HEADER_CONTENT_TYPE "content-type"
 #define AP_HTTP_HEADER_TRANSFER_ENCODING "transfer-encoding"
 #define AP_HTTP_HEADER_CSEQ "cseq"
+/* Playback V2 stream binding (lower case, matched case-insensitively). */
+#define AP_HTTP_HEADER_STREAM_ID "x-apple-streamid"
 #define AP_HTTP_HTTP_VERSION "HTTP/1.1"
 #define AP_HTTP_RTSP_VERSION "RTSP/1.0"
 #define AP_HTTP_PATH_INFO "/info"
@@ -35,14 +39,25 @@ enum ap_http_response_status {
 /* Parser storage bound, including NUL; includes buffered audio control methods. */
 #define AP_HTTP_METHOD_TEXT_BYTES 32u
 #define AP_HTTP_CONTENT_TYPE_BYTES 128u
+/* X-Apple-StreamID state. Unlike CSeq a malformed or repeated value does
+ * not fail the message: legacy routes never read it, and the Playback V2
+ * route refuses an invalid binding. */
+enum ap_http_stream_id {
+    AP_HTTP_STREAM_ID_ABSENT,
+    AP_HTTP_STREAM_ID_VALID,
+    AP_HTTP_STREAM_ID_INVALID
+};
 struct ap_http_request {
     char method[AP_HTTP_METHOD_TEXT_BYTES], path[128], cseq[24];
     char content_type[AP_HTTP_CONTENT_TYPE_BYTES];
     size_t head, body, total;
     unsigned response;
+    enum ap_http_stream_id stream_id_state;
+    uint64_t stream_id;
 };
 /* Case-insensitive suffix match used by the saved CarPlay URL dispatcher. */
 int ap_http_path_is(const char *path, const char *suffix);
 /* 1 complete, 0 incomplete, -1 invalid. No transfer encoding/chunked messages. */
+int ap_http_parse_resource(const unsigned char *, size_t, struct ap_http_request *);
 int ap_http_parse(const unsigned char *, size_t, struct ap_http_request *);
 #endif

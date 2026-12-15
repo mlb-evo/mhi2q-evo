@@ -68,11 +68,12 @@ docker run --rm \
   javac -source 1.4 -target 1.4 -cp "$CP" -sourcepath "$GEN:$SRC" -d "$OUT" -Xlint:-options @"$SRCLIST"
   # Preserve the firmware SDS implementation; inject only the CarPlay idle-PTT branch.
   PATCH_TOOLS=$(mktemp -d)
-  javac -XDignore.symbol.file -d "$PATCH_TOOLS" /src/patch-tools/PatchVoiceButton.java /src/patch-tools/PatchCarplayStartupTrace.java /src/patch-tools/VerifyCarplayStartupTrace.java /src/patch-tools/PatchPhoneReminder.java /src/patch-tools/PatchVehicleFuelSearch.java
+  javac -XDignore.symbol.file -d "$PATCH_TOOLS" /src/patch-tools/PatchVoiceButton.java /src/patch-tools/PatchCarplayStartupTrace.java /src/patch-tools/VerifyCarplayStartupTrace.java /src/patch-tools/PatchPhoneReminder.java /src/patch-tools/PatchVehicleFuelSearch.java /src/patch-tools/PatchFilePlayerEntry.java
   java -cp "$PATCH_TOOLS" PatchVoiceButton /firmware/stock.jar "$OUT"
   java -cp "$PATCH_TOOLS" PatchCarplayStartupTrace /firmware/stock.jar "$OUT"
   java -cp "$PATCH_TOOLS" PatchPhoneReminder /firmware/stock.jar "$OUT"
   java -cp "$PATCH_TOOLS" PatchVehicleFuelSearch /firmware/stock.jar "$OUT"
+  java -cp "$PATCH_TOOLS" PatchFilePlayerEntry /firmware/stock.jar "$OUT"
   # Generated VC text metrics/Unicode tables (VCTextData) ship inside the JAR.
   # Ordinary builds never read firmware fonts or run tools/generate_vc_text_data.py.
   cp -R /src/java_resources/. "$OUT/"
@@ -82,6 +83,7 @@ docker run --rm \
   java -cp "$PATCH_TOOLS" VerifyCarplayStartupTrace /firmware/stock.jar "$OUTJAR"
   java -cp "$PATCH_TOOLS" PatchPhoneReminder --verify /firmware/stock.jar "$OUTJAR"
   java -cp "$PATCH_TOOLS" PatchVehicleFuelSearch --verify /firmware/stock.jar "$OUTJAR"
+  java -cp "$PATCH_TOOLS" PatchFilePlayerEntry --verify /firmware/stock.jar "$OUTJAR"
   rm -rf /src/build/java
 '
 

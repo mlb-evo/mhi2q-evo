@@ -23,7 +23,7 @@ LOCKS="/tmp/carplay_video_auto.install-lock /mnt/app/eso/bin/apps/btstack.loader
 # Entry points start the profile: SI and btstack launchers, Java patch, SI and
 # DSI startup configuration. Install commits them after every other target;
 # restore and rollback return them to the base first. A partial set never runs.
-ENTRY='si_loader_launcher bt_loader_launcher carplay_hook.jar smartphone_integrator.json dsistartup.json'
+ENTRY='si_loader_launcher bt_loader_launcher carplay_hook.jar smartphone_integrator.json dsistartup.json medialauncher.json'
 # Launchers of earlier builds started their hooks only while these files existed.
 LEGACY_ENABLE="$H/si_wireless.enabled $H/bt_loader_probe.arm $H/carplay_video_auto.enabled"
 fail() { echo "STOP: $*" >&2; exit 1; }
@@ -154,7 +154,9 @@ active_views_known() {
     known si_loader_launcher /eso/bin/apps/smartphone_integrator "$(factory_of si_loader_launcher)" &&
         known bt_loader_launcher /eso/bin/apps/btstack "$(factory_of bt_loader_launcher)" &&
         known smartphone_integrator.json /etc/eso/production/smartphone_integrator.json \
-            "$(factory_of smartphone_integrator.json)" || fail 'Active firmware view differs'
+            "$(factory_of smartphone_integrator.json)" &&
+        known medialauncher.json /etc/eso/production/medialauncher.json \
+            "$(factory_of medialauncher.json)" || fail 'Active firmware view differs'
 }
 rollback() {
     rollback_ok=1
@@ -291,11 +293,13 @@ for path in $LEGACY_ENABLE; do absent "$path" || fail "Earlier enable file prese
 if [ "$mode" = install ]; then
     verify /eso/bin/apps/smartphone_integrator "$B/si_loader_launcher.cksum" &&
         verify /eso/bin/apps/btstack "$B/bt_loader_launcher.cksum" &&
-        verify /etc/eso/production/smartphone_integrator.json "$B/smartphone_integrator.json.cksum"
+        verify /etc/eso/production/smartphone_integrator.json "$B/smartphone_integrator.json.cksum" &&
+        verify /etc/eso/production/medialauncher.json "$B/medialauncher.json.cksum"
 else
     matches_factory /eso/bin/apps/smartphone_integrator "$(factory_of si_loader_launcher)" &&
         matches_factory /eso/bin/apps/btstack "$(factory_of bt_loader_launcher)" &&
-        matches_factory /etc/eso/production/smartphone_integrator.json "$(factory_of smartphone_integrator.json)"
+        matches_factory /etc/eso/production/smartphone_integrator.json "$(factory_of smartphone_integrator.json)" &&
+        matches_factory /etc/eso/production/medialauncher.json "$(factory_of medialauncher.json)"
 fi || fail 'Installed active firmware view differs'
 sync
 success=1

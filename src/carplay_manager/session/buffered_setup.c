@@ -25,7 +25,8 @@ bool cp_buffered_setup_profile_matches(const struct ap_setup_descriptor *d, bool
     bool default_mode = d->audio_mode_valid &&
                         d->audio_mode_size == strlen(WAC_AUDIO_ROLE_DEFAULT) &&
                         memcmp(d->audio_mode, WAC_AUDIO_ROLE_DEFAULT, d->audio_mode_size) == 0;
-    bool mode_ok = !d->audio_mode_present || default_mode;
+    /* audioMode is metadata, not a codec selector (as in DiPlay). */
+    bool mode_ok = !d->audio_mode_present || d->audio_mode_valid;
     bool matches = main_buffered && role_ok && key_ok && mode_ok;
     const char *results[sizeof(numbers) / sizeof(numbers[0])];
     for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); ++i) {

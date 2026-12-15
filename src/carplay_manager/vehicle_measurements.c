@@ -62,6 +62,9 @@ void cm_vehicle_measurements_normalize(const struct cm_vehicle_raw_measurements 
     out->reverse = out->reverse_valid && raw->reverse;
     out->standstill_valid = cm_vehicle_dsi_valid(raw->standstill_validity);
     out->standstill = out->standstill_valid && raw->standstill;
+    out->park_valid = raw->park_valid;
+    out->parked = raw->parked;
+    out->park_observed_ms = raw->park_observed_ms;
     const struct cm_vehicle_bc_value *speed =
         value_valid(&raw->real_speed, 1) ? &raw->real_speed : &raw->display_speed;
     if (cm_vehicle_dsi_valid(raw->speed_validity) && value_valid(speed, 1)) {

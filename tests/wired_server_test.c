@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "../src/carplay_manager/usb/airplay/server.h"
 #include "../src/common/async_log.h"
+#include "../src/carplay_manager/airplay/playback_reply.h"
 #include <arpa/inet.h>
 #include "wired_configuration_fixture.h"
 #include <assert.h>
@@ -22,6 +23,7 @@ static uint64_t now_ms(void) {
     return (uint64_t)t.tv_sec * 1000 + (unsigned)t.tv_nsec / 1000000;
 }
 static unsigned pending_home, pending_url, media_allowed = 1;
+static unsigned park_valid, parked, playback_bridge = 1;
 static int pending_media, pending_night = -1;
 static unsigned pending_media_release;
 static void modes(void *context, const struct dm_state *state) {
@@ -138,6 +140,74 @@ static void fixture_audio_cancel(void *ctx, unsigned lane, uint64_t id) {
     focus_prepared[lane] = 0;
     cp_log_printf("wired_fixture=audio_cancel lane=%u\n", lane);
 }
+static unsigned char playback_body[AP_PLAYBACK_REPLY_BYTES];
+static size_t playback_body_size;
+static unsigned playback_notification;
+static uint64_t playback_key, playback_stream, playback_deadline;
+static unsigned fixture_playback(void *context, uint64_t key, uint64_t stream,
+                                 const struct cp_playback_command *command, uint64_t now) {
+    (void)context;
+    struct ap_playback_reply reply;
+    struct ap_playback_scalar uuid = {0};
+    struct ap_playback_state state = {.ready = 1,
+                                      .playing = 1,
+                                      .position_known = 1,
+                                      .duration_known = 1,
+                                      .position_ms = 12345,
+                                      .duration_ms = 60000};
+    assert(!playback_deadline && key && stream);
+    assert(ap_playback_reply_capture(&reply, &command->inner, command->message));
+    assert(ap_playback_reply_encode(&reply, &uuid, &state, playback_body, sizeof(playback_body),
+                                    &playback_body_size));
+    playback_key = key;
+    playback_stream = stream;
+    playback_deadline = now + 50;
+    return 0;
+}
+static unsigned fixture_playback_poll(void *context, uint64_t key, uint64_t now) {
+    (void)context;
+    assert(playback_deadline && key == playback_key);
+    if (now < playback_deadline) {
+        return 0;
+    }
+    playback_deadline = 0;
+    return 200;
+}
+static size_t fixture_playback_reply(void *context, uint64_t key, const unsigned char **body,
+                                     uint64_t *stream) {
+    (void)context;
+    assert(!playback_deadline && key == playback_key);
+    *body = playback_body;
+    *stream = playback_stream;
+    size_t n = playback_body_size;
+    playback_body_size = 0;
+    return n;
+}
+static size_t fixture_playback_event(void *context, const unsigned char **body, uint64_t *stream) {
+    (void)context;
+    if (!playback_notification || !playback_stream) {
+        return 0;
+    }
+    struct ap_playback_scalar uuid = {0};
+    size_t n = 0;
+    assert(ap_playback_event_encode(playback_notification, &uuid, playback_body,
+                                    sizeof(playback_body), &n));
+    playback_notification = 0;
+    *body = playback_body;
+    *stream = playback_stream;
+    return n;
+}
+static int fixture_playback_allowed(void *context) {
+    (void)context;
+    return park_valid && parked && playback_bridge;
+}
+static void fixture_playback_close(void *context, uint64_t stream) {
+    (void)context;
+    if (!stream || stream == playback_stream) {
+        playback_notification = 0;
+        playback_body_size = playback_deadline = 0;
+    }
+}
 int main(int argc, char **argv) {
     assert(argc == 2 || argc == 3);
     assert(!cp_log_start(STDERR_FILENO, "wired_server_test"));
@@ -169,6 +239,12 @@ int main(int argc, char **argv) {
                                                          NULL,
                                                          fixture_capture_enabled};
     server.session.platform.bluetooth_handoff = bluetooth_handoff;
+    server.session.platform.playback = fixture_playback;
+    server.session.platform.playback_poll = fixture_playback_poll;
+    server.session.platform.playback_reply = fixture_playback_reply;
+    server.session.platform.playback_event = fixture_playback_event;
+    server.session.platform.playback_close = fixture_playback_close;
+    server.session.platform.playback_allowed = fixture_playback_allowed;
     server.session.platform.hmi.modes = modes;
     server.session.platform.hmi.text_input = text_input;
     server.session.platform.hmi.take = take;
@@ -197,6 +273,21 @@ int main(int argc, char **argv) {
                 media_allowed = 0;
             } else if (command == 'Y') {
                 media_allowed = 1;
+            } else if (command == 'V') {
+                park_valid = parked = 1;
+            } else if (command == 'J') {
+                park_valid = 1;
+                parked = 0;
+            } else if (command == '?') {
+                park_valid = parked = 0;
+            } else if (command == 'w') {
+                playback_notification = AP_PLAYBACK_NOTIFY_PAUSED;
+            } else if (command == 'e') {
+                playback_notification = AP_PLAYBACK_NOTIFY_ERROR;
+            } else if (command == 'Z') {
+                playback_bridge = 0;
+            } else if (command == 'z') {
+                playback_bridge = 1;
             } else if (command == 'p') {
                 capture_disabled = 1;
             } else if (command == 'u') {
@@ -246,6 +337,8 @@ int main(int argc, char **argv) {
     assert(server.listener < 0 && server.connection < 0 && server.event_listener < 0 &&
            server.timing < 0);
     assert(!server.control.security.client.pid);
+    assert(server.session.settings.listener < 0 && server.session.settings.fd < 0 &&
+           !server.session.settings.configured && !server.session.settings.active);
     cp_log_stop();
     return 0;
 }

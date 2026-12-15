@@ -16,6 +16,7 @@
 #define WCP_AUDIO102_DATA_PORT 42110
 #define WCP_AUDIO102_CONTROL_PORT 42111
 #define WCP_AUDIO103_DATA_PORT 42112
+#define WCP_SETTINGS_PORT 42113
 #if WCP_CLUSTER_PORT != CV_WIRELESS_PORT
 #error Cluster service and firewall port definitions differ
 #endif

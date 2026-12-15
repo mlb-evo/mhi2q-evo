@@ -31,7 +31,7 @@ public final class CarPlayApp {
     /* Modules, in start order.  Artwork is delivered by the stock DSI listener;
      * RgdModule turns carplay_manager route guidance into stock cluster BAP RGI. */
     private static final Module[] MODULES = new Module[] {
-        new ScreenModule(), new RgdModule(), new SteeringWheelInputModule()
+        new ScreenModule(), new RgdModule(), new SteeringWheelInputModule(), new PlaybackModule()
     };
 
     private static final Object lock = new Object();

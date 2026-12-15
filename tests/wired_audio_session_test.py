@@ -582,7 +582,9 @@ def run_buffered(binary, helper, folder):
             until(lambda: re.search(r'audio_state lane=0 type=100 .*driver_bytes=[1-9]', text()))
             setup = {'type': 103, 'audioType': 'media', 'audioFormat': 0x800000,
                      'audioFormatIndex': 23, 'packetFormatAPAP': False, 'spf': 1024,
-                     'shk': bytes(range(32))}
+                     'shk': bytes(range(32)), 'audioMode': 'moviePlayback'}
+            # Metadata values are unrestricted; malformed plist types are not.
+            control.request('SETUP', {'streams': [dict(setup, audioMode=123)]}, expected=461)
             control.request('SETUP', {'streams': [dict(setup, shk=bytes(31))]}, expected=461)
             assert 'wired_setup_rejected type=103 reason=buffered_profile' in text()
             row = control.request('SETUP', {'streams': [setup]})['streams'][0]
@@ -648,8 +650,11 @@ def run_buffered(binary, helper, folder):
             data.close()
             control.request('SETRATE', {'rate': 0.0}, expected=455)
             # The lane reopens with a fresh identity after teardown.
-            again = control.request('SETUP', {'streams': [dict(setup, packetFormatAPAP=True)]})['streams'][0]
+            # A changed audioMode is metadata, including on a reopened lane.
+            again = control.request('SETUP', {'streams': [dict(setup, packetFormatAPAP=True,
+                         audioMode='PRIVATE-BUFFERED-MODE\n')]})['streams'][0]
             assert again['dataPort'] == 42112
+            assert 'PRIVATE-BUFFERED-MODE' not in text()
             control.request('SETMAGICCOOKIE', {'magicCookieID': 42, 'magicCookie': COOKIE})
             control.request('TEARDOWN')
             p.wait(4)

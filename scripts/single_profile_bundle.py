@@ -21,9 +21,11 @@ TARGETS = (
     ('carplay_hook.jar', '/mnt/app/eso/hmi/lsd/jars/carplay_hook.jar', '644'),
     ('smartphone_integrator.json', CONFIG_TARGET + 'smartphone_integrator.json', '644'),
     ('dsistartup.json', CONFIG_TARGET + 'dsistartup.json', '644'),
+    ('medialauncher.json', CONFIG_TARGET + 'medialauncher.json', '644'),
 ) + tuple((name, HOOK_TARGET + name, mode) for name, mode in (
     ('smartphone_integrator.hook-host', '755'), ('libsi_wireless.so', '600'),
     ('libbt_loader_probe.so', '600'), ('carplay_manager', '755'),
+    ('libcarplay_media.so', '600'),
     ('identity_provider', '755'), ('mfi_auth_helper', '755'), ('carplay_audio_service', '755'),
     ('carplay_video_service', '755'), ('carplay_video_decoder', '755'),
     ('wireless_video_decoder', '755'), ('dmdt_capture', '755'), ('carplay_video_supervisor.sh', '755'),
@@ -45,6 +47,7 @@ FACTORY_CKSUMS = {
     'bt_loader_launcher': '2520397868 1852334',
     'smartphone_integrator.json': '1109459851 7391',
     'dsistartup.json': '3691760770 19590',
+    'medialauncher.json': '3281381861 7209',
     'pf.conf': '3215252280 10197',
     'pf.ecm0.conf': '646959160 10541',
     'pf.mlan0.conf': '1474385319 11183',
@@ -74,6 +77,9 @@ def current_rows(bundle):
     if not rows or any(len(row) != 4 for row in rows):
         return None
     if tuple(row[:3] for row in rows) != TARGETS or not all(valid_factory(row[3]) for row in rows):
+        import single_profile_history as history
+        if contract == history.pre_media_contract():
+            return None
         raise ValueError('Unsupported native SI target contract')
     return rows
 
@@ -106,7 +112,11 @@ def factory_absent(bundle):
     rows = current_rows(bundle)
     if rows is None:
         import single_profile_history as history
-        return {name for name, _, _ in history.targets(bundle) if (bundle / (name + '.absent')).is_file()}
+        if (bundle / 'profile-targets.txt').read_bytes() == history.pre_media_contract():
+            rows = history.rows(bundle)
+        else:
+            return {name for name, _, _ in history.targets(bundle)
+                    if (bundle / (name + '.absent')).is_file()}
     return {row[0] for row in rows if row[3] == FACTORY_ABSENT}
 
 
@@ -128,6 +138,10 @@ def validate_update_contract(previous, current):
     absent = factory_absent(current)
     for name, _, _ in set(new_targets) - set(old_targets):
         if name not in absent:
+            from media_preload_bundle import STOCK_CKSUM
+            if (name == 'medialauncher.json'
+                    and factory_cksums(current).get(name) == STOCK_CKSUM):
+                continue
             raise ValueError('Added target baseline must be absent: ' + name)
 
 
@@ -139,13 +153,19 @@ def left_absent(old_bundle, name):
 
 def previous_cksum(old_bundle, name, crc):
     """Installed bytes an earlier build left at a current target; 'absent' if it had none."""
+    if name not in {row[0] for row in retained_targets(old_bundle)} and name == 'medialauncher.json':
+        from media_preload_bundle import STOCK_CKSUM
+        return (STOCK_CKSUM + '\n').encode()
     return b'absent\n' if left_absent(old_bundle, name) else crc((old_bundle / name).read_bytes())
 
 
 def expected_cksums(bundle, crc):
     """Installed cksum text per current target name; 'absent' for files a build removes or lacks."""
-    return {name: 'absent\n' if left_absent(bundle, name) else crc((bundle / name).read_bytes())
-            for name, _, _ in TARGETS}
+    result = {}
+    for name, _, _ in TARGETS:
+        value = previous_cksum(bundle, name, crc)
+        result[name] = value.decode() if isinstance(value, bytes) else value
+    return result
 
 
 def verify_report(path, mode, expected, crc):
@@ -190,7 +210,11 @@ def factory(root):
 
 def augment(sources, root):
     """Add all prerequisites; the bundle carries no factory files."""
+    import media_preload_bundle
+    media_preload_bundle.validate(root / 'deploy/media/medialauncher.json')
     sources.update({
+        'medialauncher.json': root / 'deploy/media/medialauncher.json',
+        'libcarplay_media.so': root / 'build/p5092-media-hook/libcarplay_media.so',
         'maneuver_render': root / 'build/maneuver_render',
         'carplay_video_supervisor.sh': root / 'deploy/servicemgr/carplay_video_supervisor.sh',
         'dsistartup.json': root / 'deploy/servicemgr/dsistartup.json',

@@ -43,6 +43,7 @@ def main():
         ['sh', 'scripts/build_unified_manager_bootstrap.sh'],
         ['sh', 'scripts/build_carplay_manager.sh'],
         ['sh', 'scripts/build_si_hook.sh'],
+        ['sh', 'scripts/build_media_hook.sh'],
     ]
     libraries = ROOT / 'local_logs/p5092-comm-libraries.hg55x9j0/files/lib'
     si = ROOT / 'local_logs/wireless-mediaconnector/files/eso/bin/apps/smartphone_integrator'
@@ -136,7 +137,7 @@ def verify_guidance_ownership(package):
             'exitview_geometry': 'stock model, axes, strips, markings, arrows and still camera present'}
 
 
-def verify_package(stage_count=9):
+def verify_package(stage_count=10):
     package = ROOT / 'build/p5092-native-wireless'
     verify(package, expected=package)
     if not single.is_single(package):
@@ -161,6 +162,7 @@ def verify_package(stage_count=9):
         'bt_loader_launcher': ROOT / 'build/unified-manager-bootstrap/bt_loader_launcher',
         'btstack': ROOT / 'build/unified-manager-bootstrap/btstack.hook-host',
         'carplay_audio_service': ROOT / 'build/carplay-audio-service/carplay_audio_service',
+        'libcarplay_media.so': ROOT / 'build/p5092-media-hook/libcarplay_media.so',
     }
     artifacts.update({name: ROOT / 'build/carplay-manager' / name
                       for name in ('carplay_manager', 'identity_provider', 'mfi_auth_helper')})
@@ -173,6 +175,10 @@ def verify_package(stage_count=9):
     for name, path in artifacts.items():
         if digest(package / name) != digest(path):
             raise ValueError('Packaged artifact differs from full rebuild: ' + name)
+    import media_preload_bundle
+    media_preload_bundle.validate(package / 'medialauncher.json')
+    if not {'fp_lookup_ticket', 'fp_p5092_query'} <= defined_symbols(package / 'libcarplay_media.so'):
+        raise ValueError('Packaged Media preload lacks the native entry bridge')
     for name in single.MENU_SCRIPTS + ('mhi2q_evo.esd',):
         if digest(package / name) != digest(ROOT / 'deploy/mib' / name):
             raise ValueError('Packaged GEM menu differs from deploy/mib: ' + name)
@@ -190,7 +196,34 @@ def verify_package(stage_count=9):
                      'com/luka/carplay/telephony/GatedPhoneListener.class',
                      'com/luka/carplay/telephony/GatedAddressBook.class',
                      'de/audi/app/combi/bap/app/phone/ServiceManagerPhone.class',
-                     'com/luka/carplay/rgd/GuidanceScene.class'):
+                     'com/luka/carplay/rgd/GuidanceScene.class',
+                     'com/luka/carplay/playback/P5092FilePlayer.class',
+                     'com/luka/carplay/playback/P5092PlaybackAudio.class',
+                     'com/luka/carplay/playback/P5092PlaybackAudio$Replay.class',
+                     'de/audi/app/media/content/media/fileplayer/JobSessionOpen.class',
+                     'de/audi/app/media/content/media/fileplayer/FilePlayerSession.class',
+                     'de/audi/app/media/content/media/fileplayer/content/JobAttachSession.class',
+                     'de/audi/app/media/content/media/fileplayer/content/JobDettachSession.class',
+                     'de/audi/app/media/content/media/fileplayer/content/AbstractFilePlayerJob.class',
+                     'de/audi/app/media/content/media/fileplayer/content/FilePlayerContent$SessionPlayer$1.class',
+                     'de/audi/app/terminalmode/audio/AudioManager$AudioFocusClient$1.class',
+                     'com/luka/carplay/playback/P5092VideoDisplay.class',
+                     'com/luka/carplay/playback/PlaybackEndpoint.class',
+                     'com/luka/carplay/playback/PlaybackWire.class',
+                     'com/luka/carplay/playback/PlaybackTrace.class',
+                     'de/audi/app/media/content/media/fileplayer/content/JobPlayURL.class',
+                     'de/audi/app/media/content/media/fileplayer/JobSessionClose.class',
+                     'de/audi/app/terminalmode/ExternalEventsListener.class',
+                     'com/luka/carplay/core/PlaybackModule.class',
+                     'com/luka/carplay/playback/NativeEntrySource$MediaOwner.class',
+                     'de/audi/app/media/content/media/fileplayer/FilePlayerController.class',
+                     'com/luka/carplay/playback/NativeEntrySource.class',
+                     'com/luka/carplay/playback/NativeEntrySource$Handle.class',
+                     'com/luka/carplay/playback/NativeEntrySource$Target.class',
+                     'de/audi/app/media/content/media/fileplayer/content/FilePlayerContent.class',
+                     'de/audi/app/media/content/media/fileplayer/content/FilePlayerContent$SessionPlayer.class',
+                     'de/audi/app/media/dsi/media/MediaDSIPlayerControllerImpl.class',
+                     'de/audi/app/media/dsi/media/MediaDSIPlayerListener.class'):
             if name not in jar.namelist():
                 raise ValueError('Packaged Java lacks a required bridge: ' + name)
         if 'com/luka/carplay/rgd/vc-text.bin' not in jar.namelist():

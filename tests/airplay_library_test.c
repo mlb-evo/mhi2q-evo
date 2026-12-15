@@ -24,6 +24,28 @@ int main(void) {
     const unsigned char duplicate_type[] =
         "POST /info RTSP/1.0\r\nContent-Type: a\r\nContent-Type: b\r\n\r\n";
     assert(ap_http_parse(duplicate_type, sizeof(duplicate_type) - 1, &parsed) == -1);
+    /* X-Apple-StreamID: absent by default, case-insensitive name, bounded
+     * decimal; malformed or repeated values mark it invalid without failing
+     * the message (legacy routes ignore it). */
+    assert(ap_http_parse(request, sizeof(request) - 1, &parsed) == 1 &&
+           parsed.stream_id_state == AP_HTTP_STREAM_ID_ABSENT && !parsed.stream_id);
+    const unsigned char bound[] =
+        "POST /command RTSP/1.0\r\nCSeq: 4\r\nx-APPLE-streamid:  18446744073709551615 \r\n\r\n";
+    assert(ap_http_parse(bound, sizeof(bound) - 1, &parsed) == 1 &&
+           parsed.stream_id_state == AP_HTTP_STREAM_ID_VALID && parsed.stream_id == UINT64_MAX);
+    const unsigned char *const invalid_ids[] = {
+        (const unsigned char
+             *)"POST /command HTTP/1.1\r\nX-Apple-StreamID: 18446744073709551616\r\n\r\n",
+        (const unsigned char *)"POST /command HTTP/1.1\r\nX-Apple-StreamID: -3\r\n\r\n",
+        (const unsigned char *)"POST /command HTTP/1.1\r\nX-Apple-StreamID: 3x\r\n\r\n",
+        (const unsigned char *)"POST /command HTTP/1.1\r\nX-Apple-StreamID:\r\n\r\n",
+        (const unsigned char
+             *)"POST /command RTSP/1.0\r\nX-Apple-StreamID: 3\r\nX-Apple-StreamID: 3\r\n\r\n"};
+    for (unsigned i = 0; i < sizeof(invalid_ids) / sizeof(invalid_ids[0]); ++i) {
+        size_t n = strlen((const char *)invalid_ids[i]);
+        assert(ap_http_parse(invalid_ids[i], n, &parsed) == 1 &&
+               parsed.stream_id_state == AP_HTTP_STREAM_ID_INVALID && !parsed.stream_id);
+    }
     assert(ap_http_path_is("rtsp://host/session/INFO", "/info"));
     assert(ap_http_path_is("/command", "/command"));
     assert(!ap_http_path_is("/notinfo", "/info"));

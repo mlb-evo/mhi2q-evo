@@ -36,6 +36,21 @@ int cp_event_queue(char *header, size_t capacity, unsigned sequence, const unsig
                ? CP_EVENT_QUEUED
                : CP_EVENT_QUEUE_ERROR;
 }
+int cp_event_queue_playback(char *header, size_t capacity, unsigned sequence, uint64_t stream,
+                            const unsigned char *body, size_t size, cp_event_emit_fn emit,
+                            void *context, uint64_t *boundary) {
+    if (!sequence || !stream) {
+        return CP_EVENT_HEADER_ERROR;
+    }
+    int n = snprintf(header, capacity, CP_EVENT_PLAYBACK_HEADER_FORMAT, (unsigned long long)stream,
+                     sequence, (unsigned long)size);
+    if (n < 0 || (size_t)n >= capacity) {
+        return CP_EVENT_HEADER_ERROR;
+    }
+    return emit(context, (const unsigned char *)header, (size_t)n, body, size, boundary)
+               ? CP_EVENT_QUEUED
+               : CP_EVENT_QUEUE_ERROR;
+}
 void cp_event_begin(struct cp_event_transaction *transaction, unsigned sequence,
                     uint64_t boundary) {
     transaction->pending = sequence;

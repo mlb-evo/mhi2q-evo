@@ -118,6 +118,7 @@ int main(int argc, char **argv) {
     r->sap_helper = argv[0];
     r->control.fd = r->event.fd = r->listener = -1;
     r->event_listener = r->data_listener = r->data_fd = r->timing_fd = -1;
+    r->settings_listener = r->settings_fd = -1;
     for (unsigned i = 0; i < RX_SCREEN_COUNT; i++)
         r->core.screen[i].owner = -1;
     r->audio_service.fd = -1;

@@ -43,6 +43,14 @@ void wlan_hmi_close(struct receiver *r) {
 static int event_video_ready(void *context) {
     return ((const struct receiver *)context)->event.fd >= 0;
 }
+static int event_permission_ready(void *context) {
+    struct receiver *r = context;
+    return r->event.fd >= 0 && r->event.encrypted &&
+           cp_phase_authenticated(r->core.lifetime.phase) &&
+           !cp_session_closing(&r->core.lifetime) &&
+           CP_CHANNEL_TX_BYTES - cp_channel_pending(&r->event) >=
+               BP_MAX_BYTES + MODE_QUEUE_RESERVE_BYTES;
+}
 /* Screen UUIDs come from the /info displays the phone received. */
 static const char *event_screen_uuid(void *context, unsigned screen) {
     struct receiver *r = context;
@@ -103,6 +111,7 @@ struct cp_event_port wlan_event_port(struct receiver *r) {
                                   .writer = &r->writer,
                                   .hmi = hmi_port(r),
                                   .video_ready = event_video_ready,
+                                  .permission_ready = event_permission_ready,
                                   .screen_uuid = event_screen_uuid,
                                   .screen_failed = event_screen_failed,
                                   .command_ready = event_command_ready,
@@ -171,7 +180,7 @@ int wlan_hmi_info(struct receiver *r) {
     memcpy(saved_mac, mac, sizeof(saved_mac));
     if (!carplay_info_build_session(&r->writer, CARPLAY_INFO_WIRELESS, r->device_id,
                                     r->info_bluetooth_id, r->info_cluster, &config,
-                                    r->main_buffered, &size)) {
+                                    r->main_buffered, receiver_playback_allowed(r), &size)) {
         cp_log_printf(
             "dsicarplay=profile_unavailable reason=configuration_incompatible generation=%llu\n",
             (unsigned long long)generation);
@@ -180,8 +189,10 @@ int wlan_hmi_info(struct receiver *r) {
     struct bp_view updated;
     if (!bp_open(&updated, r->writer.bytes, size) ||
         !bp_dict(&updated, updated.root, WI_FIELD_MAC_ADDRESS, &object) ||
-        !bp_bytes(&updated, object, BP_ASCII_STRING, &mac, &length) || length != sizeof(saved_mac))
+        !bp_bytes(&updated, object, BP_ASCII_STRING, &mac, &length) ||
+        length != sizeof(saved_mac)) {
         return 0;
+    }
     memcpy(r->writer.bytes + (mac - updated.p), saved_mac, sizeof(saved_mac));
     memcpy(r->info, r->writer.bytes, size);
     r->info_n = size;

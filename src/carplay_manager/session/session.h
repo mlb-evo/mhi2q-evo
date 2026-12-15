@@ -24,6 +24,13 @@ struct cp_session {
     struct cp_setup_pending setup;
     /* Identities exposed in the current key epoch. */
     struct cp_stream_ids ids;
+    /* Playback V2 negotiation and its stream-130 control sessions. */
+    struct cp_playback playback;
+    /* Independent settings socket, streamID 2; retain identity after close. */
+    struct {
+        unsigned opened, known, id_present;
+        uint64_t id;
+    } settings;
     /* Screen lanes, indexed by CP_VIDEO_MAIN / CP_VIDEO_CLUSTER. */
     struct cp_video_lane_state screen[CP_VIDEO_SCREENS];
     struct cp_video_closer closer;
@@ -38,7 +45,8 @@ void cp_session_init(struct cp_session *);
 /* Control session release. The transport has already completed pending HMI
  * work, closed its lanes and flushed the closer. Clears the per-session state
  * (pending SETUP reply wiped, identities, RECORD milestones, events, HMI
- * sender, screen identities, demand, viewAreas, drain deadline), thaws the
+ * sender, screen identities, demand, viewAreas, Playback V2 negotiation and
+ * control sessions, drain deadline), thaws the
  * profile and applies event (CP_PHASE_DISCONNECT or CP_PHASE_END). */
 void cp_session_release(struct cp_session *, enum cp_phase_event);
 #endif

@@ -96,6 +96,7 @@ static void begin_attempt(struct receiver *r, struct wlan_receiver_session *sess
     uint64_t previous = session->generation;
     r->terminate = r->owner_session_started = 0;
     r->event_listener = r->data_listener = r->data_fd = r->timing_fd = r->listener = -1;
+    r->settings_listener = r->settings_fd = -1;
     r->audio_service.fd = -1;
     for (unsigned i = 0; i < RX_SCREEN_COUNT; i++) {
         r->core.screen[i].owner = -1;

@@ -23,6 +23,8 @@ $cc -std=c99 -Wall -Wextra -Werror -O2 -c src/carplay_manager/usb/airplay/sap.c 
     -o /out/wired_security.o
 $cc -std=c99 -Wall -Wextra -Werror -O2 -c src/carplay_manager/usb/airplay/screen_keys.c \
     -o /out/wired_screen_keys.o
+$cc -std=c99 -Wall -Wextra -Werror -O2 -c src/carplay_manager/usb/airplay/settings.c -o /out/wired_settings.o
+$cc -std=c99 -Wall -Wextra -Werror -O2 -c src/carplay_manager/airplay/settings_packages.c -o /out/settings_packages.o
 $cc -std=c99 -Wall -Wextra -Werror -O2 -c src/carplay_manager/usb/airplay/server.c \
     -o /out/wired_server.o
 $cc -std=c99 -Wall -Wextra -Werror -O2 -c src/carplay_manager/profile/info.c -o /out/info.o
@@ -74,7 +76,7 @@ $cc -std=c99 -Wall -Wextra -Werror -O2 -c src/carplay_manager/airplay/clock.c \
     -o /out/clock.o
 rm -f /out/libwired_airplay_security.a /out/wired_info.o
 arm-unknown-nto-qnx6.5.0eabi-ar rcs /out/libwired_airplay_security.a \
-    /out/wired_audio.o /out/session_audio.o /out/session_video.o /out/session_command.o /out/session_event.o /out/session_hmi.o /out/session_request.o /out/session_parameter.o /out/session_profile.o /out/session_io.o /out/session_channel.o /out/control_records.o /out/session_feedback.o /out/session_streams.o /out/session_session.o /out/session_engine.o /out/session_lifetime.o /out/session_phase.o /out/session_buffered_setup.o /out/session_buffered.o /out/buffered_audio.o /out/audio_helper.o /out/audio_ipc.o /out/dnssd_runtime.o /out/info.o /out/modes.o /out/screen_commands.o /out/receiver_ipc.o /out/wired_session.o /out/setup.o /out/wired_mdns.o /out/clock.o /out/wired_server.o /out/wired_control.o /out/http.o /out/plist.o \
+    /out/wired_settings.o /out/settings_packages.o /out/wired_audio.o /out/session_audio.o /out/session_video.o /out/session_command.o /out/session_event.o /out/session_hmi.o /out/session_request.o /out/session_parameter.o /out/session_profile.o /out/session_io.o /out/session_channel.o /out/control_records.o /out/session_feedback.o /out/session_streams.o /out/session_session.o /out/session_engine.o /out/session_lifetime.o /out/session_phase.o /out/session_buffered_setup.o /out/session_buffered.o /out/buffered_audio.o /out/audio_helper.o /out/audio_ipc.o /out/dnssd_runtime.o /out/info.o /out/modes.o /out/screen_commands.o /out/receiver_ipc.o /out/wired_session.o /out/setup.o /out/wired_mdns.o /out/clock.o /out/wired_server.o /out/wired_control.o /out/http.o /out/plist.o \
     /out/wired_security.o /out/wired_screen_keys.o /out/mfi_sap_session_client.o \
     /out/mfi_sap_session_protocol.o /out/crypto_primitives.o /out/monocypher.o /out/monocypher-ed25519.o
 $cc -std=c99 -Wall -Wextra -Werror -O2 -Wl,--export-dynamic tests/wired_sap_link_probe.c \
@@ -85,7 +87,7 @@ python3 - <<'PY'
 import hashlib,json
 from pathlib import Path
 out=Path('build/wired-sap-session')
-files=('session_streams.o','session_session.o','session_engine.o','session_lifetime.o','session_phase.o','session_command.o','session_event.o','session_hmi.o','session_request.o','session_parameter.o','session_profile.o','session_io.o','session_channel.o','control_records.o','session_feedback.o','session_video.o','session_audio.o','setup.o','wired_audio.o','audio_helper.o','audio_ipc.o','mfi_sap_session_helper','mfi_sap_session_client.o','mfi_sap_session_protocol.o','wired_security.o','wired_screen_keys.o','dnssd_runtime.o','info.o','modes.o','screen_commands.o','receiver_ipc.o','wired_session.o','wired_mdns.o','wired_control.o','wired_server.o','clock.o','http.o','plist.o','crypto_primitives.o','monocypher.o','monocypher-ed25519.o','libwired_airplay_security.a','wired_sap_link_probe')
+files=('wired_settings.o','settings_packages.o','session_streams.o','session_session.o','session_engine.o','session_lifetime.o','session_phase.o','session_command.o','session_event.o','session_hmi.o','session_request.o','session_parameter.o','session_profile.o','session_io.o','session_channel.o','control_records.o','session_feedback.o','session_video.o','session_audio.o','setup.o','wired_audio.o','audio_helper.o','audio_ipc.o','mfi_sap_session_helper','mfi_sap_session_client.o','mfi_sap_session_protocol.o','wired_security.o','wired_screen_keys.o','dnssd_runtime.o','info.o','modes.o','screen_commands.o','receiver_ipc.o','wired_session.o','wired_mdns.o','wired_control.o','wired_server.o','clock.o','http.o','plist.o','crypto_primitives.o','monocypher.o','monocypher-ed25519.o','libwired_airplay_security.a','wired_sap_link_probe')
 sources=set(Path('src/common/mfi').glob('mfi_sap_session*'))
 sources.update(Path('src/carplay_manager/session').glob('*.[ch]'))
 sources.update(Path('src/carplay_manager/airplay').glob('setup.[ch]'))

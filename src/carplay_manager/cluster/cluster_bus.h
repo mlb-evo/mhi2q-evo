@@ -8,6 +8,7 @@
  * buffering unbounded history.
  */
 #include "../../common/carplay_bus_protocol.h"
+#include "../../common/carplay_playback_protocol.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -28,7 +29,10 @@ struct cluster_bus {
     unsigned char *sticky[CLUSTER_BUS_SNAPSHOT_COUNT];
     size_t sticky_n[CLUSTER_BUS_SNAPSHOT_COUNT];
     unsigned command_type, command_used;
-    unsigned char command[CPHB_PHONE_COMMAND_BYTES];
+    unsigned char command[CPP_REPLY_BYTES];
+    void *playback_context;
+    void (*playback_reply)(void *, const unsigned char *);
+    void (*playback_event)(void *, const unsigned char *);
     unsigned char phone_commands[CPHB_PHONE_QUEUE_LIMIT][CPHB_PHONE_COMMAND_BYTES];
     uint64_t phone_command_at[CPHB_PHONE_QUEUE_LIMIT];
     unsigned phone_command_count;

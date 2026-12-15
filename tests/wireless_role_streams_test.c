@@ -106,6 +106,7 @@ int main(int argc, char **argv) {
     r->token = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     r->audio_helper = argv[3];
     r->listener = r->event_listener = r->data_listener = r->data_fd = r->timing_fd = -1;
+    r->settings_listener = r->settings_fd = -1;
     r->control.fd = r->event.fd = r->audio_service.fd = -1;
     r->core.screen[0].owner = r->core.screen[1].owner = -1;
     r->core.lifetime.phase = CP_PHASE_SESSION;

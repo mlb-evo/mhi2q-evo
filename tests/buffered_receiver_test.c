@@ -53,6 +53,10 @@ static unsigned time_wait_port(void) {
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int listener = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0);
     assert(listener >= 0 && client >= 0);
+    /* The earlier data listener came from receiver_listen_on, which sets
+     * SO_REUSEADDR; Linux honours a rebind only when both sockets set it. */
+    int reuse = 1;
+    assert(!setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)));
     assert(!bind(listener, (struct sockaddr *)&a, sizeof(a)) && !listen(listener, 1));
     assert(!getsockname(listener, (struct sockaddr *)&a, &n));
     assert(!connect(client, (struct sockaddr *)&a, sizeof(a)));

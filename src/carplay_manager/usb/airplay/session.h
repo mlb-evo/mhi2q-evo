@@ -1,6 +1,7 @@
 #ifndef USB_AIRPLAY_SESSION_H
 #define USB_AIRPLAY_SESSION_H
 #include "control.h"
+#include "settings.h"
 #include "../../session/event.h"
 #include "../../session/channel.h"
 #include "../../profile/commands.h"
@@ -8,6 +9,7 @@
 #include "../../session/video.h"
 #include "../../session/streams.h"
 #include "../../session/session.h"
+#include "../../session/command.h"
 #include "../../profile/audio_feedback.h"
 #include "../../profile/hmi_platform.h"
 #include "../../session/hmi.h"
@@ -24,6 +26,13 @@ struct usb_airplay_platform {
     void (*withdraw)(void *);
     void *context;
     int (*bluetooth_handoff)(void *, const char *address);
+    unsigned (*playback)(void *, uint64_t key, uint64_t stream, const struct cp_playback_command *,
+                         uint64_t now);
+    unsigned (*playback_poll)(void *, uint64_t key, uint64_t now);
+    size_t (*playback_event)(void *, const unsigned char **, uint64_t *stream);
+    size_t (*playback_reply)(void *, uint64_t key, const unsigned char **, uint64_t *stream);
+    int (*playback_allowed)(void *);
+    void (*playback_close)(void *, uint64_t stream);
 };
 /* Screen lane state lives in core.screen; the UUID comes from stream SETUP. */
 struct usb_airplay_screen {
@@ -32,6 +41,7 @@ struct usb_airplay_screen {
 struct usb_airplay_session {
     /* Transport-independent session state (session engine step 1). */
     struct cp_session core;
+    struct usb_airplay_settings settings;
     struct usb_airplay_screen screen[WIRED_SCREEN_COUNT];
     struct usb_airplay_audio audio;
     const struct airplay_clock *clock;
@@ -39,6 +49,10 @@ struct usb_airplay_session {
     /* The event channel (shared queue model); it borrows the server's
      * event socket and is cleared at session stop. */
     struct cp_channel event;
+    unsigned playback_pending, playback_event;
+    struct ap_http_request playback_request;
+    uint64_t playback_key;
+    struct cp_playback_player player;
 };
 void usb_airplay_session_init(struct usb_airplay_session *);
 void usb_airplay_session_stop(struct usb_airplay_session *);

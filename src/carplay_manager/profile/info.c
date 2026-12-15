@@ -1,6 +1,7 @@
 #include "info.h"
 #include "../input/knob_protocol.h"
 #include "../input/playback_protocol.h"
+#include "../airplay/playback.h"
 #include "../../common/airplay/stream.h"
 #include "../../common/carplay_geometry.h"
 #include "../../common/wireless_audio/wireless_audio_codec.h"
@@ -12,7 +13,7 @@
 struct wi_builder {
     struct bp_writer *writer;
     const char *device_id, *bluetooth_id;
-    unsigned cluster, main_buffered;
+    unsigned cluster, main_buffered, playback_allowed;
     enum carplay_info_transport transport;
     const struct dm_configuration *config;
 };
@@ -454,9 +455,49 @@ static int info_extendedfeatures(struct wi_builder *b) {
     };
     return bp_array(b->writer, refs, sizeof(refs) / sizeof(refs[0]));
 }
+/* Nine little-endian bytes form three complete Base64 groups. Keep the
+ * transport's root features and Bonjour advertisement unchanged. */
+static int video_features_ex(struct wi_builder *b) {
+    static const char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    unsigned char bits[AP_PLAYBACK_FEATURE_BIT_64 / 8 + 1] = {0};
+    uint64_t legacy = carplay_info_features(b->transport) | AP_PLAYBACK_FEATURE_BIT_0;
+    for (size_t i = 0; i < sizeof(legacy); ++i) {
+        bits[i] = (unsigned char)(legacy >> (8 * i));
+    }
+    bits[AP_PLAYBACK_FEATURE_BIT_64 / 8] |= 1u << (AP_PLAYBACK_FEATURE_BIT_64 % 8);
+    char encoded[sizeof(bits) / 3 * 4 + 1];
+    size_t n = 0;
+    for (size_t i = 0; i < sizeof(bits); i += 3) {
+        unsigned group = (unsigned)bits[i] << 16 | (unsigned)bits[i + 1] << 8 | bits[i + 2];
+        encoded[n++] = alphabet[group >> 18];
+        encoded[n++] = alphabet[(group >> 12) & 63];
+        encoded[n++] = alphabet[(group >> 6) & 63];
+        encoded[n++] = alphabet[group & 63];
+    }
+    encoded[n] = 0;
+    return wi_text(b->writer, encoded);
+}
+static int info_videoplayback(struct wi_builder *b) {
+    /* Audio-only handoff releases the video item. No dedicated audio-only UI. */
+    int unsupported = wi_intern(b->writer, bp_bool(b->writer, 0));
+    const struct wi_pair capabilities[] = {
+        {AP_PLAYBACK_OFFLINE_HLS, unsupported},   {AP_PLAYBACK_SHAREPLAY, unsupported},
+        {AP_PLAYBACK_INTERSTITIALS, unsupported}, {AP_PLAYBACK_TIMELINE, unsupported},
+        {AP_PLAYBACK_METRICS, unsupported},       {AP_PLAYBACK_AUDIO_ONLY_UI, unsupported},
+        {AP_PLAYBACK_FPS_STOP, unsupported},
+    };
+    const struct wi_pair pairs[] = {
+        {AP_PLAYBACK_INFO_ALLOWED, wi_intern(b->writer, bp_bool(b->writer, b->playback_allowed))},
+        {AP_PLAYBACK_FEATURES_EX, video_features_ex(b)},
+        {AP_PLAYBACK_CAPABILITIES,
+         wi_object(b->writer, capabilities, sizeof(capabilities) / sizeof(capabilities[0]))},
+    };
+    return wi_object(b->writer, pairs, sizeof(pairs) / sizeof(pairs[0]));
+}
 static int info(struct wi_builder *b) {
     struct bp_writer *w = b->writer;
-    enum { ROOT_FIELD_CAPACITY = 24 };
+    enum { ROOT_FIELD_CAPACITY = 25 };
     struct wi_pair pairs[ROOT_FIELD_CAPACITY];
     size_t count = 0;
     int wireless = b->transport == CARPLAY_INFO_WIRELESS;
@@ -489,6 +530,7 @@ static int info(struct wi_builder *b) {
     ADD_FIELD(WI_FIELD_RIGHT_HAND_DRIVE, wi_text(w, b->config->right_hand_drive ? "1" : "0"));
     ADD_FIELD(WI_FIELD_SOURCE_VERSION, wi_text(w, WI_SOURCE_VERSION));
     ADD_FIELD(WI_FIELD_STATUS_FLAGS, wi_int(w, WI_STATUS_FLAGS));
+    ADD_FIELD(AP_PLAYBACK_INFO, info_videoplayback(b));
 #undef ADD_FIELD
     return wi_object(w, pairs, count);
 }
@@ -503,10 +545,10 @@ int carplay_info_configuration_valid(const struct dm_configuration *config) {
 int carplay_info_build_session(struct bp_writer *w, enum carplay_info_transport transport,
                                const char *device_id, const char *bluetooth_id, unsigned cluster,
                                const struct dm_configuration *config, unsigned main_buffered,
-                               size_t *size) {
+                               unsigned playback_allowed, size_t *size) {
     int root;
-    struct wi_builder builder = {w,         device_id, bluetooth_id, cluster, main_buffered,
-                                 transport, config};
+    struct wi_builder builder = {
+        w, device_id, bluetooth_id, cluster, main_buffered, !!playback_allowed, transport, config};
     if (!w || !size || (transport != CARPLAY_INFO_WIRED && transport != CARPLAY_INFO_WIRELESS) ||
         !carplay_info_mac_valid(device_id)) {
         return 0;
@@ -536,6 +578,6 @@ int carplay_info_identity(struct bp_writer *w, const char *device_id, size_t *si
 int carplay_info_build(struct bp_writer *w, enum carplay_info_transport transport,
                        const char *device_id, const char *bluetooth_id, unsigned cluster,
                        const struct dm_configuration *config, size_t *size) {
-    return carplay_info_build_session(w, transport, device_id, bluetooth_id, cluster, config, 1,
+    return carplay_info_build_session(w, transport, device_id, bluetooth_id, cluster, config, 1, 0,
                                       size);
 }

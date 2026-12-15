@@ -71,7 +71,7 @@ struct usb_airplay_control {
     unsigned have_deferred;
     uint64_t now_ms, progress_ms;
     int error;
-    unsigned alt_screen, view_areas, main_buffered, setup_seen;
+    unsigned alt_screen, view_areas, main_buffered, video_playback, setup_seen;
     uint16_t timing_port;
     const char *stage;
     char helper[WIRED_CONTROL_HELPER_PATH_BYTES];

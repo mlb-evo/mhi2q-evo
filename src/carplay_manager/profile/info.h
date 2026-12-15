@@ -160,7 +160,7 @@ int carplay_info_configuration_valid(const struct dm_configuration *);
  * exposes validated HMI screen/knob/modes and the implemented PCM output formats. */
 int carplay_info_build_session(struct bp_writer *, enum carplay_info_transport, const char *,
                                const char *, unsigned, const struct dm_configuration *,
-                               unsigned main_buffered, size_t *);
+                               unsigned main_buffered, unsigned playback_allowed, size_t *);
 int carplay_info_build(struct bp_writer *, enum carplay_info_transport, const char *, const char *,
                        unsigned, const struct dm_configuration *, size_t *);
 #endif

@@ -17,7 +17,7 @@ LOG_DIR=mod/mhi2q-evo-logs
 INSTALLER=install_native_wireless.sh
 INSTALLED_BUILD=/mnt/app/root/hooks/mhi2q_evo.build
 # Same boot-local logs as scripts/native_wireless_deploy.py LOGS.
-LOGS="carplay-si-loader.log carplay-si-hook.log bt_loader_launcher.log bt_loader_probe.log bt_sdp_probe.log bt_wireless_receiver.log carplay_java.log carplay_java.log.1 carplay_video_start.log carplay_video_service.log carplay_video_service.log.1 carplay_video_probe.log carplay_video_probe.log.1 carplay-manager.log maneuver_render.log"
+LOGS="carplay-si-loader.log carplay-si-hook.log bt_loader_launcher.log bt_loader_probe.log bt_sdp_probe.log bt_wireless_receiver.log carplay_java.log carplay_java.log.1 carplay_media_hook.log carplay_video_start.log carplay_video_service.log carplay_video_service.log.1 carplay_video_probe.log carplay_video_probe.log.1 carplay-manager.log maneuver_render.log"
 
 [ "$#" = 1 ] || { echo 'usage: mhi2q_evo_gem.sh status|install|restore|collect'; exit 2; }
 action=$1

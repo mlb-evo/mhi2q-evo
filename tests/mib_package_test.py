@@ -261,6 +261,24 @@ class SdPackageTest(SdFixture):
 
 
 class ContractTest(unittest.TestCase):
+    def test_pre_media_contract_adds_only_pinned_factory_configuration(self):
+        import tempfile
+        from media_preload_bundle import STOCK_CKSUM
+        with tempfile.TemporaryDirectory() as folder:
+            old, new = Path(folder) / 'old', Path(folder) / 'new'
+            old.mkdir()
+            new.mkdir()
+            (old / 'profile-targets.txt').write_bytes(history.pre_media_contract())
+            (new / 'profile-targets.txt').write_bytes(single.contract_bytes(single.FACTORY_CKSUMS))
+            single.validate_update_contract(old, new)
+            self.assertEqual(single.previous_cksum(old, 'medialauncher.json', crc_text),
+                             (STOCK_CKSUM + '\n').encode())
+            self.assertEqual(single.previous_cksum(old, 'libcarplay_media.so', crc_text), b'absent\n')
+            changed = dict(single.FACTORY_CKSUMS, **{'medialauncher.json': '1 1'})
+            (new / 'profile-targets.txt').write_bytes(single.contract_bytes(changed))
+            with self.assertRaisesRegex(ValueError, 'must be absent'):
+                single.validate_update_contract(old, new)
+
     def test_update_from_earlier_contracts_adds_menu_and_drops_untouched_files(self):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:

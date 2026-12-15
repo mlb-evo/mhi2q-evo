@@ -33,6 +33,8 @@ struct cm_vehicle_measurements {
     unsigned speed_valid, standstill_valid, standstill, reverse_valid, reverse;
     uint32_t speed_mm_s;
     uint64_t speed_observed_ms;
+    unsigned park_valid, parked;
+    uint64_t park_observed_ms;
     struct cm_vehicle_nmea gga, rmc;
     struct cp_nav_fix fix;
 };

@@ -42,6 +42,8 @@ src/carplay_manager/session/buffered.c
 src/carplay_manager/native_session.c
 src/carplay_manager/telephony/phone_lists.c
 src/carplay_manager/cluster/carplay_cluster.c
+src/carplay_manager/cluster/iphone_relay.c
+src/carplay_manager/cluster/playback_bus.c
 src/carplay_manager/telephony/carplay_phone.c
 src/carplay_manager/navigation/map_match.c
 src/carplay_manager/navigation/stock_psf.c
@@ -57,3 +59,5 @@ src/common/navigation/exit_rules.c
 src/common/navigation/exit_model.c
 src/carplay_manager/navigation/view_selection.c
 src/common/wireless_audio/buffered_audio.c
+third_party/ireader-hls/hls-parser.c
+third_party/ireader-hls/hls-string.c

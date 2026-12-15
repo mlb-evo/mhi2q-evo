@@ -1,6 +1,7 @@
 #include "channel.h"
 #include "parameter.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include "../../../third_party/monocypher/monocypher.h"
 #include <errno.h>
@@ -20,7 +21,16 @@ static void sealed_from_input(struct cp_channel *c) {
     c->input_n = 0;
     c->secure_pending = 0;
 }
+static void release_resource(struct cp_channel *c) {
+    if (c->resource) {
+        crypto_wipe(c->resource, c->input_n);
+        free(c->resource);
+        c->resource = NULL;
+        c->resource_capacity = 0;
+    }
+}
 void cp_channel_clear(struct cp_channel *c) {
+    release_resource(c);
     crypto_wipe(c, sizeof(*c));
     c->fd = -1;
 }
@@ -34,8 +44,9 @@ void cp_channel_secure(struct cp_channel *c, const unsigned char read[AP_RECORD_
     }
 }
 enum cp_io cp_channel_read(struct cp_channel *c, uint64_t now, int *error) {
-    unsigned char *at = c->encrypted ? c->sealed + c->sealed_n : c->input + c->input_n;
-    size_t room = c->encrypted ? sizeof(c->sealed) - c->sealed_n : sizeof(c->input) - c->input_n;
+    unsigned char *at = c->encrypted ? c->sealed + c->sealed_n : cp_channel_data(c) + c->input_n;
+    size_t room =
+        c->encrypted ? sizeof(c->sealed) - c->sealed_n : cp_channel_capacity(c) - c->input_n;
     size_t n;
     if (!room) {
         *error = EMSGSIZE;
@@ -55,22 +66,34 @@ enum cp_io cp_channel_read(struct cp_channel *c, uint64_t now, int *error) {
 }
 enum cp_channel_input cp_channel_next(struct cp_channel *c, struct ap_http_request *q) {
     for (;;) {
-        int rc = ap_http_parse(c->input, c->input_n, q);
+        int rc = (c->allow_resources || c->resource)
+                     ? ap_http_parse_resource(cp_channel_data(c), c->input_n, q)
+                     : ap_http_parse(c->input, c->input_n, q);
+        if (!rc && !c->resource && q->total > sizeof(c->input)) {
+            c->resource_capacity = q->total + sizeof(c->input);
+            c->resource = malloc(c->resource_capacity);
+            if (!c->resource) {
+                return CP_CHANNEL_OVERFLOW;
+            }
+            memcpy(c->resource, c->input, c->input_n);
+            crypto_wipe(c->input, c->input_n);
+        }
         if (rc) {
             return rc > 0 ? CP_CHANNEL_REQUEST : CP_CHANNEL_MALFORMED;
         }
         if (!c->encrypted || c->secure_pending) {
-            return c->input_n == sizeof(c->input) ? CP_CHANNEL_OVERFLOW : CP_CHANNEL_INCOMPLETE;
+            return c->input_n == cp_channel_capacity(c) ? CP_CHANNEL_OVERFLOW
+                                                        : CP_CHANNEL_INCOMPLETE;
         }
         /* Open one more record, straight into the input, only while a
          * request is incomplete. */
-        size_t room = sizeof(c->input) - c->input_n, used, n;
+        size_t room = cp_channel_capacity(c) - c->input_n, used, n;
         if (c->sealed_n >= AP_RECORD_LENGTH_BYTES &&
             ((size_t)c->sealed[0] | (size_t)c->sealed[1] << CHAR_BIT) > room) {
             return CP_CHANNEL_OVERFLOW;
         }
-        rc = ap_record_open(&c->cipher, c->sealed, c->sealed_n, c->input + c->input_n, room, &used,
-                            &n);
+        rc = ap_record_open(&c->cipher, c->sealed, c->sealed_n, cp_channel_data(c) + c->input_n,
+                            room, &used, &n);
         if (rc <= 0) {
             return rc < 0 ? CP_CHANNEL_MALFORMED : CP_CHANNEL_INCOMPLETE;
         }
@@ -79,7 +102,14 @@ enum cp_channel_input cp_channel_next(struct cp_channel *c, struct ap_http_reque
     }
 }
 void cp_channel_consume(struct cp_channel *c, const struct ap_http_request *q) {
-    cp_io_consume(c->input, sizeof(c->input), &c->input_n, q->total);
+    if (c->resource) {
+        size_t left = c->input_n - q->total;
+        memcpy(c->input, c->resource + q->total, left);
+        release_resource(c);
+        c->input_n = left;
+    } else {
+        cp_io_consume(c->input, sizeof(c->input), &c->input_n, q->total);
+    }
     if (c->secure_pending) {
         /* Bytes after the request that started the record layer are sealed. */
         sealed_from_input(c);

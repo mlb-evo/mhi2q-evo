@@ -8,3 +8,18 @@ services:
       - .:/workspace
     network_mode: none
     command: ["--version"]
+  host-tests:
+    build:
+      context: ./docker
+      dockerfile: host-tests.Dockerfile
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      # Linux artifacts never mix with the macOS ones in build/.
+      - ./build/linux:/workspace/build
+    network_mode: none
+    # Sanitizer leak checks need ptrace.
+    cap_add:
+      - SYS_PTRACE
+    entrypoint: ["bash"]
+    command: ["scripts/test_host.sh"]

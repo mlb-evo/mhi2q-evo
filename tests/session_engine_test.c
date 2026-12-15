@@ -4,6 +4,9 @@
 #include <assert.h>
 #include <string.h>
 #include "fixtures/airplay-session.inc"
+#include "fixtures/airplay-playback.inc"
+#include "fixtures/airplay-playback-anonymous.inc"
+#include "fixtures/airplay-settings.inc"
 struct fake {
     char trace[64];
     unsigned used, status[8], replies, closes, lanes_closed, closed;
@@ -15,11 +18,16 @@ static void mark(struct fake *f, char c) {
     f->trace[f->used++] = c;
     f->trace[f->used] = 0;
 }
+/* The last reply body, for SETUP reply checks. */
+static unsigned char reply_body[4096];
+static size_t reply_size;
 static int fake_reply(void *context, unsigned status, const char *type, const unsigned char *body,
                       size_t size) {
     struct fake *f = context;
-    (void)body;
-    (void)size;
+    reply_size = body && size <= sizeof(reply_body) ? size : 0;
+    if (reply_size) {
+        memcpy(reply_body, body, size);
+    }
     mark(f, 'R');
     f->status[f->replies++ % 8] = status;
     f->type = type;
@@ -221,6 +229,315 @@ static void test_stream_setup(void) {
     assert(setup_vector(&s, &f) == 1 && f.base.status[0] == 200 && !s.setup.active &&
            !s.setup.count && setup_complete(&s, &f) == 1 && f.base.replies == 1);
 }
+/* Playback V2 beside a transport that owns the iAP2 tunnel (WLAN shape:
+ * the tunnel answers streamID 1 with a dataPort). */
+struct playback_fake {
+    struct setup_fake setup;
+    unsigned tunnel_opened, tunnel_closed, settings_opened, settings_closed;
+};
+static struct cp_setup_result tunnel_open(void *context, const struct ap_setup_descriptor *d,
+                                          struct setup_stream *stream) {
+    struct playback_fake *f = context;
+    if (d->type.value != 130) {
+        return stream_open(&f->setup, d, stream);
+    }
+    ++f->setup.opened;
+    if (ap_setup_data_kind(d) != AP_SETUP_DATA_IAP) {
+        return (struct cp_setup_result){CP_SETUP_ERROR, 400};
+    }
+    ++f->tunnel_opened;
+    stream->data_port = 7130;
+    return (struct cp_setup_result){CP_SETUP_READY, 200};
+}
+static void tunnel_close(void *owner, uint64_t type) {
+    assert(type == 130);
+    ++((struct playback_fake *)owner)->tunnel_closed;
+}
+static const struct cp_stream_entry tunnel_streams[] = {
+    {100, CP_STREAM_AUDIO, 0, CP_SETUP_REPLY_CONTROL_PORT},
+    {130, CP_STREAM_OTHER, 0, CP_SETUP_REPLY_STREAM_ID | CP_SETUP_REPLY_CONNECTION_ID_PRESENT}};
+static const uint64_t tunnel_types[] = {100, 130};
+static const struct ap_setup_policy tunnel_table = {tunnel_types, 2, NULL, 0};
+#include "fixtures/airplay-playback-ui.inc"
+static unsigned player_calls, ui_calls, audio_only_calls;
+static unsigned player_message(void *context, uint64_t stream_id,
+                               const struct cp_playback_command *c) {
+    (void)context;
+    if (c->message == AP_PLAYBACK_MESSAGE_AUDIO_ONLY) {
+        assert(stream_id == 0);
+        ++audio_only_calls;
+        return 200;
+    }
+    if (c->message == AP_PLAYBACK_MESSAGE_REQUEST_UI) {
+        assert(stream_id == 0 || stream_id == 4);
+        ++ui_calls;
+        return 200;
+    }
+    assert(stream_id == 4 && c->message == AP_PLAYBACK_MESSAGE_INFO);
+    ++player_calls;
+    return 200;
+}
+static unsigned fake_settings_open(void *owner, const struct ap_setup_descriptor *d,
+                                   struct setup_stream *stream) {
+    struct playback_fake *f = owner;
+    assert(ap_setup_data_kind(d) == AP_SETUP_DATA_SETTINGS);
+    ++f->settings_opened;
+    stream->type = 130;
+    stream->data_port = 7132;
+    stream->connection_id_present = d->id.present;
+    stream->id = d->id.value;
+    return 200;
+}
+static void fake_settings_close(void *owner) {
+    ++((struct playback_fake *)owner)->settings_closed;
+}
+static struct cp_session_port tunnel_port(struct playback_fake *f) {
+    struct cp_session_port p = port(&f->setup.base);
+    p.context = p.owner = f;
+    p.streams = tunnel_streams;
+    p.stream_count = 2;
+    p.close_other = tunnel_close;
+    p.setup_policy = &tunnel_table;
+    p.setup_capacity = 8;
+    p.stream_open = tunnel_open;
+    p.data_stream_id = 1;
+    p.settings_open = fake_settings_open;
+    p.settings_close = fake_settings_close;
+    return p;
+}
+static unsigned playback_setup_vector(struct cp_session *s, struct playback_fake *f,
+                                      const unsigned char *bytes, size_t size) {
+    struct cp_session_port p = tunnel_port(f);
+    struct bp_view v;
+    unsigned streams;
+    assert(bp_open(&v, bytes, size) && bp_dict(&v, v.root, "streams", &streams));
+    return (unsigned)cp_session_stream_setup(s, &p, &v, streams);
+}
+/* Reply item i: its field count, type, streamID and dataPort (0 if absent). */
+static void reply_item(unsigned i, unsigned fields, uint64_t stream_id, uint64_t data_port) {
+    struct bp_view v;
+    unsigned array, item, object, kind;
+    size_t count;
+    uint64_t value = 0;
+    assert(bp_open(&v, reply_body, reply_size) && bp_dict(&v, v.root, "streams", &array) &&
+           bp_array_at(&v, array, i, &item));
+    assert(bp_object_info(&v, item, &kind, &count) && count == fields);
+    assert(bp_dict(&v, item, "type", &object) && bp_uint(&v, object, &value) && value == 130);
+    assert(bp_dict(&v, item, "streamID", &object) && bp_uint(&v, object, &value) &&
+           value == stream_id);
+    value = 0;
+    assert(bp_dict(&v, item, "dataPort", &object) == (data_port != 0) &&
+           (!data_port || (bp_uint(&v, object, &value) && value == data_port)));
+}
+static unsigned playback_request(struct cp_session *s, struct playback_fake *f, const char *method,
+                                 const char *path, enum ap_http_stream_id state, uint64_t stream_id,
+                                 const unsigned char *body, size_t size,
+                                 const struct cp_playback_player *player) {
+    struct cp_session_port p = tunnel_port(f);
+    struct ap_http_request q = request(method, path, size);
+    q.stream_id_state = state;
+    q.stream_id = stream_id;
+    p.player = player;
+    unsigned replies = f->setup.base.replies;
+    assert(cp_session_handle(s, &p, &q, body, 1) && f->setup.base.replies == replies + 1);
+    return f->setup.base.status[replies % 8];
+}
+static void test_anonymous_playback(void) {
+    struct cp_session s;
+    struct playback_fake f = {0};
+    f.setup.base.authorised = 1;
+    cp_session_init(&s);
+    s.lifetime.phase = CP_PHASE_SESSION;
+    s.playback.negotiated = 1;
+    assert(
+        playback_setup_vector(&s, &f, playback_setup_anonymous, sizeof(playback_setup_anonymous)));
+    assert(f.setup.base.status[0] == 200);
+    reply_item(0, 2, 3, 0);
+    reply_item(1, 2, 4, 0);
+    assert(cp_playback_find(&s.playback, 3) == 0 && cp_playback_find(&s.playback, 4) == 1);
+    assert(cp_playback_close(&s.playback, 3));
+    assert(cp_playback_find(&s.playback, 3) == -1 && cp_playback_find(&s.playback, 4) == 1);
+}
+static void test_playback(void) {
+    struct cp_session s;
+    struct playback_fake f;
+    /* Not negotiated: type-130 entries go to the transport as before; only
+     * the iAP2 tunnel is accepted, with its legacy reply, and the overlay
+     * after it is the legacy per-type duplicate (never opened). */
+    memset(&f, 0, sizeof(f));
+    f.setup.base.authorised = 1;
+    cp_session_init(&s);
+    s.lifetime.phase = CP_PHASE_SESSION;
+    assert(playback_setup_vector(&s, &f, playback_setup, sizeof(playback_setup)) == 1);
+    assert(f.setup.opened == 4 && f.tunnel_opened == 1 && f.setup.base.status[0] == 200);
+    reply_item(0, 3, 1, 7130);
+    assert(cp_playback_find(&s.playback, 3) == -2);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_INVALID, 0, playback_info,
+                            sizeof(playback_info), NULL) == 200);
+    /* Negotiated: Playback V2 entries open control sessions in request order
+     * (3, 4), the duplicate clientUUID is refused, the iAP2 tunnel still
+     * reaches the transport and is no duplicate of them. */
+    memset(&f, 0, sizeof(f));
+    f.setup.base.authorised = 1;
+    cp_session_init(&s);
+    s.lifetime.phase = CP_PHASE_SESSION;
+    s.playback.negotiated = 1;
+    assert(playback_setup_vector(&s, &f, playback_setup_dedicated_socket,
+                                 sizeof(playback_setup_dedicated_socket)) == 1);
+    assert(f.setup.base.status[0] == 461 && !s.playback.issued && !f.setup.opened);
+    assert(playback_setup_vector(&s, &f, playback_setup, sizeof(playback_setup)) == 1);
+    assert(f.setup.opened == 1 && f.tunnel_opened == 1 && f.setup.base.status[1] == 200);
+    reply_item(0, 2, 3, 0);
+    reply_item(1, 2, 4, 0);
+    reply_item(2, 3, 1, 7130);
+    assert(cp_playback_find(&s.playback, 3) >= 0 && cp_playback_find(&s.playback, 4) >= 0);
+    /* /command bound to an active stream: no player is 503, a player
+     * answers; a closed or foreign ID 404; an invalid header 400; an ID
+     * outside the Playback V2 namespace keeps the legacy dispatch. */
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 4, playback_info,
+                            sizeof(playback_info), NULL) == 503);
+    const struct cp_playback_player player = {NULL, player_message};
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 4, playback_info,
+                            sizeof(playback_info), &player) == 200 &&
+           player_calls == 1);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 4,
+                            playback_no_params, sizeof(playback_no_params), &player) == 400);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 9, playback_info,
+                            sizeof(playback_info), &player) == 404);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_INVALID, 0, playback_info,
+                            sizeof(playback_info), &player) == 400);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 1, playback_info,
+                            sizeof(playback_info), &player) == 200 &&
+           player_calls == 1);
+    /* Independent Python plistlib vectors for top-level controls. */
+    static const unsigned char audio_only[] = {
+        0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd1, 0x1,  0x2,  0x54, 0x74, 0x79,
+        0x70, 0x65, 0x5f, 0x10, 0x1e, 0x63, 0x68, 0x61, 0x6e, 0x67, 0x65, 0x56, 0x69, 0x64,
+        0x65, 0x6f, 0x50, 0x6c, 0x61, 0x79, 0x62, 0x61, 0x63, 0x6b, 0x54, 0x6f, 0x41, 0x75,
+        0x64, 0x69, 0x6f, 0x4f, 0x6e, 0x6c, 0x79, 0x8,  0xb,  0x10, 0x0,  0x0,  0x0,  0x0,
+        0x0,  0x0,  0x1,  0x1,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x3,  0x0,  0x0,
+        0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x31};
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0, audio_only,
+                            sizeof(audio_only), &player) == 200);
+    static const unsigned char params[] = {
+        0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd2, 0x1,  0x2,  0x3,  0x6,  0x56, 0x70,
+        0x61, 0x72, 0x61, 0x6d, 0x73, 0x54, 0x74, 0x79, 0x70, 0x65, 0xd1, 0x4,  0x5,  0x54, 0x68,
+        0x69, 0x6e, 0x74, 0x9,  0x5f, 0x10, 0x1a, 0x73, 0x65, 0x74, 0x56, 0x69, 0x64, 0x65, 0x6f,
+        0x50, 0x6c, 0x61, 0x79, 0x62, 0x61, 0x63, 0x6b, 0x50, 0x61, 0x72, 0x61, 0x6d, 0x65, 0x74,
+        0x65, 0x72, 0x73, 0x8,  0xd,  0x14, 0x19, 0x1c, 0x21, 0x22, 0x0,  0x0,  0x0,  0x0,  0x0,
+        0x0,  0x1,  0x1,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x7,  0x0,  0x0,  0x0,  0x0,
+        0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x3f};
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0, params,
+                            sizeof(params), &player) == 200);
+    static const unsigned char invalid_params[] = {
+        0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd2, 0x1,  0x2,  0x3,  0x4,  0x56,
+        0x70, 0x61, 0x72, 0x61, 0x6d, 0x73, 0x54, 0x74, 0x79, 0x70, 0x65, 0x8,  0x5f, 0x10,
+        0x1a, 0x73, 0x65, 0x74, 0x56, 0x69, 0x64, 0x65, 0x6f, 0x50, 0x6c, 0x61, 0x79, 0x62,
+        0x61, 0x63, 0x6b, 0x50, 0x61, 0x72, 0x61, 0x6d, 0x65, 0x74, 0x65, 0x72, 0x73, 0x8,
+        0xd,  0x14, 0x19, 0x1a, 0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x1,  0x1,  0x0,  0x0,
+        0x0,  0x0,  0x0,  0x0,  0x0,  0x5,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,
+        0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x37};
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0, invalid_params,
+                            sizeof(invalid_params), &player) == 400);
+    assert(audio_only_calls == 1 && player_calls == 1 && ui_calls == 0);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_video_ui, sizeof(playback_video_ui), &player) == 200 &&
+           ui_calls == 1);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 4,
+                            playback_video_ui, sizeof(playback_video_ui), &player) == 200 &&
+           ui_calls == 2);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 9,
+                            playback_video_ui, sizeof(playback_video_ui), &player) == 404 &&
+           ui_calls == 2);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_video_ui, sizeof(playback_video_ui), NULL) == 503);
+    s.playback.negotiated = 0;
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_video_ui, sizeof(playback_video_ui), &player) == 503 &&
+           ui_calls == 2);
+    s.playback.negotiated = 1;
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_other_ui, sizeof(playback_other_ui), &player) == 200 &&
+           ui_calls == 2);
+    struct cp_playback_command ui;
+    assert(!cp_playback_control_parse(playback_bad_ui, sizeof(playback_bad_ui), &ui));
+    /* Selective TEARDOWN by streamID closes that session only; repeating it
+     * is harmless; an ID never issued is 400; type 130 without streamID
+     * keeps the legacy 461. The iAP2 tunnel stays open throughout. */
+    open_lane(100, 2);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_teardown_mismatched_type,
+                            sizeof(playback_teardown_mismatched_type), NULL) == 400);
+    assert(audio_lanes[0].state.active && cp_playback_find(&s.playback, 3) >= 0);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_teardown_first, sizeof(playback_teardown_first), NULL) == 200);
+    assert(cp_playback_find(&s.playback, 3) == -1 && cp_playback_find(&s.playback, 4) >= 0);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_teardown_first, sizeof(playback_teardown_first), NULL) == 200);
+    assert(playback_request(&s, &f, "POST", "/command", AP_HTTP_STREAM_ID_VALID, 3, playback_info,
+                            sizeof(playback_info), &player) == 404);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_teardown_unknown, sizeof(playback_teardown_unknown),
+                            NULL) == 400);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_teardown_bad_id, sizeof(playback_teardown_bad_id),
+                            NULL) == 400);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            playback_teardown_tunnel, sizeof(playback_teardown_tunnel),
+                            NULL) == 461);
+    assert(!f.tunnel_closed && f.setup.base.lanes_closed == 0);
+    /* A failed batch rolls the control session back with the audio lane. */
+    memset(audio_lanes, 0, sizeof(audio_lanes));
+    memset(&f, 0, sizeof(f));
+    f.setup.base.authorised = 1;
+    cp_session_init(&s);
+    s.lifetime.phase = CP_PHASE_SESSION;
+    s.playback.negotiated = 1;
+    assert(playback_setup_vector(&s, &f, playback_with_audio, sizeof(playback_with_audio)) == 1);
+    assert(s.setup.active && s.setup.count == 2 && s.setup.control_ids[0] == 3 &&
+           !s.setup.control_ids[1] && cp_playback_find(&s.playback, 3) >= 0);
+    lanes_become(CP_SETUP_FAILED);
+    struct cp_session_port p = tunnel_port(&f);
+    assert(cp_session_stream_setup_complete(&s, &p) == 1 && f.setup.base.status[0] == 503);
+    assert(cp_playback_find(&s.playback, 3) == -1 && !f.tunnel_closed &&
+           !audio_lanes[0].state.active);
+    /* Session release forgets the negotiation and every control session. */
+    s.playback.negotiated = 1;
+    cp_session_release(&s, CP_PHASE_DISCONNECT);
+    assert(!s.playback.negotiated && !s.playback.issued && cp_playback_find(&s.playback, 3) == -2);
+}
+static void test_settings(void) {
+    struct cp_session s;
+    struct playback_fake f = {0};
+    cp_session_init(&s);
+    s.lifetime.phase = CP_PHASE_SESSION;
+    s.playback.negotiated = 1;
+    f.setup.base.authorised = 1;
+    assert(playback_setup_vector(&s, &f, settings_with_tunnel, sizeof(settings_with_tunnel)));
+    assert(f.settings_opened == 1 && f.tunnel_opened == 1 && s.settings.opened);
+    reply_item(0, 4, 2, 7132);
+    reply_item(1, 3, 1, 7130);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            settings_teardown_bad_id, sizeof(settings_teardown_bad_id),
+                            NULL) == 400);
+    assert(s.settings.opened && !f.settings_closed);
+    assert(playback_request(&s, &f, "TEARDOWN", "rtsp://receiver", AP_HTTP_STREAM_ID_ABSENT, 0,
+                            settings_teardown, sizeof(settings_teardown), NULL) == 200);
+    assert(!s.settings.opened && s.settings.known && !f.tunnel_closed);
+    cp_session_release(&s, CP_PHASE_DISCONNECT);
+    assert(!s.settings.known);
+    memset(&f, 0, sizeof(f));
+    memset(audio_lanes, 0, sizeof(audio_lanes));
+    cp_session_init(&s);
+    s.lifetime.phase = CP_PHASE_SESSION;
+    s.playback.negotiated = 1;
+    assert(playback_setup_vector(&s, &f, settings_with_audio, sizeof(settings_with_audio)));
+    assert(s.setup.active && s.setup.control_ids[0] == 2 && s.settings.opened);
+    lanes_become(CP_SETUP_FAILED);
+    struct cp_session_port p = tunnel_port(&f);
+    assert(cp_session_stream_setup_complete(&s, &p));
+    assert(!s.settings.opened && f.settings_closed == 1 && !f.tunnel_closed);
+}
 struct event_fake {
     unsigned char out[8192];
     size_t used;
@@ -269,6 +586,65 @@ static void hmi_complete(void *context, unsigned client, unsigned kind, unsigned
     (void)detail;
     ++f->completes;
     f->last_error = error;
+}
+static void permission_value(struct event_fake *f, int expected) {
+    struct ap_http_request q;
+    struct bp_view v;
+    unsigned type, params, allowed;
+    const unsigned char *text;
+    size_t n;
+    uint64_t value;
+    assert(ap_http_parse(f->out, f->used, &q) == 1 && !q.response);
+    assert(bp_open(&v, f->out + q.head, q.body));
+    assert(bp_dict(&v, v.root, "type", &type) && bp_bytes(&v, type, BP_ASCII_STRING, &text, &n));
+    assert(n == strlen("setVideoPlaybackAllowed") && !memcmp(text, "setVideoPlaybackAllowed", n));
+    assert(bp_dict(&v, v.root, "params", &params) &&
+           bp_dict(&v, params, "videoPlaybackAllowed", &allowed) && bp_uint(&v, allowed, &value));
+    assert(value == (unsigned)expected);
+}
+static void test_playback_permission(void) {
+    static struct bp_writer writer;
+    struct event_fake f = {0};
+    struct cp_session s;
+    cp_session_init(&s);
+    const struct cp_event_port p = {
+        .context = &f, .writer = &writer, .emit = event_emit, .permission_ready = event_ready};
+    s.playback.allowed = 1;
+    f.ready = 1;
+    assert(cp_session_playback_step(&s, &p, 1) && !f.used); // no feature proposal
+    s.playback.negotiated = 1;
+    f.ready = 0;
+    assert(cp_session_playback_step(&s, &p, 2) && !f.used); // early Park retained
+    f.ready = 1;
+    assert(!s.record.accepted && cp_session_playback_step(&s, &p, 3) && f.used);
+    permission_value(&f, 1);
+    assert(!s.playback.permission_sent);
+    size_t n = f.used;
+    s.playback.allowed = 0; // newest state waits behind a partial true write
+    assert(cp_session_playback_step(&s, &p, 4) && f.used == n);
+    cp_session_playback_written(&s);
+    assert(s.playback.permission_sent && s.playback.permission_value == 1);
+    f.used = 0;
+    assert(cp_session_playback_step(&s, &p, 5) && f.used);
+    permission_value(&f, 0);
+    cp_session_playback_written(&s);
+    n = f.used;
+    assert(cp_session_playback_step(&s, &p, 6) && f.used == n); // unchanged state suppressed
+    s.playback.allowed = 1;
+    f.used = 0;
+    assert(cp_session_playback_step(&s, &p, 7));
+    assert(!cp_session_playback_step(&s, &p, 7 + CP_EVENT_PERMISSION_WRITE_TIMEOUT_MS));
+    assert(!cp_session_event_deadlines(&s, &p, 7 + CP_EVENT_PERMISSION_WRITE_TIMEOUT_MS));
+    cp_session_release(&s, CP_PHASE_DISCONNECT);
+    assert(!s.playback.allowed && !s.playback.permission_sent && !s.playback.negotiated);
+    s.playback.negotiated = 1;
+    f.used = 0;
+    assert(cp_session_playback_step(&s, &p, 10000));
+    permission_value(&f, 0); // reconnect never reuses prior true
+    cp_session_playback_written(&s);
+    s.playback.allowed = 1;
+    f.used = sizeof(f.out);
+    assert(!cp_session_playback_step(&s, &p, 10001)); // bounded queue failure closes
 }
 static void test_event_scheduler(void) {
     static struct bp_writer event_writer;
@@ -516,7 +892,11 @@ int main(void) {
     s.lifetime.phase = CP_PHASE_ENDED;
     assert(!cp_session_command(&s, &p, &q, NULL));
     test_stream_setup();
+    test_playback();
+    test_anonymous_playback();
+    test_settings();
     test_input_batch();
     test_event_scheduler();
+    test_playback_permission();
     return 0;
 }
