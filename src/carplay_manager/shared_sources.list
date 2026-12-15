@@ -59,3 +59,5 @@ src/common/navigation/exit_rules.c
 src/common/navigation/exit_model.c
 src/carplay_manager/navigation/view_selection.c
 src/common/wireless_audio/buffered_audio.c
+third_party/ireader-hls/hls-parser.c
+third_party/ireader-hls/hls-string.c

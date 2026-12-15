@@ -1,6 +1,7 @@
 /* Per-item, single-owner HTTP origin. Only the player opens sockets to us.
  * Remote URLs are fetched by the phone, never by the manager. */
 #include "iphone_relay.h"
+#include "../../../third_party/ireader-hls/hls-parser.h"
 #include "../airplay/http.h"
 #include "../../common/async_log.h"
 #include "../../common/carplay_playback_protocol.h"
@@ -340,8 +341,45 @@ static const char *variant_end(const char *line, const char *end) {
     return uri_end ? uri_end + 1 : end;
 }
 
+/* The model owns a copy, so the URI rewriter retains the original tag text. */
+static int inspect_playlist(const unsigned char *data, size_t size) {
+    int kind = hls_parser_probe((const char *)data, size);
+    int status;
+    if (kind == HLS_M3U8_MASTER) {
+        struct hls_master_t *master = NULL;
+        status = hls_master_parse(&master, (const char *)data, size);
+        if (!status) {
+            cp_log_printf("iphone_relay hls_model=master variants=%lu renditions=%lu version=%d\n",
+                          (unsigned long)master->variant_count, (unsigned long)master->media_count,
+                          master->version);
+        }
+        hls_master_free(&master);
+    } else if (kind == HLS_M3U8_PLAYLIST) {
+        struct hls_playlist_t *media = NULL;
+        status = hls_playlist_parse(&media, (const char *)data, size);
+        if (!status) {
+            cp_log_printf(
+                "iphone_relay hls_model=media segments=%lu sequence=%llu target=%llu endlist=%d\n",
+                (unsigned long)media->count, (unsigned long long)media->media_sequence,
+                (unsigned long long)media->target_duration, media->endlist);
+        }
+        hls_playlist_free(&media);
+    } else {
+        /* Empty live and LL-HLS-only snapshots remain eligible for rewriting.
+         * Unknown tags are retained by the existing rewriter. */
+        return 1;
+    }
+    if (status) {
+        cp_log_printf("iphone_relay hls_model=rejected status=%d\n", status);
+    }
+    return status == 0;
+}
+
 static int playlist(struct iphone_relay *r, struct client *c, const unsigned char *data, size_t n) {
     if (n > PLAYLIST_LIMIT || memchr(data, 0, n)) {
+        return 0;
+    }
+    if (!inspect_playlist(data, n)) {
         return 0;
     }
     c->data = malloc(PLAYLIST_LIMIT);

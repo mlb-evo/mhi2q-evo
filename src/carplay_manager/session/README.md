@@ -195,6 +195,13 @@ keeps those video variants and their rendition declarations. It preserves the
 variant list when no AVC/AAC pair is declared. Logs show playlist structure
 and signatures of received MPEG-TS or MP4 resources without URLs or bodies.
 
+Before rewriting an ordinary master or media playlist, the relay parses
+a copy using the pinned MIT ireader HLS parser in `third_party/ireader-hls`.
+The resulting model supplies variant/rendition counts and media sequence,
+target duration and ENDLIST diagnostics. Parse errors reject the resource.
+The rewriter retains unknown tags. LL-HLS-only snapshots remain outside
+the model's coverage.
+
 The shared USB/WLAN event path sends `unhandledURL` with the original typed
 item UUID and a new FCUP request ID. Only a response for the outstanding ID
 on the owning stream can complete a load. An early seek gets a transport

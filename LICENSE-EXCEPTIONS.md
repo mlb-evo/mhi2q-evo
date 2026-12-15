@@ -17,6 +17,7 @@ notices in `third_party/` and `toolchain/qnx65-abi/`.
 
 In particular, retain the applicable notices for:
 
+- [ireader HLS parser](third_party/ireader-hls/LICENSE), under MIT.
 - [Monocypher](third_party/monocypher/LICENCE.md), selected under BSD-2-Clause.
 - [Mbed TLS](third_party/mbedtls/LICENSE), selected under Apache-2.0.
 - OpenMAX IL headers in `third_party/openmax-il-1.1.2/`, whose notices are in
