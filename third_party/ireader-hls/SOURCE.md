@@ -23,3 +23,8 @@ while encrypted playback retains the relay's existing refusal.
 
 Validation is in tests/hls_parser_test.c and scripts/test_playback_ipc.sh.
 The QNX toolchain compiles these same sources during the full bundle build.
+
+Byte ranges require positive lengths and bounded decimal offsets. Implicit
+segment offsets follow the preceding range of the same URI, per RFC 8216
+section 4.3.2.2. A new MAP clears any inherited range before reading its
+attributes. Live-window and discontinuity metadata are tested as snapshots.

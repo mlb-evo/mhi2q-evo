@@ -42,8 +42,34 @@ int main(void) {
     }
     hls_playlist_free(&media);
 
+    const char live[] = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:100\n"
+                        "#EXT-X-DISCONTINUITY-SEQUENCE:3\n"
+                        "#EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"8@0\"\n"
+                        "#EXTINF:4,\n#EXT-X-BYTERANGE:10@8\nmedia.mp4\n"
+                        "#EXT-X-DISCONTINUITY\n#EXTINF:4,\n#EXT-X-BYTERANGE:20\nmedia.mp4\n"
+                        "#EXT-X-MAP:URI=\"new-init.mp4\"\n#EXTINF:4,\nwhole.ts\n";
+    assert(!hls_playlist_parse(&media, live, sizeof(live) - 1));
+    assert(media->count == 3 && !media->endlist && media->media_sequence == 100);
+    assert(media->discontinuity_sequence == 3 && media->segments[1].discontinuity == 1);
+    assert(media->segments[1].offset == 18 && media->segments[1].bytes == 20);
+    assert(media->segments[2].bytes == -1 && media->segments[2].offset == -1);
+    assert(!strcmp(media->segments[2].map.uri, "new-init.mp4"));
+    assert(media->segments[2].map.bytes == -1 && media->segments[2].map.offset == -1);
+    hls_playlist_free(&media);
+    const char next_window[] = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:101\n"
+                               "#EXT-X-DISCONTINUITY-SEQUENCE:4\n#EXTINF:4,\nnext.ts\n";
+    assert(!hls_playlist_parse(&media, next_window, sizeof(next_window) - 1));
+    assert(media->count == 1 && media->media_sequence == 101 && media->discontinuity_sequence == 4);
+    assert(!media->segments[0].map.uri && !media->segments[0].key.uri);
+    hls_playlist_free(&media);
+
     const char *invalid[] = {
         "#EXTM3U\norphan.ts\n",
+        "#EXTM3U\n#EXTINF:4,\n#EXT-X-BYTERANGE:10\nx.ts\n",
+        "#EXTM3U\n#EXTINF:4,\n#EXT-X-BYTERANGE:10@0\nx.ts\n#EXTINF:4,\n#EXT-X-BYTERANGE:10\ny.ts\n",
+        "#EXTM3U\n#EXTINF:4,\n#EXT-X-BYTERANGE:0@0\nx.ts\n",
+        "#EXTM3U\n#EXTINF:4,\n#EXT-X-BYTERANGE:10@9223372036854775807\nx.ts\n",
+        "#EXTM3U\n#EXT-X-MAP:BYTERANGE=\"10@0\"\n#EXTINF:4,\nx.ts\n",
         "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=wrong\nv.m3u8\n",
         "#EXTM3U\n#EXTINF:4,\n",
         "#EXTM3U\n#EXTINF:nan,\nx.ts\n",
@@ -60,6 +86,6 @@ int main(void) {
         assert(!master && !media);
     }
     puts("HLS parser: master/renditions, quoted attributes, 100-segment realloc, persistent "
-         "key/map and invalid inputs PASS");
+         "key/map, implicit ranges, live windows, discontinuities and invalid inputs PASS");
     return 0;
 }

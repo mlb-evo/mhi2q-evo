@@ -153,21 +153,31 @@ static int hls_ext_inf(struct hls_parser_t* parser, const char* data, size_t byt
 	return 0;
 }
 
+static int hls_range_value(const char* data, size_t bytes, int64_t* length, int64_t* offset)
+{
+    size_t at = 0;
+    uint64_t values[2] = {0, 0};
+    unsigned field = 0;
+    if (!bytes) return -EINVAL;
+    for (; at < bytes; ++at) {
+        unsigned char ch = data[at];
+        if (ch == '@' && field == 0 && at > 0 && at + 1 < bytes) {
+            field = 1;
+            continue;
+        }
+        if (ch < '0' || ch > '9' || values[field] > ((uint64_t)INT64_MAX - (ch - '0')) / 10)
+            return -EINVAL;
+        values[field] = values[field] * 10 + ch - '0';
+    }
+    if (!values[0]) return -EINVAL;
+    *length = (int64_t)values[0];
+    *offset = field ? (int64_t)values[1] : -1;
+    return 0;
+}
+
 static int hls_ext_x_byterange(struct hls_parser_t* parser, const char* data, size_t bytes)
 {
-	size_t n;
-	const char* ptr, *next;
-	struct hls_segment_t* segment;
-	segment = parser->segment;
-
-	n = hls_strsplit(data, data + bytes, "@", "", &next);
-	ptr = hls_strtrim(data, &n, " \t", " \t"); // trim SP/HTAB
-	segment->bytes = (int64_t)strtoull(ptr, NULL, 10); // decimal-integer
-
-	n = data + bytes - next;
-	next = hls_strtrim(next, &n, " \t'\"", " \t'\""); // trim SP/HTAB/'/"
-	segment->offset = n > 0 ? (int64_t)strtoull(next, NULL, 10) : segment->offset;
-	return 0;
+    return hls_range_value(data, bytes, &parser->segment->bytes, &parser->segment->offset);
 }
 
 static int hls_ext_x_discontinuity(struct hls_parser_t* parser, const char* data, size_t bytes)
@@ -209,34 +219,19 @@ static int hls_ext_x_key(struct hls_parser_t* parser, const char* data, size_t b
 
 static int hls_ext_x_map(struct hls_parser_t* parser, const char* data, size_t bytes)
 {
-	int r;
-	size_t n;
-	struct hls_segment_t* segment;
-	struct hls_tag_attr_t attrs[2];
-	char* byterange;
-	const char* ptr, *next;
-
-	byterange = "";
-	segment = parser->segment;
-	HLS_TAG_ATTR_VALUE(attrs[0], ATTR_VALUE_TYPE_STRING, "URI", &segment->map.uri);
-	HLS_TAG_ATTR_VALUE(attrs[1], ATTR_VALUE_TYPE_STRING, "BYTERANGE", &byterange);
-
-	r = hls_parse_attrs(data, bytes, attrs, sizeof(attrs) / sizeof(attrs[0]));
-	if (0 != r)
-		return r;
-
-	n = strlen(byterange);
-	if (n > 2)
-	{
-		n = hls_strsplit(byterange, byterange + n, "@", "", &next);
-		ptr = hls_strtrim(byterange, &n, " \t", " \t"); // trim SP/HTAB
-		segment->map.bytes = (int64_t)strtoull(ptr, NULL, 10); // decimal-integer
-
-		n = strlen(next);
-		next = hls_strtrim(next, &n, " \t'\"", " \t'\""); // trim SP/HTAB/'/"
-		segment->map.offset = n > 0 ? (int64_t)strtoull(next, NULL, 10) : segment->map.offset;
-	}
-	return 0;
+    struct hls_segment_t* segment = parser->segment;
+    struct hls_tag_attr_t attrs[2];
+    char* byterange = NULL;
+    segment->map.uri = NULL;
+    segment->map.bytes = -1;
+    segment->map.offset = -1;
+    HLS_TAG_ATTR_VALUE(attrs[0], ATTR_VALUE_TYPE_STRING, "URI", &segment->map.uri);
+    HLS_TAG_ATTR_VALUE(attrs[1], ATTR_VALUE_TYPE_STRING, "BYTERANGE", &byterange);
+    int status = hls_parse_attrs(data, bytes, attrs, sizeof(attrs) / sizeof(attrs[0]));
+    if (status || !segment->map.uri) return status ? status : -EINVAL;
+    if (byterange)
+        return hls_range_value(byterange, strlen(byterange), &segment->map.bytes, &segment->map.offset);
+    return 0;
 }
 
 static int hls_ext_x_program_date_time(struct hls_parser_t* parser, const char* data, size_t bytes)
@@ -521,6 +516,18 @@ static int hls_parser_onuri(struct hls_parser_t* parser, const char* uri, size_t
 		}
 		parser->segment->uri = (char*)uri;
 		parser->segment->uri[len] = 0;
+        if (parser->segment->bytes >= 0) {
+            if (parser->segment->offset < 0) {
+                size_t count = parser->playlist->count;
+                if (!count) return -EINVAL;
+                const struct hls_segment_t* previous = &parser->playlist->segments[count - 1];
+                if (previous->bytes < 0 || !previous->uri ||
+                    strcmp(previous->uri, parser->segment->uri) ||
+                    previous->offset > INT64_MAX - previous->bytes) return -EINVAL;
+                parser->segment->offset = previous->offset + previous->bytes;
+            }
+            if (parser->segment->offset > INT64_MAX - parser->segment->bytes) return -EINVAL;
+        }
 		parser->segment = NULL;
 		parser->playlist->count++;
 	}
