@@ -29,9 +29,10 @@ enum {
 struct link_entry {
     char *url;
     unsigned next;
+    int playlist;
 };
 struct client {
-    int fd, head, range, root;
+    int fd, head, range, expect_playlist;
     unsigned index, redirects;
     uint64_t deadline, id;
     size_t used, offset, limit, sent, size, header_n, header_at;
@@ -145,14 +146,15 @@ static unsigned intern(struct iphone_relay *r, const char *url) {
         return 0;
     }
     memcpy(copy, url, n + 1);
-    r->links[r->count++] = (struct link_entry){copy, *bucket};
+    r->links[r->count++] = (struct link_entry){.url = copy, .next = *bucket};
     r->bytes += n + 1;
     *bucket = r->count;
     return r->count;
 }
 static void local_url(struct iphone_relay *r, unsigned index, char *out) {
     snprintf(out, IPHONE_LOCAL_URL, "%s%u%s", r->prefix, index,
-             index == 1 ? ".m3u8" : extension(r->links[index - 1].url));
+             index == 1 || r->links[index - 1].playlist ? ".m3u8"
+                                                        : extension(r->links[index - 1].url));
 }
 struct iphone_relay *iphone_open(const unsigned char *url, size_t n, char out[IPHONE_LOCAL_URL]) {
     if (!n || n > CPP_URL_LIMIT || memchr(url, 0, n)) {
@@ -266,53 +268,65 @@ static int starts_with(const char *line, const char *end, const char *prefix) {
     return (size_t)(end - line) >= n && !memcmp(line, prefix, n);
 }
 
-/* Parse a comma-separated attribute list without splitting quoted CODECS. */
-static int avc_aac_variant(const char *line, const char *end) {
-    const char *p = line + sizeof("#EXT-X-STREAM-INF:") - 1;
+/* Locate an attribute value while respecting quoted commas. */
+static int attribute(const char *p, const char *end, const char *key, const char **value,
+                     const char **value_end) {
+    size_t key_size = strlen(key);
     while (p < end) {
         const char *name = p;
         while (p < end && *p != '=' && *p != ',') {
             p++;
         }
         if (p == end || *p != '=') {
-            return 0;
+            return -1;
         }
-        int codecs = p - name == 6 && !memcmp(name, "CODECS", 6);
+        int match = (size_t)(p - name) == key_size && !memcmp(name, key, key_size);
         p++;
         if (p < end && *p == '"') {
-            const char *value = ++p;
-            p = memchr(value, '"', end - value);
-            if (!p) {
-                return 0;
+            const char *start = ++p;
+            p = memchr(start, '"', end - start);
+            if (!p || (p + 1 < end && p[1] != ',')) {
+                return -1;
             }
-            if (codecs) {
-                int avc = 0, aac = 0;
-                while (value < p) {
-                    const char *comma = memchr(value, ',', p - value);
-                    const char *stop = comma ? comma : p;
-                    while (value < stop && *value == ' ') {
-                        value++;
-                    }
-                    avc |= starts_with(value, stop, "avc1.") || starts_with(value, stop, "avc3.");
-                    aac |= starts_with(value, stop, "mp4a.40.");
-                    value = comma ? comma + 1 : p;
-                }
-                return avc && aac;
+            if (match) {
+                *value = start;
+                *value_end = p;
+                return 1;
             }
             p++;
         } else {
-            if (codecs) {
-                return 0;
+            if (match) {
+                return -1;
             }
             while (p < end && *p != ',') {
                 p++;
             }
         }
-        if (p < end && *p++ != ',') {
-            return 0;
+        if (p < end) {
+            p++;
         }
     }
     return 0;
+}
+
+static int avc_aac_variant(const char *line, const char *end) {
+    const char *value, *value_end;
+    if (attribute(line + sizeof("#EXT-X-STREAM-INF:") - 1, end, "CODECS", &value, &value_end) !=
+        1) {
+        return 0;
+    }
+    int avc = 0, aac = 0;
+    while (value < value_end) {
+        const char *comma = memchr(value, ',', value_end - value);
+        const char *stop = comma ? comma : value_end;
+        while (value < stop && *value == ' ') {
+            value++;
+        }
+        avc |= starts_with(value, stop, "avc1.") || starts_with(value, stop, "avc3.");
+        aac |= starts_with(value, stop, "mp4a.40.");
+        value = comma ? comma + 1 : value_end;
+    }
+    return avc && aac;
 }
 
 /* Return the line after a complete STREAM-INF/URI pair. Only filter pairs
@@ -357,6 +371,7 @@ static int playlist(struct iphone_relay *r, struct client *c, const unsigned cha
         entry = nl ? nl + 1 : end;
     }
     unsigned removed = 0;
+    int next_is_playlist = 0;
     while (line < end) {
         const char *nl = memchr(line, '\n', end - line);
         const char *stop = nl ? nl : end;
@@ -380,29 +395,46 @@ static int playlist(struct iphone_relay *r, struct client *c, const unsigned cha
             cp_log_puts("iphone_relay unsupported=encrypted_playlist");
             return 0;
         }
+        int is_playlist = 0;
         if (line == stop || *line == '#') {
             ref = NULL;
-            if (stop - line >= 5 && !memcmp(line, "#EXT", 4)) {
-                for (const char *s = line + 4; stop - s >= 5; s++) {
-                    if ((*s == ':' || *s == ',') && !memcmp(s + 1, "URI=", 4)) {
-                        if (stop - s < 7 || s[5] != '"') {
-                            return 0;
-                        }
-                        ref = s + 6;
-                        tail = memchr(ref, '"', stop - ref);
-                        if (!tail) {
-                            return 0;
-                        }
-                        break;
-                    }
-                }
+            if (starts_with(line, stop, "#EXT-X-STREAM-INF:")) {
+                next_is_playlist = 1;
             }
+            static const struct {
+                const char *tag;
+                int playlist;
+            } uri_tags[] = {
+                {"#EXT-X-MEDIA:", 1},
+                {"#EXT-X-I-FRAME-STREAM-INF:", 1},
+                {"#EXT-X-RENDITION-REPORT:", 1},
+                {"#EXT-X-IMAGE-STREAM-INF:", 1},
+                {"#EXT-X-MAP:", 0},
+                {"#EXT-X-PART:", 0},
+                {"#EXT-X-PRELOAD-HINT:", 0},
+                {"#EXT-X-SESSION-DATA:", 0},
+            };
+            for (size_t i = 0; i < sizeof(uri_tags) / sizeof(uri_tags[0]); i++) {
+                if (!starts_with(line, stop, uri_tags[i].tag)) {
+                    continue;
+                }
+                int found = attribute(line + strlen(uri_tags[i].tag), stop, "URI", &ref, &tail);
+                if (found < 0) {
+                    return 0;
+                }
+                is_playlist = uri_tags[i].playlist;
+                break;
+            }
+        } else {
+            is_playlist = next_is_playlist;
+            next_is_playlist = 0;
         }
         if (ref) {
             unsigned index = resolve(r, base, ref, tail - ref);
             if (!index) {
                 return 0;
             }
+            r->links[index - 1].playlist |= is_playlist;
             char url[IPHONE_LOCAL_URL];
             local_url(r, index, url);
             if (!append(c, line, ref - line) || !append(c, url, strlen(url)) ||
@@ -467,6 +499,9 @@ static int parse_client(struct iphone_relay *r, struct client *c) {
         return 0;
     }
     const char *ext = index == 1 ? ".m3u8" : extension(r->links[index - 1].url);
+    if (r->links[index - 1].playlist && !strncmp(p, ".m3u8 HTTP/1.", sizeof(".m3u8 HTTP/1.") - 1)) {
+        ext = ".m3u8";
+    }
     if (strncmp(p, ext, strlen(ext)) || strncmp(p + strlen(ext), " HTTP/1.", 8)) {
         return 0;
     }
@@ -505,7 +540,7 @@ static int parse_client(struct iphone_relay *r, struct client *c) {
         }
     }
     c->index = index;
-    c->root = index == 1;
+    c->expect_playlist = !strcmp(ext, ".m3u8");
     return 1;
 }
 static int retry(void) {
@@ -614,7 +649,7 @@ static int deliver(struct iphone_relay *r, struct client *c, const unsigned char
         n -= 3;
     }
     int hls = n >= 7 && !memcmp(p, "#EXTM3U", 7);
-    if (!n || (c->root && !hls)) {
+    if (!n || (c->expect_playlist && !hls)) {
         return 0;
     }
     const char *ext = extension(r->links[c->index - 1].url);
