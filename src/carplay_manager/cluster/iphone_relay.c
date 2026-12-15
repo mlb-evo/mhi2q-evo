@@ -728,6 +728,7 @@ unsigned iphone_response(struct iphone_relay *r, const struct bp_view *v) {
                  field(v, headers, "location", BP_ASCII_STRING, &data, &n))) {
                 unsigned index = resolve(r, r->links[c->index - 1].url, (const char *)data, n);
                 if (index) {
+                    r->links[index - 1].playlist |= c->expect_playlist;
                     c->index = index;
                     ok = 1;
                 }

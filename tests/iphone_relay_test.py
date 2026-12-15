@@ -34,26 +34,36 @@ with tempfile.TemporaryDirectory() as temp:
               b'#EXT-X-STREAM-INF:BANDWIDTH=200000,CODECS="hvc1.1.6.L93.B0,mp4a.40.2"\nhevc.m3u8\n'
               b'#EXT-X-STREAM-INF:BANDWIDTH=100000,CODECS="avc1.4d401f,mp4a.40.2"\nlevels/a?sig=7\n'
               b'#EXT-X-STREAM-INF:BANDWIDTH=40000,CODECS="mp4a.40.2"\naudio.m3u8\n')
-    unknown_codecs = len(sys.argv) > 2
+    redirect = len(sys.argv) > 2 and sys.argv[2] == "redirect"
+    unknown_codecs = len(sys.argv) > 2 and sys.argv[2] == "unknown-codecs"
     if unknown_codecs:
         master = master.replace(b'avc1.4d401f', b'unknown')
     variant = b'#EXTM3U\r\n#EXT-X-MAP:URI="init.mp4"\r\n#EXTINF:4,\r\n../part.ts?seq=5\r\n'
     segment = bytes(range(256)) * 1024
-    for i, data in enumerate([master, variant, b'initial', segment], 1):
+    resources = [master, variant, b'initial', segment]
+    if redirect:
+        resources.insert(1, None)
+    for i, data in enumerate(resources, 1):
         send(f'response{i}', {'kind': 'response', 'type': 'unhandledURL', 'response': {
             'FCUP_Response_RequestID': i, 'FCUP_Response_StatusCode': 200, 'FCUP_Response_Data': data}})
-    with subprocess.Popen([sys.argv[1]], cwd=temp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    if redirect:
+        send('response2', {'kind': 'response', 'type': 'unhandledURL', 'response': {
+            'FCUP_Response_RequestID': 2, 'FCUP_Response_StatusCode': 302,
+            'FCUP_Response_Headers': {'Location': '../../cdn/levels/playlist?token=8'}}})
+    with subprocess.Popen([sys.argv[1]] + (["redirect"] if redirect else []), cwd=temp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True) as proc:
-        def get(local, remote, i, partial=False):
+        def get(local, remote, i, partial=False, redirect_to=None):
             u = urlsplit(local)
             assert u.hostname == '127.0.0.1' and not u.query
             conn = http.client.HTTPConnection(u.hostname, u.port, timeout=4)
             conn.request('GET', u.path, headers={'Range': 'bytes=7-17'} if partial else {})
-            print('next', file=proc.stdin, flush=True)
-            assert proc.stdout.readline().strip() == 'sent'
-            assert event('event') == {'type': 'unhandledURL', 'kind': 'request', 'item': {'uuid': uuid},
-                                      'request': {'FCUP_Response_RequestID': i, 'FCUP_Response_URL': remote,
-                                                  'FCUP_Response_IsContentKeyRequest': False}}
+            for request_id, request_url in [(i, remote)] + ([(i + 1, redirect_to)] if redirect_to else []):
+                print('next', file=proc.stdin, flush=True)
+                assert proc.stdout.readline().strip() == 'sent'
+                assert event('event') == {'type': 'unhandledURL', 'kind': 'request', 'item': {'uuid': uuid},
+                                          'request': {'FCUP_Response_RequestID': request_id,
+                                                      'FCUP_Response_URL': request_url,
+                                                      'FCUP_Response_IsContentKeyRequest': False}}
             response = conn.getresponse()
             assert response.status == (206 if partial else 200)
             result = response.read()
@@ -70,9 +80,12 @@ with tempfile.TemporaryDirectory() as temp:
             variant_url = first[-1]
         assert 'NAME="Audio,URI=main"' in first[1]
         assert urlsplit(variant_url).path.endswith(".m3u8")
-        second = get(variant_url, 'https://example.invalid/video/levels/a?sig=7', 2).decode().splitlines()
-        assert get(second[1].split('"')[1], 'https://example.invalid/video/levels/init.mp4', 3) == b'initial'
-        assert get(second[-1], 'https://example.invalid/video/part.ts?seq=5', 4, True) == segment[7:18]
+        redirected = 'https://example.invalid/cdn/levels/playlist?token=8' if redirect else None
+        second = get(variant_url, 'https://example.invalid/video/levels/a?sig=7', 2,
+                     redirect_to=redirected).decode().splitlines()
+        base = 'https://example.invalid/cdn/' if redirect else 'https://example.invalid/video/'
+        assert get(second[1].split('"')[1], base + 'levels/init.mp4', 3 + redirect) == b'initial'
+        assert get(second[-1], base + 'part.ts?seq=5', 4 + redirect, True) == segment[7:18]
         assert proc.wait(timeout=4) == 0
         assert event('ack') == {'kind': 'response', 'messageID': 'position', 'type': 'seek'}
     print('FCUP: typed UUID, nested HLS, map, 256 KiB encrypted response, range, deferred seek, replay and Park PASS')

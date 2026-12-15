@@ -60,7 +60,9 @@ static void save(const char *name) {
     assert(f && fwrite(body, 1, n, f) == n);
     fclose(f);
 }
-int main(void) {
+int main(int argc, char **argv) {
+    assert(argc == 1 || (argc == 2 && !strcmp(argv[1], "redirect")));
+    unsigned responses = argc == 2 ? 5 : 4;
     unsigned char key[32] = {0};
     channel.allow_resources = 1;
     cp_channel_secure(&channel, key, key);
@@ -77,7 +79,7 @@ int main(void) {
     assert(playback_bus_poll(&player, 1, now) == 200);
     assert(dispatch("seek", 2) == 200 && player.relay_seek == 2);
     char line[64];
-    for (unsigned i = 1; i <= 4; i++) {
+    for (unsigned i = 1; i <= responses; i++) {
         assert(fgets(line, sizeof(line), stdin));
         save("event");
         char file[32];

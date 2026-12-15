@@ -21,6 +21,7 @@ cc -std=c99 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -g -ffun
     src/common/crypto/crypto_primitives.c third_party/monocypher/{monocypher,monocypher-ed25519}.c -o "$work/relay"
 python3 tests/iphone_relay_test.py "$work/relay"
 python3 tests/iphone_relay_test.py "$work/relay" unknown-codecs
+python3 tests/iphone_relay_test.py "$work/relay" redirect
 mkdir "$work/classes" "$work/tools"
 find java_patch -name '*.java' > "$work/sources"
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 1.4 -target 1.4 -Xlint:-options \
